@@ -2,7 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { G6CheckoutProvider, CHECKOUT_G6_PIN, CHECKOUT_G6_SCOPES } from './g6-checkout.provider';
 
 const token = `e30.${Buffer.from(JSON.stringify({
-  aud: ['api-productos'],
+  aud: ['api-despacho', 'api-productos', 'api-ventas'],
   scope: CHECKOUT_G6_SCOPES.join(' '),
 })).toString('base64url')}.synthetic-signature`;
 
