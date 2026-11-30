@@ -193,7 +193,7 @@ jobs:
 
       - name: Archivar reportes OWASP ZAP (HTML, JSON, Markdown)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-owasp-zap-dast-report
           path: |

@@ -130,7 +130,7 @@ jobs:
         run: npm audit --omit=dev --audit-level=high && node scripts/check-licenses.mjs
       - name: Archivar reportes de seguridad
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cicd-security-reports
           path: |
@@ -194,7 +194,7 @@ jobs:
             --output /workspace/sbom-cyclonedx.json
       - name: Archivar reportes Trivy y SBOM CycloneDX
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-trivy-sbom-reports
           path: |
