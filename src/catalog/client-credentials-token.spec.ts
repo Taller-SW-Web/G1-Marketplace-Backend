@@ -100,6 +100,19 @@ test('rejects commerce permissions found only in the JWT scopes claim, not the G
   await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
 });
 
+test('rejects commerce scopes encoded as an array in the JWT scope claim', async () => {
+  const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const accessToken = catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'],
+    scope: scopes,
+  });
+  const provider = makeTokenProvider(async () => Response.json({
+    accessToken, tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+
+  await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
 test('uses one in-flight token request for concurrent callers', async () => {
   let resolveResponse!: (response: Response) => void;
   const responsePromise = new Promise<Response>((resolve) => { resolveResponse = resolve; });

@@ -53,11 +53,14 @@ function hasRequiredGrant(token: string, requiredScopes: readonly string[], allo
     if (!audienceMatches) return false;
 
     const grantedScopes = new Set<string>();
+    // G6 commerce validates the standard textual `scope` claim. Catalog's
+    // issuer-derived grant keeps compatibility with its existing `scopes` form.
+    if (!allowScopesClaim && typeof claims.scope !== 'string') return false;
     const scopeClaims = allowScopesClaim ? [claims.scope, claims.scopes] : [claims.scope];
     for (const value of scopeClaims) {
       if (typeof value === 'string') {
         value.split(/\s+/u).filter(Boolean).forEach(scope => grantedScopes.add(scope));
-      } else if (Array.isArray(value) && value.every(scope => typeof scope === 'string')) {
+      } else if (allowScopesClaim && Array.isArray(value) && value.every(scope => typeof scope === 'string')) {
         value.forEach(scope => grantedScopes.add(scope));
       }
     }

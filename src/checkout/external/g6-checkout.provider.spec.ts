@@ -98,6 +98,23 @@ describe('G6CheckoutProvider (synthetic HTTP only)', () => {
     expect(String(fetchMock.mock.calls[0][0])).toBe(values.G7_TOKEN_URL);
   });
 
+  it('rejects an array-valued JWT scope claim before calling G6', async () => {
+    const arrayScopeToken = `e30.${Buffer.from(JSON.stringify({
+      aud: ['api-despacho', 'api-productos', 'api-ventas'],
+      scope: [...CHECKOUT_G6_SCOPES],
+    })).toString('base64url')}.synthetic-signature`;
+    fetchMock.mockImplementation(async (input: URL | RequestInfo) => String(input) === values.G7_TOKEN_URL
+      ? jsonResponse({ accessToken: arrayScopeToken, tokenType: 'Bearer', expiresIn: 3600,
+        scopes: [...CHECKOUT_G6_SCOPES] })
+      : jsonResponse({ code: 'G6_MUST_NOT_BE_CALLED' }, 500));
+
+    await expect(provider.getPrice('ADI-ENT22-AZU-M')).rejects.toMatchObject({
+      diagnostic: 'G7_TOKEN_INVALID_RESPONSE',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(values.G7_TOKEN_URL);
+  });
+
   it('rejects an expired price as a conflict, without treating it as a current quote', async () => {
     fetchMock.mockImplementation(async (input: URL | RequestInfo) => String(input) === values.G7_TOKEN_URL
       ? jsonResponse({ accessToken: token, tokenType: 'Bearer', expiresIn: 3600, scopes: [...CHECKOUT_G6_SCOPES] })
