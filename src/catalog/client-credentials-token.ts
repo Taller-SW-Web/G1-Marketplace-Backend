@@ -40,7 +40,7 @@ function unavailable(diagnostic: string): CatalogError {
   return new CatalogError('CATALOG_UNAVAILABLE', 503, diagnostic);
 }
 
-function hasRequiredGrant(token: string, requiredScopes: readonly string[]): boolean {
+function hasRequiredGrant(token: string, requiredScopes: readonly string[], allowScopesClaim: boolean): boolean {
   const parts = token.split('.');
   if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/u.test(part))) return false;
   try {
@@ -53,7 +53,8 @@ function hasRequiredGrant(token: string, requiredScopes: readonly string[]): boo
     if (!audienceMatches) return false;
 
     const grantedScopes = new Set<string>();
-    for (const value of [claims.scope, claims.scopes]) {
+    const scopeClaims = allowScopesClaim ? [claims.scope, claims.scopes] : [claims.scope];
+    for (const value of scopeClaims) {
       if (typeof value === 'string') {
         value.split(/\s+/u).filter(Boolean).forEach(scope => grantedScopes.add(scope));
       } else if (Array.isArray(value) && value.every(scope => typeof scope === 'string')) {
@@ -66,7 +67,7 @@ function hasRequiredGrant(token: string, requiredScopes: readonly string[]): boo
   }
 }
 
-function parseTokenResponse(value: unknown, requiredScopes: readonly string[]): TokenResponse {
+function parseTokenResponse(value: unknown, requiredScopes: readonly string[], catalogGrant: boolean): TokenResponse {
   if (!isRecord(value)) throw unavailable('G7_TOKEN_INVALID_RESPONSE');
 
   const { accessToken, tokenType, expiresIn, scopes } = value;
@@ -75,7 +76,8 @@ function parseTokenResponse(value: unknown, requiredScopes: readonly string[]): 
     !/^[\x21-\x7e]+$/.test(accessToken) || tokenType !== 'Bearer' ||
     typeof expiresIn !== 'number' || !Number.isSafeInteger(expiresIn) || expiresIn <= 0 ||
     !Array.isArray(scopes) || !scopes.every((scope) => typeof scope === 'string') ||
-    !requiredScopes.every((scope) => scopes.includes(scope)) || !hasRequiredGrant(accessToken, requiredScopes)
+    !requiredScopes.every((scope) => scopes.includes(scope)) ||
+    !hasRequiredGrant(accessToken, requiredScopes, catalogGrant)
   ) throw unavailable('G7_TOKEN_INVALID_RESPONSE');
 
   return { accessToken, tokenType, expiresIn, scopes };
@@ -127,7 +129,7 @@ export function createClientCredentialsTokenProvider(options: ClientCredentialsT
 
     let tokenResponse: TokenResponse;
     try {
-      tokenResponse = parseTokenResponse(await response.json(), requiredScopes);
+      tokenResponse = parseTokenResponse(await response.json(), requiredScopes, catalogGrant);
     } catch (error) {
       if (error instanceof CatalogError) throw error;
       throw unavailable('G7_TOKEN_INVALID_RESPONSE');
