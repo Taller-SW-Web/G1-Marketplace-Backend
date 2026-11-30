@@ -65,7 +65,7 @@ test('requests and verifies every configured commerce scope', async () => {
   expect(form?.get('scope')).toBe('precios:leer inventario:disponibilidad:leer');
 
   const incomplete = makeTokenProvider(async () => Response.json({
-    accessToken: 'incomplete-token', tokenType: 'Bearer', expiresIn: 3600, scopes: ['precios:leer'],
+    accessToken: commerceJwt, tokenType: 'Bearer', expiresIn: 3600, scopes: ['precios:leer'],
   }), undefined, scopes);
   await expect(incomplete.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
 });
