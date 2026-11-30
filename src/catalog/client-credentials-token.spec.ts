@@ -51,19 +51,83 @@ test('requests a catalog token via the implicit grant without scope or audience 
 
 test('requests and verifies every configured commerce scope', async () => {
   const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const commerceJwt = catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'],
+    scope: scopes.join(' '),
+  });
   let form: URLSearchParams | undefined;
   const provider = makeTokenProvider(async (_url, options) => {
     form = new URLSearchParams(String(options.body));
-    return Response.json({ accessToken: 'commerce-token', tokenType: 'Bearer', expiresIn: 3600, scopes });
+    return Response.json({ accessToken: commerceJwt, tokenType: 'Bearer', expiresIn: 3600, scopes });
   }, undefined, scopes);
 
-  await expect(provider.getAccessToken()).resolves.toBe('commerce-token');
+  await expect(provider.getAccessToken()).resolves.toBe(commerceJwt);
   expect(form?.get('scope')).toBe('precios:leer inventario:disponibilidad:leer');
 
   const incomplete = makeTokenProvider(async () => Response.json({
-    accessToken: 'incomplete-token', tokenType: 'Bearer', expiresIn: 3600, scopes: ['precios:leer'],
+    accessToken: commerceJwt, tokenType: 'Bearer', expiresIn: 3600, scopes: ['precios:leer'],
   }), undefined, scopes);
   await expect(incomplete.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
+test.each([
+  ['audience list without api-productos', catalogTestJwt({
+    aud: ['api-despacho', 'api-ventas'], scope: 'precios:leer inventario:disponibilidad:leer',
+  })],
+  ['JWT missing a requested commerce scope', catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'], scope: 'precios:leer',
+  })],
+])('rejects a commerce token with %s even when G7 response lists the requested scopes', async (_case, accessToken) => {
+  const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const provider = makeTokenProvider(async () => Response.json({
+    accessToken, tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+
+  await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
+test('rejects commerce permissions found only in the JWT scopes claim, not the G6-required scope claim', async () => {
+  const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const accessToken = catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'],
+    scope: undefined,
+    scopes,
+  });
+  const provider = makeTokenProvider(async () => Response.json({
+    accessToken, tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+
+  await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
+test('rejects commerce scopes encoded as an array in the JWT scope claim', async () => {
+  const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const accessToken = catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'],
+    scope: scopes,
+  });
+  const provider = makeTokenProvider(async () => Response.json({
+    accessToken, tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+
+  await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
+test.each([
+  ['an unexpected subject', { sub: 'modulo-otro' }],
+  ['a non-service token type', { tipo: 'usuario' }],
+])('rejects a commerce JWT with %s', async (_case, claimOverride) => {
+  const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const accessToken = catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'],
+    scope: scopes.join(' '),
+    ...claimOverride,
+  });
+  const provider = makeTokenProvider(async () => Response.json({
+    accessToken, tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+
+  await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
 });
 
 test('uses one in-flight token request for concurrent callers', async () => {
