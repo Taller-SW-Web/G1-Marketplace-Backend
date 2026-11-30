@@ -43,7 +43,7 @@ jobs:
       PERF_MAX_ERROR_RATE: '0.01'
     steps:
       - name: Checkout del repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js 22
         uses: actions/setup-node@v7
