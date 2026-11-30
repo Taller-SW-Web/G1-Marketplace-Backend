@@ -47,6 +47,7 @@ function hasRequiredGrant(token: string, requiredScopes: readonly string[], allo
     // Consistency check on the HTTPS issuer response. G6 validates the JWT signature.
     const claims: unknown = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
     if (!isRecord(claims)) return false;
+    if (claims.sub !== SERVICE_CLIENT_ID || claims.tipo !== 'servicio') return false;
     const { aud } = claims;
     const audienceMatches = aud === CATALOG_AUDIENCE ||
       (Array.isArray(aud) && aud.every(value => typeof value === 'string') && aud.includes(CATALOG_AUDIENCE));

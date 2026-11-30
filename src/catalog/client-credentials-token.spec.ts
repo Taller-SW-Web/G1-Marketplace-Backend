@@ -113,6 +113,23 @@ test('rejects commerce scopes encoded as an array in the JWT scope claim', async
   await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
 });
 
+test.each([
+  ['an unexpected subject', { sub: 'modulo-otro' }],
+  ['a non-service token type', { tipo: 'usuario' }],
+])('rejects a commerce JWT with %s', async (_case, claimOverride) => {
+  const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const accessToken = catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'],
+    scope: scopes.join(' '),
+    ...claimOverride,
+  });
+  const provider = makeTokenProvider(async () => Response.json({
+    accessToken, tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+
+  await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
 test('uses one in-flight token request for concurrent callers', async () => {
   let resolveResponse!: (response: Response) => void;
   const responsePromise = new Promise<Response>((resolve) => { resolveResponse = resolve; });

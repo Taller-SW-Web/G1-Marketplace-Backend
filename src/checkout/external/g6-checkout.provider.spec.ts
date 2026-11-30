@@ -2,6 +2,8 @@ import { ConfigService } from '@nestjs/config';
 import { G6CheckoutProvider, CHECKOUT_G6_PIN, CHECKOUT_G6_SCOPES } from './g6-checkout.provider';
 
 const token = `e30.${Buffer.from(JSON.stringify({
+  sub: 'modulo-marketplace',
+  tipo: 'servicio',
   aud: ['api-despacho', 'api-productos', 'api-ventas'],
   scope: CHECKOUT_G6_SCOPES.join(' '),
 })).toString('base64url')}.synthetic-signature`;
@@ -83,6 +85,7 @@ describe('G6CheckoutProvider (synthetic HTTP only)', () => {
 
   it('rejects scopes present only in the plural JWT claim before calling G6', async () => {
     const scopesOnlyToken = `e30.${Buffer.from(JSON.stringify({
+      sub: 'modulo-marketplace', tipo: 'servicio',
       aud: ['api-despacho', 'api-productos', 'api-ventas'],
       scopes: [...CHECKOUT_G6_SCOPES],
     })).toString('base64url')}.synthetic-signature`;
@@ -100,11 +103,34 @@ describe('G6CheckoutProvider (synthetic HTTP only)', () => {
 
   it('rejects an array-valued JWT scope claim before calling G6', async () => {
     const arrayScopeToken = `e30.${Buffer.from(JSON.stringify({
+      sub: 'modulo-marketplace', tipo: 'servicio',
       aud: ['api-despacho', 'api-productos', 'api-ventas'],
       scope: [...CHECKOUT_G6_SCOPES],
     })).toString('base64url')}.synthetic-signature`;
     fetchMock.mockImplementation(async (input: URL | RequestInfo) => String(input) === values.G7_TOKEN_URL
       ? jsonResponse({ accessToken: arrayScopeToken, tokenType: 'Bearer', expiresIn: 3600,
+        scopes: [...CHECKOUT_G6_SCOPES] })
+      : jsonResponse({ code: 'G6_MUST_NOT_BE_CALLED' }, 500));
+
+    await expect(provider.getPrice('ADI-ENT22-AZU-M')).rejects.toMatchObject({
+      diagnostic: 'G7_TOKEN_INVALID_RESPONSE',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(values.G7_TOKEN_URL);
+  });
+
+  it.each([
+    ['sub', { sub: 'modulo-otro' }],
+    ['tipo', { tipo: 'usuario' }],
+  ])('rejects an invalid JWT %s before calling G6', async (_claim, override) => {
+    const invalidClaimToken = `e30.${Buffer.from(JSON.stringify({
+      sub: 'modulo-marketplace', tipo: 'servicio',
+      aud: ['api-despacho', 'api-productos', 'api-ventas'],
+      scope: CHECKOUT_G6_SCOPES.join(' '),
+      ...override,
+    })).toString('base64url')}.synthetic-signature`;
+    fetchMock.mockImplementation(async (input: URL | RequestInfo) => String(input) === values.G7_TOKEN_URL
+      ? jsonResponse({ accessToken: invalidClaimToken, tokenType: 'Bearer', expiresIn: 3600,
         scopes: [...CHECKOUT_G6_SCOPES] })
       : jsonResponse({ code: 'G6_MUST_NOT_BE_CALLED' }, 500));
 
