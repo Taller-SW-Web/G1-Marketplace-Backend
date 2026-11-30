@@ -86,7 +86,7 @@
     "@apidevtools/swagger-cli": "4.0.4",
     "@nestjs/cli": "^11.0.24",
     "@nestjs/testing": "^11.2.7",
-    "@swc/core": "^1.16.18",
+    "@swc/core": "^1.16.22",
     "@swc/jest": "^0.2.39",
     "@types/compression": "^1.8.1",
     "@types/jest": "^30.0.0",
