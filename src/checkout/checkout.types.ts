@@ -11,12 +11,16 @@ export interface DeliveryAddress {
   province: string;
   department: string;
   reference?: string;
-  phone: string;
+  phone?: string;
 }
 
 export interface QuoteLine {
   sku: string;
   quantity: number;
+  /** Trusted catalog/quote metadata, when supplied by the pricing provider. */
+  productId?: string;
+  description?: string;
+  unitPrice?: Money;
 }
 
 export interface CheckoutQuote {
@@ -29,10 +33,17 @@ export interface CheckoutQuote {
   lines: QuoteLine[];
   addressId: string;
   cartVersion: number;
+  sources?: {
+    pricing: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
+    shipping: 'G5_FIXTURE' | 'MOCK';
+    benefits: 'G5_FIXTURE' | 'MOCK';
+    inventoryRevalidation: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
+  };
   selectedBenefit?: {
     type: 'COUPON';
     id: string;
     discount: Money;
+    code?: string;
   };
 }
 
@@ -46,7 +57,7 @@ export interface CheckoutContact {
 
 export interface SalesOrder {
   pedidoId: string;
-  estado: 'CREADO' | 'PAGADO' | 'ANULADO';
+  estado: 'CREADO' | 'PAGADO' | 'EN_PREPARACION' | 'DESPACHADO' | 'ENTREGADO' | 'ANULADO';
   total: Money;
   createdAt: string;
   failureCode?: string;
@@ -60,6 +71,7 @@ export interface CheckoutOperationView {
   total?: Money;
   createdAt?: string;
   revalidatedAt?: string;
+  revalidationSource?: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   failureCode?: string;
   recoveryRequired?: boolean;
 }

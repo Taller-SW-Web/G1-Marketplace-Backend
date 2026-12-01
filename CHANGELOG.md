@@ -1,3 +1,126 @@
+## [1.18.0](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.17.0...v1.18.0) (2026-11-26)
+
+### Features
+
+* **orders:** filter history on the Ventas contract ([5118873](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/5118873ce24195eec35d1b76ef81a0fabec06340))
+* **orders:** project dispatch after authorizing the buyer ([5d13c30](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/5d13c30c1885f25ce4ec8c7e689af0a19a15d89f))
+
+## [1.17.0](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.16.0...v1.17.0) (2026-11-26)
+
+### Features
+
+* **checkout:** isolate G5 trial quote and stock fixtures ([4d880d6](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/4d880d6f9a65d357cdd5bc47b1e9d9034e6df7c7))
+* **checkout:** prepare gated G5 sales integration ([359a840](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/359a840d85f5f146cf0ee37ad5d2de9af33cdab4))
+
+## [1.16.0](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.15.0...v1.16.0) (2026-11-26)
+
+### Features
+
+* **h5-295:** add gated G5 order adapters ([62bea9f](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/62bea9f4d51b780ee10a1eeeaeec61fabf894a75))
+
+### Bug Fixes
+
+* normalize pinned G5 snapshots across line endings ([b70c953](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/b70c953977070e66e90bfb0440165e6a48bcc369))
+* **security:** narrow synthetic G5 fixture finding ([066df83](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/066df83ffbd0c1cc5d548b2387731683520fab3c))
+
+## [1.15.0](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.14.0...v1.15.0) (2026-11-26)
+
+### Features
+
+* **h5-sales:** add fail-closed shipment webhook ([0d9c08f](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/0d9c08f4ab755d2c656610a30997f9a894299b8e))
+* **webhook:** persist shipment event inbox ([cbbbea3](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/cbbbea3faaa5591076167bd5c9dd4e29e8ccd3f9))
+
+### Bug Fixes
+
+* **webhook:** align H-05 contract and test inbox ([a91cbe7](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/a91cbe71f7c0e3517307f6629db8ac31fb02ff81))
+
+## [1.14.0](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.13.0...v1.14.0) (2026-11-26)
+
+### Features
+
+* **g7:** preparar la ronda funcional con códigos de correo ([bddbd88](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/bddbd883c3ea8ee96a813f70330b7627f3b3b049))
+
+## [1.13.0](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.12.0...v1.13.0) (2026-11-26)
+
+### Features
+
+* **rabbitmq:** admitir un usuario de pruebas compartido ([18ba05c](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/18ba05c3bd18362d75f8b9c690e85adc34ce73b9)), closes [#313](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/313)
+* **rabbitmq:** preparar el broker de pruebas de Seguridad ([b232e28](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/b232e28752aefc523fae5e3fe030b60ae3abeb9e)), closes [#313](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/313)
+
+### Bug Fixes
+
+* **rabbitmq:** align DLX topology and retry permissions ([8c64511](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/8c64511acbf3f682619ec76d3420da77004d1db3))
+* **rabbitmq:** etiquetar el transporte de publicación y lectura ([8c430e1](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/8c430e1ae3a9f15efe4888bc8dd15b6f7e49f3bd))
+
+## [1.12.0](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.11.0...v1.12.0) (2026-11-24)
+
+### Features
+
+* **ci:** agregar gates SAST/Gitleaks/SCA, Dependabot y keep-alive H5 ([f053bd2](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/f053bd2fca2cc48e19ea1950e7ce97e6c49c9d5c))
+* **ci:** agregar quality gate de cobertura Jest para TASK-H5-CICD-007 ([e794f8f](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/e794f8fb984b82eb78a6582a7945708b1a2be0a0))
+
+### Bug Fixes
+
+* **ci:** atender observaciones de review en OSV gate, licencias, cobertura y keep-alive ([0b33210](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/0b332109e38022e568455b86b1364dc019e55471))
+* **ci:** auditar falsos positivos de prueba en .gitleaksignore y acotar Semgrep a src/ ([78ff7a7](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/78ff7a766bbfb8ff731541452235517283be91fe))
+* **security:** especificar authTagLength de 16 bytes en AES-256-GCM en SessionStore ([2f9fd70](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/2f9fd70160f7503fbe116c58b267a1fd192d699f))
+
+## [1.11.0](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.10.2...v1.11.0) (2026-11-24)
+
+### Features
+
+* **csat:** registrar evaluacion autorizada con gates y pruebas aisladas ([1ce075e](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/1ce075e07a60989ce742837193cae7272eec20ca))
+* **h4:** integrar favoritos y CSAT con gates ([0a52051](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/0a520517d596c419d3653c2c12abc9bb2449a442))
+* **wishlist:** integrar catalogo publico G6 ([c00229c](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/c00229c9ccc59f06b5bc42fd84196117ae8e3b84))
+* **wishlist:** integrar pricing e inventario G6 rc3 ([09100f9](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/09100f96bb56b7f963a9ecb92ed364788e8627fd))
+* **wishlist:** preparar G6 y reforzar aislamiento de favoritos ([8017739](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/801773949deaef8da249ca32a10d7a353943188e))
+
+### Bug Fixes
+
+* **checkout:** evitar completion anterior a creation ([7faefbe](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/7faefbe4d20f916436f04af52768a50373c21948))
+* **ci:** scope H4 verification and validate PostgreSQL constraints ([a262f78](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/a262f78cd386257da086c5e3a44dc4765967002a))
+* **csat:** rechazar campos nulos y probar respuestas inciertas ([723d30f](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/723d30f51f8ecff345afe3e253dda76722d4f413)), closes [#195](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/195) [#198](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/198)
+* **f039:** sacar catalogo de la transaccion ([f8065da](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/f8065da2e1a0be3dfc9fba4b3d7086c1507d5922))
+* **test:** diagnose unavailable Docker before isolated checks ([87edc10](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/87edc101e531db9ebe6821c2790ce7882a19a4dc))
+* **wishlist:** acotar consultas G6 y rechazar SKU invalidos ([b917273](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/b917273699e2f97e3ee1c61a6db194d7f9394736)), closes [#175](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/175) [#180](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/180) [#183](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/183) [#190](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/190) [#193](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/193)
+
+## [1.10.2](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.10.1...v1.10.2) (2026-11-23)
+
+### Bug Fixes
+
+* **apim:** usar OriginalUrl.Path para rutas publicas en api-policy.xml ([c910900](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/c9109000942660e13b304f73e8b3dd94f2d2ed24))
+
+## [1.10.1](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.10.0...v1.10.1) (2026-11-23)
+
+### Bug Fixes
+
+* **apim:** corregir comillas en atributo condition de api-policy.xml ([140f678](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/140f67827fd608bc16686c3bed59afcbc613aa72))
+
+## [1.10.0](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.9.0...v1.10.0) (2026-11-23)
+
+### Features
+
+* **apim:** agregar politicas APIM como codigo y workflow de despliegue ([aa3e30d](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/aa3e30db7d8d475c005d3778401fdc405989b74f))
+
+## [1.9.0](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.8.4...v1.9.0) (2026-11-23)
+
+### Features
+
+* **checkout:** adaptar direcciones del titular al contrato de Seguridad ([a7733f7](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/a7733f7560449e1af9ce9f6ba28fef897414101e))
+
+## [1.8.4](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.8.3...v1.8.4) (2026-11-22)
+
+### Bug Fixes
+
+* **auth:** logout no declara revocacion limpia si la sesion guardada es ilegible (F-003) ([6396265](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/63962658e1235e4cc855ec5f3afae6d1ffef3422))
+
+## [1.8.3](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.8.2...v1.8.3) (2026-11-22)
+
+### Bug Fixes
+
+* **dast:** ejecuta el análisis desde revisiones identificadas ([d5d1cd5](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/d5d1cd5a198df06e63d076e9e02765b6eff067e2))
+* **g7:** validar respuestas previas a OTP y el plazo de lectura ([4cdb2d6](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/4cdb2d60adcb8c9a66d9c0b501db52e40115ea4b))
+
 ## [1.8.2](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/compare/v1.8.1...v1.8.2) (2026-11-07)
 
 ### Bug Fixes

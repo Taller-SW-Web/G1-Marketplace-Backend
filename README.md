@@ -1,5 +1,7 @@
 # 🛒 Canal Marketplace Multicanal
 
+> **Corte Diego H4 — 28/10/2026:** [implementación, entregas y revisión](docs/DIEGO-H4-ENTREGAS.md). Favoritos conserva el producto al agregar al carrito; CSAT y G6 nuevos permanecen sujetos a aprobación y pruebas REAL. Pruebas de BD únicamente en PostgreSQL 16 desechable mediante `npm run test:diego:isolated`; esto amplía la restricción histórica de BD sólo para ese entorno aislado. No acredita despliegue ni cierre automático de issues.
+
 > **Entorno actual solicitado: Docker local.** Render queda como referencia futura. Consultar [Docker H3](docs/DOCKER-H3.md) para levantar los tres servicios. No se ha desplegado en Render.
 
 > **Resolución vigente del PR #15:** [conflictos, decisiones y registro para auditoría](docs/evidencias/h3/resolucion-conflictos-pr15.md).
@@ -125,11 +127,15 @@ Las pruebas Jest usan SWC para transformar TypeScript; el build de producción N
 
 `DATABASE_URL` es obligatorio al arrancar. `CORS_ORIGINS` acepta orígenes separados por coma; en Render debe configurarse en el dashboard antes de permitir llamadas desde el frontend. Las migraciones siguen gestionándose con `prisma migrate deploy` durante el arranque del servicio; este setup no cambia el esquema ni las migraciones.
 
+### Benchmark local del catálogo (MOCK)
+
+`npm run perf:local` sólo ejecuta el cliente: primero compila y arranca el backend MOCK en `127.0.0.1:10000`, con `CATALOG_CACHE_TTL_MS=0`. Luego ejecuta el comando desde otra terminal. Consulta la [guía de arranque y medición local](docs/performance/h5-304.md#ejecución-local-del-runner-mock). No uses `localhost` ni un entorno desplegado; el runner sólo acepta HTTP sobre IP loopback. La salida no es evidencia de aceptación de #304.
+
 ### F-028 — historial de pedidos (corte local H3)
 
-El endpoint `GET /api/v1/orders/me?page=0&pageSize=10` se puede ejecutar localmente con una fixture sintética. Para habilitarla, establece `ORDERS_SOURCE=mock` y selecciona un principal fijo del servidor con `ORDERS_MOCK_CUSTOMER_ID=customer-demo-001` (también existen `customer-demo-002` y `customer-demo-empty`). No se acepta identidad del cliente por header/query/body; en particular, `clienteId` no es un parámetro válido. Sin fuente/principal configurados, el endpoint responde no disponible; `mock` se rechaza en producción. Las respuestas llevan `X-Orders-Source` y `Cache-Control: no-store`.
+Los endpoints `GET /api/v1/orders/me?page=0&pageSize=10` y `GET /api/v1/orders/:orderId` exigen bearer JWT y usan el `sub` autenticado; no aceptan identidad por header/query/body y `clienteId` no es un parámetro válido. En desarrollo/pruebas, `ORDERS_SOURCE=mock` sirve fixtures sólo a principals sintéticos conocidos; `mock` se rechaza en producción. Las respuestas llevan `Cache-Control: no-store`.
 
-Este modo no valida JWT y no integra Ventas; el principal fijo sólo permite renderizar una cuenta sintética de demostración y no representa autenticación ni una prueba de autorización real. No se guardan pedidos en Prisma. La integración I-03 con `GET /api/v1/pedidos/me` queda pendiente de homologación y prueba autorizada.
+El modo `real` llama `GET /api/v1/pedidos/me` con el mismo token de usuario y traduce la paginación local (base 0) a G5 (base 1); el detalle también reenvía el JWT de cliente. Checkout puede seleccionar G5 con `CHECKOUT_SALES_SOURCE=g5`, pero exige `AUTH_ENABLED=true`, `USE_MOCKS=false`, `CHECKOUT_ADDRESS_SOURCE=g7`, `G5_SALES_INTEGRATION_APPROVED=true`, un origen `VENTAS_BASE_URL` HTTPS y credenciales G7 de servicio en el gestor privado. Los defaults mantienen G5 desactivado. El POST usa `client_credentials` de G7 sin pedir `scope` ni `audience`; lecturas usan el JWT del comprador. El mapeo falla cerrado si faltan precio/producto, método de pago o importes coherentes. El fallback contractual `PROD-101`/`SKU-AUR-01` es opt-in y está sujeto a cotización válida. La preparación local, sus límites y pruebas están en [H5-G5-CHECKOUT-PREPARE.md](docs/evidencias/H5/H5-G5-CHECKOUT-PREPARE.md); no acredita disponibilidad ni homologación runtime con G5/G7 y no autoriza despliegue o creación de pedidos.
 
 ---
 

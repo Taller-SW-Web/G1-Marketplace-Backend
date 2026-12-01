@@ -3,9 +3,29 @@ import { validateTestDatabase } from '../../scripts/test-database';
 
 describe('Environment boundaries', () => {
   const base = { DATABASE_URL: 'postgresql://localhost/development', NODE_ENV: 'test' };
+  it('rejects invalid integration flags and mixed real providers/sandbox identity', () => {
+    for (const key of ['WISHLIST_G6_APPROVED', 'WISHLIST_G6_QUANTITY_APPROVED', 'CHECKOUT_G6_INTEGRATION_APPROVED',
+      'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED', 'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED']) {
+      expect(() => validateEnvironment({ ...base, [key]: 'yes' })).toThrow();
+    }
+    expect(() => validateEnvironment({ ...base, WISHLIST_SOURCE: 'other' })).toThrow();
+    const sandbox = { ...base, H3_SANDBOX_ENABLED: 'true', H3_JWT_SECRET: 'synthetic-test-only-'.repeat(3) };
+    expect(() => validateEnvironment({ ...sandbox, WISHLIST_SOURCE: 'real' })).toThrow();
+    expect(() => validateEnvironment({ ...sandbox, CSAT_ENABLED: 'true' })).toThrow();
+  });
   it('keeps sandbox off by default and supports existing CORS variable', () => {
     expect(validateEnvironment({ ...base, CORS_ORIGINS: 'http://localhost:3000' }))
-      .toMatchObject({ H3_SANDBOX_ENABLED: false, CORS_ORIGINS: ['http://localhost:3000'] });
+      .toMatchObject({ H3_SANDBOX_ENABLED: false, CORS_ORIGINS: ['http://localhost:3000'],
+        CHECKOUT_SALES_SOURCE: 'mock', CHECKOUT_G6_SOURCE: 'mock', CHECKOUT_G6_INTEGRATION_APPROVED: 'false',
+        CHECKOUT_G6_PRICE_APPROVED: 'false', CHECKOUT_G6_QUANTITY_APPROVED: 'false',
+        G5_SALES_INTEGRATION_APPROVED: 'false', G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: 'false', CATALOG_CACHE_TTL_MS: 0 });
+  });
+  it('allows the public catalog cache to be disabled or bounded to five minutes', () => {
+    expect(validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: '0' }).CATALOG_CACHE_TTL_MS).toBe(0);
+    expect(validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: '300000' }).CATALOG_CACHE_TTL_MS).toBe(300000);
+    for (const ttl of ['abc', -1, 1, 999, 300001, 1.5]) {
+      expect(() => validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: ttl })).toThrow();
+    }
   });
   it.each(['production', '', undefined])('rejects sandbox for NODE_ENV=%s', (environment) => {
     expect(() => validateEnvironment({ ...base, NODE_ENV: environment, H3_SANDBOX_ENABLED: 'true', H3_JWT_SECRET: 'x'.repeat(32) })).toThrow();
@@ -24,6 +44,56 @@ describe('Environment boundaries', () => {
   });
   it('requires an adequate sandbox secret', () => {
     expect(() => validateEnvironment({ ...base, H3_SANDBOX_ENABLED: 'true', H3_JWT_SECRET: 'short' })).toThrow();
+  });
+  it('keeps the RabbitMQ consumer disabled by default and requires a private URL when enabled', () => {
+    expect(validateEnvironment(base)).toMatchObject({
+      SECURITY_EVENTS_ENABLED: false,
+      SECURITY_EVENTS_PREFETCH: 1,
+      SECURITY_EVENTS_MAX_RETRIES: 3,
+      SECURITY_EVENTS_BACKOFF_BASE_MS: 1000,
+      SECURITY_EVENTS_BACKOFF_MAX_MS: 30000,
+    });
+    expect(() => validateEnvironment({ ...base, SECURITY_EVENTS_ENABLED: 'true' })).toThrow(
+      'RABBITMQ_URL is required when SECURITY_EVENTS_ENABLED=true',
+    );
+    expect(() => validateEnvironment({ ...base, SECURITY_EVENTS_ENABLED: 'true',
+      RABBITMQ_URL: 'amqps://user:secret@broker.example/vhost' })).toThrow(
+      'SECURITY_EVENTS_MAX_RETRIES must be explicitly configured when SECURITY_EVENTS_ENABLED=true',
+    );
+  });
+  it('validates RabbitMQ transport security and bounded consumer prefetch', () => {
+    expect(validateEnvironment({ ...base, SECURITY_EVENTS_ENABLED: 'true',
+      RABBITMQ_URL: 'amqps://user:secret@broker.example/vhost',
+      SECURITY_EVENTS_MAX_RETRIES: '3',
+      SECURITY_EVENTS_BACKOFF_BASE_MS: '1000',
+      SECURITY_EVENTS_BACKOFF_MAX_MS: '30000' }))
+      .toMatchObject({ SECURITY_EVENTS_ENABLED: true });
+    expect(() => validateEnvironment({ ...base, SECURITY_EVENTS_ENABLED: 'true',
+      RABBITMQ_URL: 'amqps://user:secret@broker.example/vhost' })).toThrow(
+      'SECURITY_EVENTS_MAX_RETRIES must be explicitly configured when SECURITY_EVENTS_ENABLED=true',
+    );
+    expect(() => validateEnvironment({ ...base, NODE_ENV: 'production', SECURITY_EVENTS_ENABLED: 'true',
+      RABBITMQ_URL: 'amqp://user:secret@broker.example/vhost',
+      SECURITY_EVENTS_MAX_RETRIES: '3',
+      SECURITY_EVENTS_BACKOFF_BASE_MS: '1000',
+      SECURITY_EVENTS_BACKOFF_MAX_MS: '30000' })).toThrow('must use TLS');
+    expect(() => validateEnvironment({ ...base, SECURITY_EVENTS_PREFETCH: '0' })).toThrow();
+    expect(() => validateEnvironment({ ...base, SECURITY_EVENTS_MAX_RETRIES: '0' })).toThrow();
+    expect(() => validateEnvironment({ ...base, SECURITY_EVENTS_BACKOFF_BASE_MS: '0' })).toThrow();
+    expect(() => validateEnvironment({ ...base, SECURITY_EVENTS_BACKOFF_MAX_MS: '999' })).toThrow();
+  });
+  it('normalizes bounded RabbitMQ retry and backoff settings', () => {
+    expect(validateEnvironment(base)).toMatchObject({
+      SECURITY_EVENTS_MAX_RETRIES: 3,
+      SECURITY_EVENTS_BACKOFF_BASE_MS: 1000,
+      SECURITY_EVENTS_BACKOFF_MAX_MS: 30000,
+    });
+    expect(validateEnvironment({ ...base, SECURITY_EVENTS_MAX_RETRIES: '4',
+      SECURITY_EVENTS_BACKOFF_BASE_MS: '500', SECURITY_EVENTS_BACKOFF_MAX_MS: '8000' }))
+      .toMatchObject({ SECURITY_EVENTS_MAX_RETRIES: 4, SECURITY_EVENTS_BACKOFF_BASE_MS: 500,
+        SECURITY_EVENTS_BACKOFF_MAX_MS: 8000 });
+    expect(() => validateEnvironment({ ...base, SECURITY_EVENTS_MAX_RETRIES: '0' })).toThrow();
+    expect(() => validateEnvironment({ ...base, SECURITY_EVENTS_BACKOFF_MAX_MS: '500' })).toThrow();
   });
   it('preserves develop production mock restrictions and requires explicit production auth', () => {
     expect(() => validateEnvironment({ ...base, NODE_ENV: 'production', USE_MOCKS: 'true' })).toThrow();
@@ -63,6 +133,68 @@ describe('Environment boundaries', () => {
     expect(() => validateEnvironment({ ...g7, AUTH_SESSION_KEY: '' })).toThrow();
     expect(() => validateEnvironment({ ...g7, G1_WEB_ORIGIN: 'https://g1.example/path' })).toThrow();
     expect(() => validateEnvironment({ ...g7, HTTP_TIMEOUT_MS: '30000' })).toThrow();
+  });
+  it('validates independent checkout timeouts without relaxing the G7 user-session limit', () => {
+    expect(validateEnvironment(g7)).toMatchObject({ G5_SALES_TIMEOUT_MS: 30_000, G7_SERVICE_TOKEN_TIMEOUT_MS: 15_000 });
+    expect(validateEnvironment({ ...g7, HTTP_TIMEOUT_MS: '5000', G5_SALES_TIMEOUT_MS: '60000', G7_SERVICE_TOKEN_TIMEOUT_MS: '25000' }))
+      .toMatchObject({ HTTP_TIMEOUT_MS: 5_000, G5_SALES_TIMEOUT_MS: 60_000, G7_SERVICE_TOKEN_TIMEOUT_MS: 25_000 });
+    expect(() => validateEnvironment({ ...g7, G5_SALES_TIMEOUT_MS: '60001' })).toThrow(/G5_SALES_TIMEOUT_MS/);
+    expect(() => validateEnvironment({ ...g7, G7_SERVICE_TOKEN_TIMEOUT_MS: '10.5' })).toThrow(/G7_SERVICE_TOKEN_TIMEOUT_MS/);
+    expect(() => validateEnvironment({ ...g7, HTTP_TIMEOUT_MS: '5800', G5_SALES_TIMEOUT_MS: '30000' })).toThrow(/G7 session flow/);
+  });
+  it('enables G5 checkout only with G7 service credentials, live auth, G7 addresses and explicit approval', () => {
+    const g5 = {
+      ...g7,
+      USE_MOCKS: 'false',
+      CHECKOUT_ADDRESS_SOURCE: 'g7',
+      CHECKOUT_SALES_SOURCE: 'g5',
+      G5_SALES_INTEGRATION_APPROVED: 'true',
+      G7_SERVICE_CLIENT_ID: 'modulo-marketplace',
+      G7_SERVICE_CLIENT_SECRET: 'synthetic-only-service-secret-value-123456',
+      VENTAS_BASE_URL: 'https://g5-api-gateway.example',
+    };
+    expect(validateEnvironment(g5)).toMatchObject({ CHECKOUT_SALES_SOURCE: 'g5', G5_SALES_INTEGRATION_APPROVED: 'true' });
+    expect(() => validateEnvironment({ ...g5, USE_MOCKS: 'true' })).toThrow();
+    expect(() => validateEnvironment({ ...g5, G5_SALES_INTEGRATION_APPROVED: 'false' })).toThrow();
+    expect(() => validateEnvironment({ ...g5, CHECKOUT_ADDRESS_SOURCE: 'fixture' })).toThrow();
+    expect(() => validateEnvironment({ ...g5, G7_SERVICE_CLIENT_SECRET: '' })).toThrow();
+    expect(() => validateEnvironment({ ...g5, VENTAS_BASE_URL: 'http://g5.example' })).toThrow();
+    const fixture = {
+      customerId: '11111111-1111-4111-8111-111111111111', sku: 'SKU-TEST', productId: 'PROD-TEST',
+      unitPriceCents: 1500, shippingCents: 0, paymentMethod: 'SIMULADO', expiresAt: '2030-01-01T18:00:00.000Z',
+    };
+    const trial = { ...g5, NODE_ENV: 'production', CHECKOUT_G5_TEST_FIXTURE: JSON.stringify(fixture) };
+    expect(validateEnvironment(trial)).toMatchObject({ USE_MOCKS: false, CHECKOUT_SALES_SOURCE: 'g5' });
+    expect(() => validateEnvironment({ ...trial, USE_MOCKS: 'true' })).toThrow();
+    expect(() => validateEnvironment({ ...trial, CHECKOUT_SALES_SOURCE: 'mock' })).toThrow(/CHECKOUT_G5_TEST_FIXTURE/);
+    expect(() => validateEnvironment({ ...trial, G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: 'true' })).toThrow(/CHECKOUT_G5_TEST_FIXTURE/);
+    expect(() => validateEnvironment({ ...trial, CHECKOUT_G5_TEST_FIXTURE: JSON.stringify({ ...fixture, unitPriceCents: -1 }) }))
+      .toThrow(/CHECKOUT_G5_TEST_FIXTURE/);
+  });
+  it('keeps G6 checkout disabled by default and requires separate approval, contract pin and service credentials for REAL', () => {
+    const g6 = {
+      ...base,
+      CHECKOUT_G6_SOURCE: 'real',
+      CHECKOUT_G6_INTEGRATION_APPROVED: 'true',
+      CHECKOUT_G6_PRICE_APPROVED: 'true',
+      CHECKOUT_G6_QUANTITY_APPROVED: 'true',
+      CHECKOUT_G6_CONTRACT_VERSION: '0.7.0-rc.3',
+      CHECKOUT_G6_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
+      PRODUCTOS_BASE_URL: 'https://g6.example.test',
+      G7_TOKEN_URL: 'https://g7.example.test/api/v1/auth/token',
+      PRODUCTOS_CLIENT_SECRET: 'synthetic-only-secret-value-long-enough-for-validation',
+      WISHLIST_COMMERCE_AUTH_MODE: 'client-credentials',
+    };
+    expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'true' })).toThrow(/USE_MOCKS=false/);
+    expect(validateEnvironment({ ...g6, USE_MOCKS: 'false' })).toMatchObject({
+      CHECKOUT_G6_SOURCE: 'real',
+      CHECKOUT_G6_INTEGRATION_APPROVED: 'true',
+      CHECKOUT_G6_PRICE_APPROVED: 'true',
+      CHECKOUT_G6_QUANTITY_APPROVED: 'true',
+    });
+    expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'false', CHECKOUT_G6_PRICE_APPROVED: 'false' })).toThrow(/explicit approval/);
+    expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'false', CHECKOUT_G6_CONTRACT_BLOB: 'wrong' })).toThrow(/pinned/);
+    expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'false', WISHLIST_COMMERCE_AUTH_MODE: 'service-token' })).toThrow(/client-credentials/);
   });
   it('rejects mixing real G7 sessions with mock identity', () => {
     expect(() => validateEnvironment({ ...g7, H3_AUTH_MOCK: 'true' })).toThrow();

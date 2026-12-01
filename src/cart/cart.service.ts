@@ -145,8 +145,17 @@ export class CartService {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`cart:${owner}`}, 0))::text`;
   }
 
+  async getActiveItemQuantity(params: { customerId: string; sku: string }): Promise<number> {
+    const item = await this.prisma.cartItem.findFirst({
+      where: { sku: params.sku.trim(), cart: { customerId: params.customerId, state: CartState.ACTIVE } },
+      select: { quantity: true },
+    });
+    return item?.quantity ?? 0;
+  }
+
   async addItemInTransaction(tx: Prisma.TransactionClient, params: AddCartParams,
-    quote?: (sku: string, totalQuantity: number) => Promise<CommerceQuote>): Promise<AddItemResult> {
+    quote?: (sku: string, totalQuantity: number) => Promise<CommerceQuote>,
+    expectedTotalQuantity?: number): Promise<AddItemResult> {
     const { sessionHash, customerId, sku } = params;
     const quantity = params.quantity ?? 1;
 
@@ -179,6 +188,9 @@ export class CartService {
 
     let isCreated = false;
     const totalQuantity = (existingItem?.quantity ?? 0) + parsedQty;
+    if (expectedTotalQuantity !== undefined && totalQuantity !== expectedTotalQuantity) {
+      throw new ConflictException({ code: 'CART_CHANGED_RETRY', message: 'El carrito cambió; vuelve a intentarlo' });
+    }
     const commercial = quote ? await quote(sku.trim(), totalQuantity) : undefined;
     if (commercial && (!Number.isFinite(commercial.amount) || commercial.amount < 0
       || commercial.currency !== cart.currency || !Number.isSafeInteger(commercial.version) || commercial.version < 0)) {
@@ -362,7 +374,7 @@ export class CartService {
     customerId?: string;
     sku: string;
     expectedVersion?: number;
-  }): Promise<{ mutated: boolean; version: number }> {
+  }): Promise<{ mutated: boolean; version: number | null }> {
     return this.prisma.$transaction(async (tx) => {
       return this.removeItemFromCartInTransaction(tx, params);
     });
@@ -376,7 +388,7 @@ export class CartService {
       sku: string;
       expectedVersion?: number;
     },
-  ): Promise<{ mutated: boolean; version: number }> {
+  ): Promise<{ mutated: boolean; version: number | null }> {
     const { sessionHash, customerId, sku, expectedVersion } = params;
 
     if (!sku || typeof sku !== 'string' || sku.trim() === '') {
@@ -394,8 +406,29 @@ export class CartService {
       });
     }
 
-    await this.lockOwner(tx, { sessionHash, customerId });
-    const cart = await this.getOrCreateCart(tx, { sessionHash, customerId });
+    if (customerId || sessionHash) {
+      await this.lockOwner(tx, { sessionHash, customerId });
+    }
+
+    let cart: CartWithItems | null = null;
+    if (customerId) {
+      cart = await tx.cart.findFirst({
+        where: { customerId, state: CartState.ACTIVE },
+        include: { items: true },
+      });
+    }
+    if (!cart && sessionHash) {
+      cart = await tx.cart.findFirst({
+        where: {
+          anonymousSessionHash: sessionHash,
+          ...(customerId ? { customerId: null } : {}),
+          state: CartState.ACTIVE,
+        },
+        include: { items: true },
+      });
+    }
+
+    if (!cart) return { mutated: false, version: null };
 
     if (expectedVersion !== undefined && cart.version !== expectedVersion) {
       throw new ConflictException({
@@ -416,6 +449,14 @@ export class CartService {
     if (!existingItem) {
       // Idempotente (RN-F018-03 / API-CA-F018-01): si ya no existe, resultado final seguro sin mutación
       return { mutated: false, version: cart.version };
+    }
+
+    if (customerId && !cart.customerId) {
+      cart = await tx.cart.update({
+        where: { id: cart.id },
+        data: { customerId, anonymousSessionHash: null },
+        include: { items: true },
+      });
     }
 
     await tx.cartItem.delete({
