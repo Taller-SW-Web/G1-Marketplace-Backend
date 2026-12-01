@@ -171,6 +171,25 @@ describe('CheckoutService', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('preserves an existing PREPARED operation when a G6 read-only quote is refreshed', async () => {
+    const prepared = baseOperation();
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ data }) => {
+      Object.assign(prepared, data);
+      return { count: 1 };
+    });
+    gateway.isG6ReadOnlyMode.mockReturnValue(true);
+
+    await service.createQuote(
+      customerId,
+      'valid-test-token',
+      { addressId: 'ADR-1', cartVersion: 8 },
+    );
+
+    expect(gateway.createQuote).toHaveBeenCalled();
+    expect(prepared.state).toBe(CheckoutOperationState.PREPARED);
+    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
+  });
+
   it('rejects a quote provider response bound to a different cart snapshot and preserves the active quote', async () => {
     const previousQuote = { ...quote, quoteId: 'Q-PREVIOUS' };
     quotes.replace(customerId, previousQuote);

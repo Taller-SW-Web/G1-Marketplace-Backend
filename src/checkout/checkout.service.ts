@@ -154,7 +154,9 @@ export class CheckoutService {
     }, 'QUOTE_UNAVAILABLE');
 
     return this.withCustomerContextLock(customerId, async () => {
-      await this.invalidatePreparedOperations(customerId);
+      if (!this.gateway.isG6ReadOnlyMode?.()) {
+        await this.invalidatePreparedOperations(customerId);
+      }
       return this.quotes.replace(customerId, quote);
     });
   }
