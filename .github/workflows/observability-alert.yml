@@ -6,7 +6,8 @@ name: Observability Alert (Health, Latency & 5xx Gate)
 # Umbrales:
 #   - /health HTTP != 200 o database.connected != true
 #   - latencia /health > MAX_LATENCY_MS (default: 3000 ms) tras reintento
-#   - tasa de error 5xx en /metrics > MAX_5XX_RATE (default: 0.05 = 5%) cuando totalRequests >= 20
+#   - /metrics no disponible (HTTP != 200, timeout o JSON inválido) -> SIEMPRE dispara alerta
+#   - tasa de error 5xx en ventana móvil de 15 min (window15m) > MAX_5XX_RATE (5%) cuando window15m.totalRequests >= 20
 on:
   schedule:
     - cron: '*/15 * * * *'
@@ -27,18 +28,20 @@ permissions:
 
 jobs:
   observability-check:
-    name: Verificar /health, /metrics y disparar alerta si supera umbral
+    name: Verificar /health, /metrics (15m) y disparar alerta si supera umbral
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       BASE_URL: ${{ vars.BACKEND_OBSERVABILITY_URL || 'https://g1-marketplace-backend.onrender.com' }}
+      METRICS_API_KEY: ${{ secrets.METRICS_API_KEY }}
       MAX_LATENCY_MS: ${{ github.event.inputs.max_latency_ms || '3000' }}
       MAX_5XX_RATE: '0.05'
+      MIN_WINDOW_REQUESTS: '20'
       ALERT_OWNER: 'andreus710'
       DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Evaluar salud, latencia y métricas operativas (sin secretos ni PII)
+      - name: Evaluar salud, latencia y métricas en ventana móvil de 15 min (sin secretos ni PII)
         id: probe
         run: |
           node -e '
@@ -46,6 +49,8 @@ jobs:
             const base = process.env.BASE_URL.replace(/\/$/, "");
             const maxLatencyMs = Number(process.env.MAX_LATENCY_MS || 3000);
             const max5xxRate = Number(process.env.MAX_5XX_RATE || 0.05);
+            const minWindowRequests = Number(process.env.MIN_WINDOW_REQUESTS || 20);
+            const metricsToken = (process.env.METRICS_API_KEY || "").trim();
 
             async function probeHealth() {
               const t0 = performance.now();
@@ -74,23 +79,35 @@ jobs:
             }
 
             async function probeMetrics() {
+              if (!metricsToken) {
+                return { available: false, httpStatus: 0, reason: "METRICS_API_KEY no configurado en GitHub Secrets" };
+              }
               try {
                 const res = await fetch(`${base}/metrics`, {
-                  headers: { Accept: "application/json" },
+                  headers: {
+                    Accept: "application/json",
+                    "X-Metrics-Token": metricsToken,
+                  },
                   signal: AbortSignal.timeout(15000),
                 });
-                if (res.status !== 200) return { available: false, httpStatus: res.status };
+                if (res.status !== 200) {
+                  return { available: false, httpStatus: res.status, reason: `HTTP ${res.status}` };
+                }
                 const json = await res.json();
+                const win = json?.http?.window15m;
+                if (!win || typeof win.totalRequests !== "number" || typeof win.error5xxRate !== "number") {
+                  return { available: false, httpStatus: res.status, reason: "JSON sin bloque http.window15m" };
+                }
                 return {
                   available: true,
                   httpStatus: res.status,
-                  totalRequests: json?.http?.totalRequests ?? 0,
-                  errors5xx: json?.http?.errors5xx ?? 0,
-                  error5xxRate: json?.http?.error5xxRate ?? 0,
+                  window15mTotal: win.totalRequests,
+                  window15mErrors5xx: win.errors5xx ?? 0,
+                  window15mError5xxRate: win.error5xxRate,
                   p95Ms: json?.http?.latencyMs?.p95 ?? 0,
                 };
-              } catch {
-                return { available: false, httpStatus: 0 };
+              } catch (err) {
+                return { available: false, httpStatus: 0, reason: err.message };
               }
             }
 
@@ -106,8 +123,10 @@ jobs:
               if (health.httpStatus !== 200) reasons.push(`HTTP /health=${health.httpStatus} (esperado 200)`);
               if (!health.dbConnected) reasons.push("database.connected=false en /health");
               if (health.elapsedMs > maxLatencyMs) reasons.push(`latencia /health=${health.elapsedMs}ms > umbral ${maxLatencyMs}ms`);
-              if (metrics.available && metrics.totalRequests >= 20 && metrics.error5xxRate > max5xxRate) {
-                reasons.push(`tasa 5xx=${(metrics.error5xxRate * 100).toFixed(2)}% > umbral ${(max5xxRate * 100).toFixed(2)}%`);
+              if (!metrics.available) {
+                reasons.push(`metrics_unavailable: /metrics no disponible (HTTP ${metrics.httpStatus}, ${metrics.reason})`);
+              } else if (metrics.window15mTotal >= minWindowRequests && metrics.window15mError5xxRate > max5xxRate) {
+                reasons.push(`tasa 5xx (ventana 15m)=${(metrics.window15mError5xxRate * 100).toFixed(2)}% > umbral ${(max5xxRate * 100).toFixed(2)}%`);
               }
 
               const alertTriggered = reasons.length > 0;
@@ -115,7 +134,7 @@ jobs:
                 checkedAt: new Date().toISOString(),
                 owner: process.env.ALERT_OWNER,
                 baseUrl: base,
-                thresholds: { maxLatencyMs, max5xxRate },
+                thresholds: { maxLatencyMs, max5xxRate, minWindowRequests },
                 health,
                 metrics,
                 alertTriggered,
@@ -128,7 +147,7 @@ jobs:
                 `- **Owner:** @${process.env.ALERT_OWNER}`,
                 `- **Base URL:** \`${base}\``,
                 `- **/health:** HTTP \`${health.httpStatus}\` · \`${health.serviceStatus}\` · DB: \`${health.dbConnected}\` · Latencia: \`${health.elapsedMs} ms\` (umbral ≤ \`${maxLatencyMs} ms\`) · \`X-Request-Id: ${health.requestId}\``,
-                `- **/metrics:** ${metrics.available ? `HTTP 200 · reqs=${metrics.totalRequests} · 5xx=${metrics.errors5xx} (${(metrics.error5xxRate * 100).toFixed(2)}%) · p95=${metrics.p95Ms} ms` : `no disponible aún (HTTP ${metrics.httpStatus})`}`,
+                `- **/metrics (ventana 15m):** ${metrics.available ? `HTTP 200 · reqs15m=${metrics.window15mTotal} · 5xx15m=${metrics.window15mErrors5xx} (${(metrics.window15mError5xxRate * 100).toFixed(2)}%) · p95=${metrics.p95Ms} ms` : `NO DISPONIBLE (HTTP ${metrics.httpStatus}, ${metrics.reason})`}`,
                 `- **Estado alerta:** ${alertTriggered ? `🚨 ALERTA DISPARADA (${reasons.join("; ")})` : "✅ OK (dentro de umbrales)"}`,
               ].join("\n");
               console.log(summary);

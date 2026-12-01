@@ -14,12 +14,12 @@
   - Webhooks de Ventas (`shipment_webhook_processed`, `shipment_webhook_persistence_failed`).
   - Consumidor RabbitMQ (`security-user-event-consumer.service.ts`).
 
-### 1.2 Métricas operativas (`GET /metrics`)
-- **Implementación:** `src/observability/http-metrics.registry.ts`, `src/observability/metrics.controller.ts` y `src/observability/observability.module.ts`, alimentados automáticamente desde `access-log.middleware.ts`.
+### 1.2 Métricas operativas (`GET /metrics` protegido)
+- **Implementación:** `src/observability/http-metrics.registry.ts`, `src/observability/metrics.controller.ts`, `src/observability/alert-evaluator.ts` y `src/observability/observability.module.ts`, alimentados automáticamente desde `access-log.middleware.ts`.
 - **Formatos soportados:**
-  - **JSON (`GET /metrics`):** `service`, `collectedAt`, `uptimeSeconds`, `memoryRssBytes`, `http.totalRequests`, `http.errors5xx`, `http.error5xxRate`, `http.statusClasses` (`2xx/3xx/4xx/5xx`), `http.latencyMs` (`p50`, `p95`, `p99`) y `http.routes` (cardinalidad acotada a 100 rutas normalizadas).
-  - **Prometheus (`GET /metrics?format=prometheus` o `Accept: text/plain`):** `g1_process_uptime_seconds`, `g1_process_resident_memory_bytes`, `g1_http_requests_total`, `g1_http_request_duration_ms`, `g1_http_route_requests_total`.
-- **Seguridad:** `Cache-Control: no-store`, sin PII, sin secretos y sin consultas a BD (responde incluso ante degradación de PostgreSQL).
+  - **JSON (`GET /metrics`):** `service`, `collectedAt`, `uptimeSeconds`, `memoryRssBytes`, `http.totalRequests`, `http.errors5xx`, `http.window15m` (**ventana móvil de 15 min** para evitar dilución de picos recientes), `http.statusClasses` (`2xx/3xx/4xx/5xx`), `http.latencyMs` (`p50`, `p95`, `p99`) y `http.routes` (cardinalidad acotada a 100 rutas normalizadas).
+  - **Prometheus (`GET /metrics?format=prometheus` o `Accept: text/plain`):** `g1_process_uptime_seconds`, `g1_process_resident_memory_bytes`, `g1_http_requests_total`, `g1_http_error_5xx_rate_15m`, `g1_http_request_duration_ms`, `g1_http_route_requests_total`.
+- **Seguridad (fail-closed):** exige header `X-Metrics-Token` validado en tiempo constante (`timingSafeEqual`) contra `METRICS_API_KEY` (`HTTP 503` si no está configurada, `HTTP 401` si el token es ausente/inválido), `Cache-Control: no-store`, sin PII, sin secretos y sin consultas a BD.
 
 ### 1.3 Trazas y correlación end-to-end
 - **Cabeceras unificadas:** `X-Correlation-Id` (oficial) sincronizado con `X-Request-Id`.
@@ -41,7 +41,8 @@
 | Disponibilidad HTTP | `GET /health` | `HTTP != 200` (tras 1 reintento de 5 s) | Abre/actualiza Issue `[ALERTA-OPS]` asignado a `@andreus710` + falla run |
 | Conectividad BD | `GET /health` | `database.connected != true` | Abre/actualiza Issue `[ALERTA-OPS]` asignado a `@andreus710` + falla run |
 | Latencia de salud | `GET /health` | `elapsedMs > 3000 ms` (configurable en `workflow_dispatch`) | Abre/actualiza Issue `[ALERTA-OPS]` asignado a `@andreus710` + falla run |
-| Tasa de errores 5xx | `GET /metrics` | `error5xxRate > 5%` con `totalRequests >= 20` | Abre/actualiza Issue `[ALERTA-OPS]` asignado a `@andreus710` + falla run |
+| Disponibilidad métricas | `GET /metrics` (`X-Metrics-Token`) | `/metrics` no disponible (`HTTP != 200`, timeout o JSON inválido) | Abre/actualiza Issue `[ALERTA-OPS]` asignado a `@andreus710` + falla run |
+| Tasa de errores 5xx (15m) | `GET /metrics` (`window15m`) | `window15m.error5xxRate > 5%` con `window15m.totalRequests >= 20` | Abre/actualiza Issue `[ALERTA-OPS]` asignado a `@andreus710` + falla run |
 
 - **Artefacto archivado:** `backend-observability-alert-report` (`observability-alert-report.json`, retención 30 días).
 

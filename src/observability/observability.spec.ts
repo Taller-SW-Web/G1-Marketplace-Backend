@@ -1,37 +1,45 @@
+import { ConfigService } from '@nestjs/config';
+import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { evaluateObservabilityAlert } from './alert-evaluator';
 import { HttpMetricsRegistry, httpMetricsRegistry } from './http-metrics.registry';
 import { MetricsController } from './metrics.controller';
 
-describe('HttpMetricsRegistry & MetricsController (BE #224)', () => {
-  it('tracks HTTP status classes, 5xx rate, percentiles and bounded route cardinality without PII', () => {
+describe('HttpMetricsRegistry, MetricsController & AlertEvaluator (BE #224)', () => {
+  it('tracks HTTP status classes, 15m rolling window 5xx rate, percentiles and bounded route cardinality without PII', () => {
     const registry = new HttpMetricsRegistry();
-    registry.record('GET', '/health', 200, 12);
-    registry.record('GET', '/health', 200, 28);
-    registry.record('GET', '/api/v1/catalog/products', 304, 45);
-    registry.record('GET', '/api/v1/wishlist', 401, 15);
-    registry.record('POST', '/api/v1/orders/:orderId/csat', 503, 5000);
-    registry.record('GET', '/unknown', 0, -5);
+    const t0 = Date.parse('2026-12-01T10:00:00.000Z');
 
-    const snap = registry.snapshot();
+    // Old traffic (20 minutes ago) must not dilute a recent 5xx spike in window15m
+    for (let i = 0; i < 100; i++) {
+      registry.record('GET', '/health', 200, 12, t0);
+    }
+
+    const now = t0 + 20 * 60 * 1000;
+    registry.record('GET', '/health', 200, 28, now - 10_000);
+    registry.record('GET', '/api/v1/catalog/products', 304, 45, now - 8_000);
+    registry.record('GET', '/api/v1/wishlist', 401, 15, now - 5_000);
+    registry.record('POST', '/api/v1/orders/:orderId/csat', 503, 5000, now - 2_000);
+    registry.record('GET', '/unknown', 0, -5, now - 1_000);
+
+    const snap = registry.snapshot(now);
     expect(snap.service).toBe('g1-marketplace-backend');
-    expect(snap.http.totalRequests).toBe(6);
+    expect(snap.http.totalRequests).toBe(105);
     expect(snap.http.errors5xx).toBe(1);
-    expect(snap.http.error5xxRate).toBeCloseTo(1 / 6, 4);
-    expect(snap.http.statusClasses).toEqual({ '2xx': 2, '3xx': 1, '4xx': 1, '5xx': 1, other: 1 });
-    expect(snap.http.latencyMs.sampleSize).toBe(6);
-    expect(snap.http.latencyMs.p50).toBe(15);
-    expect(snap.http.latencyMs.p95).toBe(5000);
-    expect(snap.http.routes['GET /health']).toEqual({
-      count: 2,
-      errors5xx: 0,
-      avgDurationMs: 20,
-      maxDurationMs: 28,
+    expect(snap.http.error5xxRate).toBeCloseTo(1 / 105, 4);
+    // Recent 15-minute window only includes the 5 recent requests -> 1/5 = 20% 5xx rate
+    expect(snap.http.window15m).toEqual({
+      windowMinutes: 15,
+      totalRequests: 5,
+      errors5xx: 1,
+      error5xxRate: 0.2,
     });
+    expect(snap.http.statusClasses).toEqual({ '2xx': 101, '3xx': 1, '4xx': 1, '5xx': 1, other: 1 });
     expect(snap.http.routes['POST /api/v1/orders/:orderId/csat'].errors5xx).toBe(1);
 
-    const prom = registry.toPrometheusText();
-    expect(prom).toContain('g1_http_requests_total{status_class="2xx"} 2');
-    expect(prom).toContain('g1_http_requests_total{status_class="5xx"} 1');
-    expect(prom).toContain('g1_http_route_requests_total{method="GET",route="/health"} 2');
+    const prom = registry.toPrometheusText(now);
+    expect(prom).toContain('g1_http_requests_total{status_class="2xx"} 101');
+    expect(prom).toContain('g1_http_error_5xx_rate_15m 0.2');
+    expect(prom).toContain('g1_http_route_requests_total{method="GET",route="/health"} 101');
   });
 
   it('caps latency ring buffer and route cardinality safely', () => {
@@ -47,32 +55,77 @@ describe('HttpMetricsRegistry & MetricsController (BE #224)', () => {
     expect(registry.snapshot().http.totalRequests).toBe(0);
   });
 
-  it('serves JSON by default and Prometheus text when requested', () => {
+  it('protects /metrics fail-closed with X-Metrics-Token and serves JSON or Prometheus when authorized', () => {
     httpMetricsRegistry.reset();
     httpMetricsRegistry.record('GET', '/health', 200, 10);
 
-    const controller = new MetricsController();
-    const headers: Record<string, string> = {};
-    let sentBody: unknown;
-    const res = {
-      setHeader: (name: string, value: string) => {
-        headers[name] = value;
-      },
-      send: (body: unknown) => {
-        sentBody = body;
-      },
+    const makeRes = () => {
+      const headers: Record<string, string> = {};
+      let sentBody: unknown;
+      return {
+        headers,
+        getBody: () => sentBody,
+        res: {
+          setHeader: (name: string, value: string) => {
+            headers[name] = value;
+          },
+          send: (body: unknown) => {
+            sentBody = body;
+          },
+        },
+      };
     };
 
-    controller.getMetrics(undefined, 'application/json', res);
-    expect(headers['Content-Type']).toContain('application/json');
-    expect((sentBody as { http: { totalRequests: number } }).http.totalRequests).toBe(1);
+    // Unconfigured METRICS_API_KEY -> 503 fail-closed
+    const unconfigured = new MetricsController(new ConfigService({}));
+    expect(() => unconfigured.getMetrics('any-token', undefined, 'application/json', makeRes().res))
+      .toThrow(ServiceUnavailableException);
 
-    controller.getMetrics('prometheus', undefined, res);
-    expect(headers['Content-Type']).toContain('text/plain');
-    expect(String(sentBody)).toContain('g1_http_requests_total{status_class="2xx"} 1');
+    // Configured METRICS_API_KEY -> rejects missing or invalid token with 401
+    const configured = new MetricsController(new ConfigService({ METRICS_API_KEY: 'synthetic-metrics-key-only' }));
+    expect(() => configured.getMetrics(undefined, undefined, 'application/json', makeRes().res))
+      .toThrow(UnauthorizedException);
+    expect(() => configured.getMetrics('wrong-token', undefined, 'application/json', makeRes().res))
+      .toThrow(UnauthorizedException);
 
-    controller.getMetrics(undefined, 'text/plain; version=0.0.4', res);
-    expect(headers['Content-Type']).toContain('text/plain');
+    // Valid token -> 200 JSON and Prometheus
+    const jsonCapture = makeRes();
+    configured.getMetrics('synthetic-metrics-key-only', undefined, 'application/json', jsonCapture.res);
+    expect(jsonCapture.headers['Content-Type']).toContain('application/json');
+    expect((jsonCapture.getBody() as { http: { totalRequests: number } }).http.totalRequests).toBe(1);
+
+    const promCapture = makeRes();
+    configured.getMetrics('synthetic-metrics-key-only', 'prometheus', undefined, promCapture.res);
+    expect(promCapture.headers['Content-Type']).toContain('text/plain');
+    expect(String(promCapture.getBody())).toContain('g1_http_error_5xx_rate_15m 0');
     httpMetricsRegistry.reset();
+  });
+
+  it('triggers observability alert when /metrics is unavailable or when 15m 5xx rate breaches threshold', () => {
+    const thresholds = { maxLatencyMs: 3000, max5xxRate: 0.05, minWindowRequests: 20 };
+
+    const brokenMetrics = evaluateObservabilityAlert(
+      { httpStatus: 200, elapsedMs: 120, dbConnected: true },
+      { available: false, httpStatus: 503, reason: 'timeout' },
+      thresholds,
+    );
+    expect(brokenMetrics.alertTriggered).toBe(true);
+    expect(brokenMetrics.reasons[0]).toContain('metrics_unavailable');
+
+    const spike5xx = evaluateObservabilityAlert(
+      { httpStatus: 200, elapsedMs: 120, dbConnected: true },
+      { available: true, httpStatus: 200, window15mTotal: 25, window15mErrors5xx: 3, window15mError5xxRate: 0.12 },
+      thresholds,
+    );
+    expect(spike5xx.alertTriggered).toBe(true);
+    expect(spike5xx.reasons[0]).toContain('ventana 15m');
+
+    const healthy = evaluateObservabilityAlert(
+      { httpStatus: 200, elapsedMs: 120, dbConnected: true },
+      { available: true, httpStatus: 200, window15mTotal: 25, window15mErrors5xx: 0, window15mError5xxRate: 0 },
+      thresholds,
+    );
+    expect(healthy.alertTriggered).toBe(false);
+    expect(healthy.reasons).toEqual([]);
   });
 });
