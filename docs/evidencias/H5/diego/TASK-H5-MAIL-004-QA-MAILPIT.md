@@ -70,3 +70,20 @@ Las capturas están almacenadas en el repositorio en `docs/evidencias/H5/diego/c
 9. `09-c002-headers-mime.png` — C-002 inspección de cabeceras y estructura MIME.
 10. `10-c002-desktop-con-logo.png` — C-002 vista Desktop completa con logo.
 11. `11-c002-mobile-390px.png` — C-002 vista responsive Mobile (390px).
+
+---
+
+## Recepción y visualización en Gmail y Outlook móviles
+
+El 1 de diciembre de 2026, Giuliano compartió cuatro capturas de los mismos dos correos de QA abiertos en Gmail móvil y Outlook móvil, ambos en modo oscuro. Las imágenes muestran el pedido ficticio `PED-2026-90001` del [runner de correo](../../../../scripts/demo-commercial-mail.ts). El texto plano conserva la evidencia de Mailpit documentada arriba.
+
+| Cliente | Plantilla | Resultado observado |
+|---|---|---|
+| Gmail móvil | [C-001 · Confirmación](capturas/12-c001-gmail-movil.jpeg) | Se leen la confirmación, el estado pagado, la fecha, el producto y el total. |
+| Gmail móvil | [C-002 · Despacho](capturas/13-c002-gmail-movil.jpeg) | Se leen el estado despachado, las fechas y el botón **Ver seguimiento**. |
+| Outlook móvil | [C-001 · Confirmación](capturas/14-c001-outlook-movil.jpeg) | Se leen la confirmación, el resumen del pedido y el botón **Ver mi pedido**. |
+| Outlook móvil | [C-002 · Despacho](capturas/15-c002-outlook-movil.jpeg) | Se leen el estado despachado, las fechas y el botón **Ver seguimiento**. |
+
+En las cuatro vistas, el logo aparece como texto alternativo «Inka Athletics» y los datos del pedido son legibles. La evidencia cubre la visualización del HTML en dos clientes móviles con datos de QA. La captura de C-001 en Gmail termina en el total. Las capturas acreditan el contenido visible de los mensajes de prueba.
+
+Queda pendiente la revisión de estas capturas por Fernando Saire en [Backend #323](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/323).
