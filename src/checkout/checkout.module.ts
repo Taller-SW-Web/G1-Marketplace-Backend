@@ -6,6 +6,7 @@ import { MockHttpAdapter } from './external/mock-http.adapter';
 import { MarketplaceGateway } from './external/marketplace.gateway';
 import { G5SalesProvider } from './external/g5-sales.provider';
 import { G7SalesTokenProvider } from './external/g7-sales-token.provider';
+import { G6CheckoutProvider } from './external/g6-checkout.provider';
 import { C001QaService } from '../notifications/c001-qa.service';
 import { CheckoutController } from './checkout.controller';
 import { CheckoutService } from './checkout.service';
@@ -29,6 +30,7 @@ import { G7IntegrationModule } from '../auth/g7-integration.module';
     MarketplaceGateway,
     G5SalesProvider,
     G7SalesTokenProvider,
+    G6CheckoutProvider,
     QuotesService,
     CheckoutService,
     C001QaService,

@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { RealWishlistCatalog, WISHLIST_G6_REVISION, WISHLIST_G6_VERSION } from './real-wishlist-catalog';
+import { catalogTestJwt } from '../../test/fixtures/g7-catalog-jwt';
 
 describe('G6 wishlist projection and quantity contract (simulated HTTP)', () => {
   const original = global.fetch;
@@ -102,16 +103,20 @@ describe('G6 wishlist projection and quantity contract (simulated HTTP)', () => 
 
   it('obtains one G7 token with both commerce scopes and never sends it to public Catalog', async () => {
     const publicId = '2ee6399e-2333-5916-847b-f6d2a0f03527';
+    const issuedCommerceToken = catalogTestJwt({
+      aud: ['api-despacho', 'api-productos', 'api-ventas'],
+      scope: 'precios:leer inventario:disponibilidad:leer',
+    });
     config.PRODUCTOS_AUTH_MODE = 'public-read-only';
     config.WISHLIST_COMMERCE_AUTH_MODE = 'client-credentials';
     config.G7_TOKEN_URL = 'http://127.0.0.1/api/v1/auth/token';
     config.PRODUCTOS_CLIENT_SECRET = 'synthetic-secret';
     reply.mockImplementation(async (url: URL, options: RequestInit) => {
-      if (url.pathname === '/api/v1/auth/token') return json({ accessToken: 'issued-commerce-token', tokenType: 'Bearer',
+      if (url.pathname === '/api/v1/auth/token') return json({ accessToken: issuedCommerceToken, tokenType: 'Bearer',
         expiresIn: 3600, scopes: ['precios:leer', 'inventario:disponibilidad:leer'] });
       if (url.pathname.includes('/productos/')) return json({ ...product, product_id: publicId });
       if (url.pathname.includes('/precios/')) return json(price);
-      expect(new Headers(options.headers).get('Authorization')).toBe('Bearer issued-commerce-token');
+      expect(new Headers(options.headers).get('Authorization')).toBe(`Bearer ${issuedCommerceToken}`);
       return json({ items: [{ sku: 'SKU1', status: 'DISPONIBLE' }] });
     });
 

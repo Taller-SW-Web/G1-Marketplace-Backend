@@ -5,10 +5,18 @@ name: CI-CD
 # -> imagen (Trivy + SBOM) -> release (SemVer) -> deploy staging -> smoke -> aprobación -> producción.
 on:
   push:
-    branches: [develop]
+    branches: [develop, main]
   pull_request:
     branches: [develop, main]
   workflow_dispatch:
+    inputs:
+      apim_qa_smoke:
+        description: Run two read-only QA requests against the APIM gateway
+        required: true
+        type: choice
+        options:
+          - SKIP
+          - RUN_APIM_QA_SMOKE
 
 concurrency:
   group: cicd-${{ github.ref }}
@@ -30,7 +38,7 @@ jobs:
       DATABASE_URL: postgresql://unused:unused@127.0.0.1:1/not_connected
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -74,7 +82,7 @@ jobs:
       AUTH_TEST_DATABASE_URL: postgresql://g1_auth_test:temporary_h5_ci_only@127.0.0.1:5432/g1_auth_h4_test?schema=public
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -94,7 +102,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -149,7 +157,7 @@ jobs:
             --exit-code 1
       - uses: docker/setup-buildx-action@v3
       - name: Construir imagen Docker local para escaneo
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
@@ -197,9 +205,9 @@ jobs:
           retention-days: 30
 
   release:
-    name: 5. Versionado (SemVer + CHANGELOG)
+    name: 5. Versionado (SemVer + GitHub Release)
     needs: container-security
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -212,16 +220,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - id: semrel
-        uses: cycjimmy/semantic-release-action@v4
+        uses: cycjimmy/semantic-release-action@v8
         with:
           semantic_version: 24
           extra_plugins: |
-            @semantic-release/changelog@6
-            @semantic-release/git@10
             conventional-changelog-conventionalcommits@8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -240,7 +246,7 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           load: true
@@ -266,7 +272,7 @@ jobs:
             --output "/workspace/trivy-image-v${{ needs.release.outputs.version }}.sarif" \
             --exit-code 1
       - name: Publicar en GHCR tras pasar Trivy
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -289,3 +295,27 @@ jobs:
   #   (sin hooks duplicados ni jobs muertos en `develop`).
   # - La verificación continua de disponibilidad (/health) corre en `.github/workflows/keep-alive.yml`
   #   y el smoke de rendimiento / DAST en `.github/workflows/perf-smoke.yml` y `.github/workflows/dast-zap.yml`.
+
+  apim-qa-smoke:
+    name: APIM QA smoke (manual, read-only)
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.apim_qa_smoke == 'RUN_APIM_QA_SMOKE'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      APIM_QA_SUBSCRIPTION_KEY: ${{ secrets.APIM_QA_SUBSCRIPTION_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify QA secret is configured (do not print its value)
+        run: |
+          if [ -z "$APIM_QA_SUBSCRIPTION_KEY" ]; then
+            echo "::error::APIM_QA_SUBSCRIPTION_KEY is not configured"
+            exit 1
+          fi
+          echo "APIM QA subscription secret is configured; value not displayed."
+      - name: Run bounded APIM QA smoke
+        run: node scripts/apim-qa-smoke.mjs

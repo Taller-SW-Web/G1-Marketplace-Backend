@@ -31,6 +31,29 @@ const SALES_ORDER_ID = /^PED-\d{4}-\d{5}$/;
 const G5_POLL_INTERVAL_MS = 2500;
 const G5_POLL_MAX_MS = 60_000;
 
+/**
+ * Tiempo máximo que el BFF espera a que Ventas confirme el estado del pedido antes de responder 202.
+ * Configurable con G5_ORDER_POLL_MAX_MS (1 000 a 60 000 ms); un valor ausente o inválido conserva los 60 s.
+ */
+/**
+ * Presupuesto total (ms) de una creación de pedido: token técnico + alta en Ventas + espera del estado.
+ * Con G5_ORDER_TOTAL_BUDGET_MS (5 000 a 120 000 ms) la espera del estado se recorta para no superarlo; sin la variable
+ * o con un valor inválido no hay presupuesto y solo rige G5_ORDER_POLL_MAX_MS.
+ */
+export function orderTotalBudgetMs(env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const raw = env.G5_ORDER_TOTAL_BUDGET_MS;
+  if (raw === undefined || raw === '') return undefined;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 5_000 && value <= 120_000 ? value : undefined;
+}
+
+export function orderPollMaxMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.G5_ORDER_POLL_MAX_MS;
+  if (raw === undefined || raw === '') return G5_POLL_MAX_MS;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 1_000 && value <= G5_POLL_MAX_MS ? value : G5_POLL_MAX_MS;
+}
+
 function wait(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
@@ -53,6 +76,7 @@ interface PreparedContext {
     discount: Money;
     shipping: CheckoutQuote['shipping'];
     selectedBenefit?: CheckoutQuote['selectedBenefit'];
+    revalidationSource?: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   };
   revalidatedAt?: string;
 }
@@ -271,7 +295,7 @@ export class CheckoutService {
     }
     if (operation.state === CheckoutOperationState.PREPARED) return this.operationView(operation);
 
-    let revalidation: { available: boolean; revalidatedAt: string };
+    let revalidation: { available: boolean; revalidatedAt: string; source: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK' };
     try {
       revalidation = await this.gateway.revalidate(context.lines, customerId, context.quoteId);
     } catch (error) {
@@ -315,6 +339,14 @@ export class CheckoutService {
         data: {
           state: CheckoutOperationState.PREPARED,
           revalidatedAt: new Date(revalidation.revalidatedAt),
+          preparedQuoteSnapshot: this.preparedContextData({
+            ...context,
+            revalidatedAt: revalidation.revalidatedAt,
+            quoteSnapshot: context.quoteSnapshot ? {
+              ...context.quoteSnapshot,
+              revalidationSource: revalidation.source,
+            } : undefined,
+          }).preparedQuoteSnapshot,
         },
       });
       if (!finalized.count) {
@@ -331,7 +363,7 @@ export class CheckoutService {
       if (!prepared) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
       return prepared;
     });
-    return this.operationView(operation, revalidation.revalidatedAt);
+    return this.operationView(operation, revalidation.revalidatedAt, revalidation.source);
   }
 
   async createOrder(
@@ -341,6 +373,8 @@ export class CheckoutService {
     sessionHash?: string,
     accessToken?: string,
   ): Promise<ApiResult<CheckoutOperationView>> {
+    const totalBudgetMs = orderTotalBudgetMs();
+    const budgetDeadline = totalBudgetMs === undefined ? undefined : Date.now() + totalBudgetMs;
     this.assertIdempotencyKey(idempotencyKey, true);
     let operation = await this.prisma.checkoutOperation.findFirst({
       where: { id: input.checkoutOperationId, customerId },
@@ -485,6 +519,7 @@ export class CheckoutService {
           paymentMethod,
           deliveryRecipient: input.deliveryRecipient,
           customerAccessToken: accessToken,
+          ...(budgetDeadline === undefined ? {} : { deadlineAt: budgetDeadline }),
         });
       } catch (error) {
         this.throwProviderError(error, 'ORDER_CREATION_PENDING');
@@ -499,7 +534,7 @@ export class CheckoutService {
       });
     }
 
-    const result = await this.refreshOrder(operation, accessToken);
+    const result = await this.refreshOrder(operation, accessToken, budgetDeadline);
     return result;
   }
 
@@ -571,7 +606,7 @@ export class CheckoutService {
     };
   }
 
-  private async refreshOrder(operation: Prisma.CheckoutOperationGetPayload<object>, accessToken?: string): Promise<ApiResult<CheckoutOperationView>> {
+  private async refreshOrder(operation: Prisma.CheckoutOperationGetPayload<object>, accessToken?: string, budgetDeadline?: number): Promise<ApiResult<CheckoutOperationView>> {
     if (!operation.externalOrderId && !operation.orderIdempotencyKey) {
       return {
         status: 202,
@@ -583,7 +618,7 @@ export class CheckoutService {
     try {
       order = operation.externalOrderId
         ? this.gateway.usesG5Sales?.()
-          ? await this.pollG5Order(operation.externalOrderId, accessToken)
+          ? await this.pollG5Order(operation.externalOrderId, accessToken, budgetDeadline)
           : await this.gateway.getOrder(operation.externalOrderId, accessToken)
         : await this.gateway.getOrderByIdempotencyKey(operation.orderIdempotencyKey!, operation.customerId);
     } catch (error) {
@@ -806,8 +841,14 @@ export class CheckoutService {
     };
   }
 
-  private async pollG5Order(orderId: string, accessToken?: string): Promise<SalesOrder> {
-    const deadline = Date.now() + G5_POLL_MAX_MS;
+  private readRevalidationSource(value: Prisma.JsonValue | null | undefined): CheckoutOperationView['revalidationSource'] {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+    const source = (value as Record<string, unknown>).revalidationSource;
+    return source === 'G6_REAL' || source === 'G5_FIXTURE' || source === 'MOCK' ? source : undefined;
+  }
+
+  private async pollG5Order(orderId: string, accessToken?: string, budgetDeadline?: number): Promise<SalesOrder> {
+    const deadline = Math.min(Date.now() + orderPollMaxMs(), budgetDeadline ?? Number.POSITIVE_INFINITY);
     let lastOrder: SalesOrder | undefined;
     while (Date.now() < deadline) {
       try {
@@ -858,6 +899,9 @@ export class CheckoutService {
         discount: snapshot.discount,
         shipping: shipping as CheckoutQuote['shipping'],
         ...(selectedBenefit ? { selectedBenefit: selectedBenefit as CheckoutQuote['selectedBenefit'] } : {}),
+        ...(snapshot.revalidationSource === 'G6_REAL' || snapshot.revalidationSource === 'G5_FIXTURE' || snapshot.revalidationSource === 'MOCK'
+          ? { revalidationSource: snapshot.revalidationSource }
+          : {}),
       },
     };
   }
@@ -1014,7 +1058,8 @@ export class CheckoutService {
     externalOrderId: string | null;
     failureCode: string | null;
     revalidatedAt?: Date | null;
-  }, revalidatedAt?: string): CheckoutOperationView & { simulationConsent?: string; revalidatedAt?: string } {
+    preparedQuoteSnapshot?: Prisma.JsonValue | null;
+  }, revalidatedAt?: string, revalidationSource?: CheckoutOperationView['revalidationSource']): CheckoutOperationView & { simulationConsent?: string } {
     const state =
       operation.state === CheckoutOperationState.PREPARING ? 'PREPARED' : operation.state;
     return {
@@ -1027,6 +1072,9 @@ export class CheckoutService {
             simulationConsent: 'RECORDED',
             ...((revalidatedAt ?? operation.revalidatedAt?.toISOString())
               ? { revalidatedAt: revalidatedAt ?? operation.revalidatedAt!.toISOString() }
+              : {}),
+            ...((revalidationSource ?? this.readRevalidationSource(operation.preparedQuoteSnapshot))
+              ? { revalidationSource: revalidationSource ?? this.readRevalidationSource(operation.preparedQuoteSnapshot) }
               : {}),
           }
         : {}),
@@ -1065,6 +1113,10 @@ export class CheckoutService {
       LINE_NOT_AVAILABLE: { status: 409, code: 'LINE_NOT_AVAILABLE' },
       QUOTE_UNAVAILABLE: { status: 503, code: 'QUOTE_UNAVAILABLE' },
       QUOTE_TIMEOUT: { status: 503, code: 'QUOTE_UNAVAILABLE' },
+      G6_PRICE_NOT_AVAILABLE: { status: 409, code: 'LINE_NOT_AVAILABLE' },
+      G6_PRICE_EXPIRED: { status: 409, code: 'PRICE_CHANGED' },
+      G6_PRICE_NOT_YET_VALID: { status: 409, code: 'PRICE_CHANGED' },
+      G6_PRICE_FIXTURE_MISMATCH: { status: 409, code: 'PRICE_CHANGED' },
       COUPON_NOT_APPLICABLE: { status: 422, code: 'COUPON_NOT_APPLICABLE' },
       BENEFITS_UNAVAILABLE: { status: 503, code: 'BENEFITS_UNAVAILABLE' },
       BENEFITS_TIMEOUT: { status: 503, code: 'BENEFITS_UNAVAILABLE' },

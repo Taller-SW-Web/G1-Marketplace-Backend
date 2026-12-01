@@ -92,6 +92,8 @@ model Cart {
   checkoutOperations   CheckoutOperation[]
 
   @@index([mergedIntoCartId], map: "carts_merged_into_cart_idx")
+  // Partial active-cart unique indexes are defined in 0_init/migration.sql;
+  // Prisma schema syntax does not represent their WHERE predicates.
   @@map("carts")
 }
 
@@ -244,4 +246,13 @@ model SecurityUserState {
   updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("security_user_states")
+}
+
+model ShipmentWebhookQaFailure {
+  orderId       String   @id @map("order_id") @db.VarChar(20)
+  eventId       String   @map("event_id") @db.VarChar(255)
+  correlationId String   @map("correlation_id") @db.VarChar(64)
+  consumedAt    DateTime @default(now()) @map("consumed_at") @db.Timestamptz(6)
+
+  @@map("shipment_webhook_qa_failure")
 }
