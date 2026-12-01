@@ -2676,14 +2676,15 @@ components:
         quantity: { type: integer, minimum: 1 }
         productId: { type: string, minLength: 1 }
         unitPrice: { $ref: '#/components/schemas/Money' }
+        availability: { type: string, enum: [AVAILABLE, STOCK_LOW, OUT_OF_STOCK, UNDETERMINED] }
     QuoteSources:
       type: object
       additionalProperties: false
       required: [pricing, shipping, benefits, inventoryRevalidation]
       properties:
         pricing: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
-        shipping: { type: string, enum: [G5_FIXTURE, MOCK] }
-        benefits: { type: string, enum: [G5_FIXTURE, MOCK] }
+        shipping: { type: string, enum: [G5_FIXTURE, MOCK, NOT_QUOTED] }
+        benefits: { type: string, enum: [G5_FIXTURE, MOCK, NOT_QUOTED] }
         inventoryRevalidation: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
     SelectedBenefit:
       type: object

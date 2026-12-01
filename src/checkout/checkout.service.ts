@@ -371,6 +371,9 @@ export class CheckoutService {
     sessionHash?: string,
     accessToken?: string,
   ): Promise<ApiResult<CheckoutOperationView>> {
+    // Read-only G6 mode can be enabled after an operation was prepared. Reject
+    // before any lookup/claim so PREPARED is never persisted as SUBMITTED.
+    if (this.gateway.isG6ReadOnlyMode?.()) this.fail(409, 'CHECKOUT_READ_ONLY_MODE');
     const totalBudgetMs = orderTotalBudgetMs();
     const budgetDeadline = totalBudgetMs === undefined ? undefined : Date.now() + totalBudgetMs;
     this.assertIdempotencyKey(idempotencyKey, true);
