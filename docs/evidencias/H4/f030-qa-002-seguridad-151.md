@@ -2,6 +2,7 @@
 
 - Corte: 01/12/2026.
 - Issue [#151](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/151): abierto, asignado a saire22; sin comentarios.
+- PR de revisión: [#465](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/465), en borrador.
 - Base: origin/develop 4865931 — 486593187cd1aa1a636027b7e500c9de74a04b0b.
 - Rama de trabajo: codex/f030-be151-security-current-20261201.
 - Commit del cambio de endpoint: 4c8d45bf1d0ca68166815630b46f326a19baa8a0.
