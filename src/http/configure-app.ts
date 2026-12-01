@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { BaseExceptionFilter } from '@nestjs/core';
 import compression from 'compression';
 import { SaveWishlistItemDto, wishlistValidationError } from '../wishlist/product-id';
+import { accessLogMiddleware } from './access-log.middleware';
 import { ApiErrorFilter } from './api-error.filter';
 import { corsOptions } from './cors-options';
 import { requestIdMiddleware } from './request-id.middleware';
@@ -25,6 +26,7 @@ export function configureApp(app: INestApplication): void {
     filter: (request, response) => isPublicCatalogRead(request.method, request.url) &&
       compression.filter(request, response),
   }));
+  app.use(accessLogMiddleware);
   app.use((req: { url: string }, res: { setHeader(name: string, value: string): void }, next: () => void) => {
     if (/^\/api\/v1\/(wishlist|orders|auth|password)(?:[/?]|$)/.test(req.url)) res.setHeader('Cache-Control', 'no-store, private');
     next();
