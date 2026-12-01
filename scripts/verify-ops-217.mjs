@@ -22,10 +22,29 @@ const ALLOWED_HOSTS = [
 const targetBase = (process.env.OPS_TARGET_URL || 'https://g1-marketplace-backend.onrender.com').trim().replace(/\/$/, '');
 const allowedOrigin = (process.env.OPS_ALLOWED_ORIGIN || 'https://g1-marketplace-frontend.vercel.app').trim();
 const evilOrigin = 'https://evil-cors-probe.example';
-const loadRequests = Number(process.env.OPS_LOAD_REQUESTS || 20);
-const loadConcurrency = Number(process.env.OPS_LOAD_CONCURRENCY || 4);
-const maxP95Ms = Number(process.env.OPS_MAX_P95_MS || 2000);
-const maxErrorRate = Number(process.env.OPS_MAX_ERROR_RATE || 0.05);
+
+function parseBoundedInt(raw, fallback, min, max, name) {
+  const value = raw === undefined || raw === '' ? fallback : Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    console.error(`ERROR: ${name} debe ser un entero entre ${min} y ${max} (recibido: '${raw}').`);
+    process.exit(1);
+  }
+  return value;
+}
+
+function parseBoundedFloat(raw, fallback, min, max, name) {
+  const value = raw === undefined || raw === '' ? fallback : Number(raw);
+  if (!Number.isFinite(value) || value < min || value > max) {
+    console.error(`ERROR: ${name} debe ser un número finito entre ${min} y ${max} (recibido: '${raw}').`);
+    process.exit(1);
+  }
+  return value;
+}
+
+const loadRequests = parseBoundedInt(process.env.OPS_LOAD_REQUESTS, 20, 1, 200, 'OPS_LOAD_REQUESTS');
+const loadConcurrency = parseBoundedInt(process.env.OPS_LOAD_CONCURRENCY, 4, 1, 20, 'OPS_LOAD_CONCURRENCY');
+const maxP95Ms = parseBoundedFloat(process.env.OPS_MAX_P95_MS, 2000, 1, 60000, 'OPS_MAX_P95_MS');
+const maxErrorRate = parseBoundedFloat(process.env.OPS_MAX_ERROR_RATE, 0.05, 0, 1, 'OPS_MAX_ERROR_RATE');
 
 const parsed = new URL(targetBase);
 const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
@@ -121,8 +140,10 @@ async function run() {
   const totalSec = (performance.now() - loadStart) / 1000;
   latencies.sort((a, b) => a - b);
 
+  const sampleCountMatches = latencies.length === loadRequests;
   const loadMetrics = {
     requests: loadRequests,
+    completedSamples: latencies.length,
     concurrency: loadConcurrency,
     durationSec: Number(totalSec.toFixed(2)),
     rps: Number((loadRequests / Math.max(0.001, totalSec)).toFixed(2)),
@@ -132,7 +153,7 @@ async function run() {
     errors,
     errorRate: Number((errors / Math.max(1, loadRequests)).toFixed(4)),
     thresholds: { maxP95Ms, maxErrorRate },
-    passed: percentile(latencies, 95) <= maxP95Ms && errors / Math.max(1, loadRequests) <= maxErrorRate,
+    passed: sampleCountMatches && percentile(latencies, 95) <= maxP95Ms && errors / Math.max(1, loadRequests) <= maxErrorRate,
   };
 
   const checks = {
@@ -141,8 +162,11 @@ async function run() {
     ordersAnon401: ordersAnon.status === 401,
     wishlistBadJwt401: wishlistBadJwt.status === 401,
     catalogTechnicalToken200Real: catalogReal.status === 200 && catalogReal.catalogSource === 'REAL',
-    corsAllowedOriginReflected: corsAllowed.acao === allowedOrigin,
-    corsEvilOriginRejected: corsBlocked.acao !== evilOrigin,
+    corsAllowedOriginReflected:
+      corsAllowed.status === 204 &&
+      corsAllowed.acao === allowedOrigin &&
+      corsAllowed.acac === 'true',
+    corsEvilOriginRejected: corsBlocked.acao === null,
     loadThresholdsPassed: loadMetrics.passed,
   };
 
