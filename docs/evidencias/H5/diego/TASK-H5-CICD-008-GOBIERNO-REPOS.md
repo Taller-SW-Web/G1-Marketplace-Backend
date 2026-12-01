@@ -93,3 +93,17 @@ Se consultaron las protecciones clásicas de `main`, las reglas efectivas de `de
 ### Evidencia adicional pendiente
 
 Confirmar el orden de aprobación y los checks con el revisor independiente. Las referencias a PRs de las secciones anteriores documentan checks requeridos y estado `BLOCKED` mientras CI estaba en curso, en PRs en borrador. Para aislar el bloqueo por CI, falta registrar una PR lista para revisión con aprobaciones suficientes y al menos un check obligatorio pendiente o fallido. También queda incorporar las capturas de la configuración que pide la issue.
+
+---
+
+## Evidencia adicional para la revisión de #288
+
+El 1 de diciembre se capturaron las páginas públicas de los rulesets `develop-governance-h5`. Las capturas muestran la rama objetivo y la configuración efectiva de revisión y checks. [Backend](capturas-gobierno/be288-backend-develop.png) · [Frontend](capturas-gobierno/be288-frontend-develop.png)
+
+### Check obligatorio fallido en una PR lista para revisión
+
+GitHub reportó `isDraft: false` y `mergeStateStatus: BLOCKED` para Backend PR #456 en `05943bf05aa0c5f95055158eb6b3d8a68a80a420`. `gh pr checks 456 --required` reportó `FAILURE` para `SCA (npm audit + OSV) y Licencias`, con los otros seis checks requeridos en `SUCCESS`. La PR también tenía revisión pendiente. La evidencia acredita el fallo de un check obligatorio y el estado bloqueado simultáneo, con la revisión como condición adicional de merge. [Captura del check](capturas-gobierno/be288-pr456-check.png) · [Job fallido](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46695952091/job/142815880770)
+
+OSV detectó `GHSA-ghv9-86vm-4v8m` en `cross-spawn` 7.0.6, dependencia transitiva de Jest. La actualización del lockfile a `7.1.2` se presentó por separado. [Corrección en Backend PR #458](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/458)
+
+Queda pendiente la prueba de Frontend desde `main` con espera de aprobación y el SHA publicado en Vercel. El workflow está en revisión. También queda adjuntar las capturas de la protección clásica de `main` y los entornos `production` para los dos repositorios. La API permitió verificar su configuración en el corte anterior. [Frontend PR #196](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/196)
