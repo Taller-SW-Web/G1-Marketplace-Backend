@@ -178,6 +178,11 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   }
   const checkoutG6Source = String(config.CHECKOUT_G6_SOURCE ?? 'mock');
   if (!['mock', 'real'].includes(checkoutG6Source)) throw new Error('CHECKOUT_G6_SOURCE must be mock or real');
+  const checkoutCommerceSource = String(config.CHECKOUT_COMMERCE_SOURCE ?? 'mock');
+  if (!['mock', 'g6'].includes(checkoutCommerceSource)) throw new Error('CHECKOUT_COMMERCE_SOURCE must be mock or g6');
+  if (checkoutCommerceSource === 'g6' && (nodeEnv === 'production' || useMocks !== 'true')) {
+    throw new Error('G6 read-only checkout mode is restricted to local mock checkout environments');
+  }
   const checkoutG6Flags = {
     CHECKOUT_G6_INTEGRATION_APPROVED: String(config.CHECKOUT_G6_INTEGRATION_APPROVED ?? 'false'),
     CHECKOUT_G6_PRICE_APPROVED: String(config.CHECKOUT_G6_PRICE_APPROVED ?? 'false'),
@@ -246,7 +251,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     SECURITY_EVENTS_BACKOFF_BASE_MS: securityEventsBackoffBaseMs,
     SECURITY_EVENTS_BACKOFF_MAX_MS: securityEventsBackoffMaxMs,
     CHECKOUT_SALES_SOURCE: checkoutSalesSource, G5_SALES_INTEGRATION_APPROVED: g5Approved,
-    CHECKOUT_G6_SOURCE: checkoutG6Source, ...checkoutG6Flags,
+    CHECKOUT_G6_SOURCE: checkoutG6Source, CHECKOUT_COMMERCE_SOURCE: checkoutCommerceSource, ...checkoutG6Flags,
     G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: g5ProductFallback,
     ORDERS_SOURCE: ordersSource,
     CATALOG_CACHE_TTL_MS: catalogCacheTtlMs,

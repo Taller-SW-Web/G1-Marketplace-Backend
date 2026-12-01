@@ -190,6 +190,7 @@ export class CheckoutService {
     idempotencyKey: string | undefined,
     sessionHash?: string,
   ): Promise<CheckoutOperationView> {
+    if (this.gateway.isG6ReadOnlyMode?.()) this.fail(409, 'CHECKOUT_READ_ONLY_MODE');
     this.assertIdempotencyKey(idempotencyKey, false);
     if (!input.simulationConfirmed) this.fail(400, 'SIMULATION_NOT_CONFIRMED');
     let operation = await this.prisma.checkoutOperation.findUnique({
