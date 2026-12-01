@@ -67,3 +67,43 @@ Configurado en ambos repositorios (`PUT /environments/production`):
 - [FE #175](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/175) incorpora el disparador `pull_request` hacia `main` para `Build, Compile y Test`. Los workflows de `e2e-cart-checkout` y `web` ya incluyen `main`.
 - En el [PR borrador de verificación hacia `main`](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/179/checks), GitHub marcó los tres checks como obligatorios (`isRequired: true`) y confirmó `SUCCESS` para los tres en el SHA `38c3d57`. Durante la ejecución, GitHub informó `mergeStateStatus: BLOCKED` con checks en curso. El PR también está en borrador. Queda pendiente la captura de la interfaz que muestre el motivo del bloqueo.
 - En el [PR borrador de Backend hacia `main`](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/404/checks), GitHub marcó los siete checks como obligatorios (`isRequired: true`) y registró `SUCCESS` para los siete en el SHA `081c1a8`. La API devolvió `mergeStateStatus: BLOCKED` mientras `Build, Compile y Test` seguía en curso y los otros seis contextos requeridos ya habían pasado. El PR también estaba en borrador. Queda pendiente la captura del motivo de bloqueo en la interfaz.
+
+---
+
+## Actualización del 1 de diciembre de 2026
+
+Se consultaron las protecciones clásicas de `main`, las reglas efectivas de `develop`, la configuración de los repositorios y el historial de despliegues de `production` mediante la API de GitHub. Este corte actualiza los valores históricos de las secciones anteriores.
+
+| Rama | Frontend | Backend |
+|---|---|---|
+| `develop` | 2 aprobaciones vigentes, 3 checks requeridos y descarte de aprobaciones obsoletas | 2 aprobaciones vigentes, 7 checks requeridos y descarte de aprobaciones obsoletas |
+| `main` | 1 aprobación vigente y 3 checks requeridos. Protección clásica aplicada a administradores. | 1 aprobación vigente y 7 checks requeridos. Protección clásica aplicada a administradores. |
+
+- En `develop`, ambos rulesets tienen `require_code_owner_review: false`. Los propietarios definidos en `CODEOWNERS` siguen recibiendo solicitudes automáticas cuando corresponda. El bypass de administrador previo sigue registrado en ambos rulesets. [Ruleset Frontend](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/settings/rules/28174823) · [Ruleset Backend](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/settings/rules/28174819)
+- Auto-merge está habilitado como opción por PR en ambos repositorios. La protección clásica de `main` conserva el ajuste `require_code_owner_reviews: true`. La lista de propietarios aplicable se toma de la rama base. La unanimidad por lista de revisores está en piloto informativo. [SPECS PR #25](https://github.com/Taller-SW-Web/G1-Marketplace-SPECS/pull/25)
+- Los entornos `production` de Backend y Frontend tienen tres revisores configurados. La aprobación del entorno de despliegue es independiente de la aprobación de la PR.
+
+### Evidencia de despliegue
+
+| Repositorio | Resultado verificado |
+|---|---|
+| Backend | El workflow de producción en `main` concluyó con éxito para `1bfd193082f82f1ddf16b75b4cd2f1b28212f707`. El historial del despliegue GitHub `8128985907` registra `waiting → queued → in_progress → success` en `production`. [Ejecución y job](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46142222554/job/140970454559) |
+| Frontend | GitHub devolvió cero despliegues en `production`. El despliegue observado `8078708739`, de `develop`, fue exitoso en `pruebas`. Falta acreditar la ejecución de Vercel con la aprobación manual de `production`. [Ejecución observada](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/actions/runs/45772207828/job/139747969216) |
+
+### Evidencia adicional pendiente
+
+Confirmar el orden de aprobación y los checks con el revisor independiente. Las referencias a PRs de las secciones anteriores documentan checks requeridos y estado `BLOCKED` mientras CI estaba en curso, en PRs en borrador. Para aislar el bloqueo por CI, falta registrar una PR lista para revisión con aprobaciones suficientes y al menos un check obligatorio pendiente o fallido. También queda incorporar las capturas de la configuración que pide la issue.
+
+---
+
+## Evidencia adicional para la revisión de #288
+
+El 1 de diciembre se capturaron las páginas públicas de los rulesets `develop-governance-h5`. Las capturas muestran la rama objetivo y la configuración efectiva de revisión y checks. [Backend](capturas-gobierno/be288-backend-develop.png) · [Frontend](capturas-gobierno/be288-frontend-develop.png)
+
+### Check obligatorio fallido en una PR lista para revisión
+
+GitHub reportó `isDraft: false` y `mergeStateStatus: BLOCKED` para Backend PR #456 en `05943bf05aa0c5f95055158eb6b3d8a68a80a420`. `gh pr checks 456 --required` reportó `FAILURE` para `SCA (npm audit + OSV) y Licencias`, con los otros seis checks requeridos en `SUCCESS`. La PR también tenía revisión pendiente. La evidencia acredita el fallo de un check obligatorio y el estado bloqueado simultáneo, con la revisión como condición adicional de merge. [Captura del check](capturas-gobierno/be288-pr456-check.png) · [Job fallido](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46695952091/job/142815880770)
+
+OSV detectó `GHSA-ghv9-86vm-4v8m` en `cross-spawn` 7.0.6, dependencia transitiva de Jest. La actualización del lockfile a `7.1.2` se presentó por separado. [Corrección en Backend PR #458](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/458)
+
+Queda pendiente la prueba de Frontend desde `main` con espera de aprobación y el SHA publicado en Vercel. El workflow está en revisión. También queda adjuntar las capturas de la protección clásica de `main` y los entornos `production` para los dos repositorios. La API permitió verificar su configuración en el corte anterior. [Frontend PR #196](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/196)
