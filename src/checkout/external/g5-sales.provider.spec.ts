@@ -127,6 +127,7 @@ describe('G5 M1 1.10.0 provider — offline loopback contract', () => {
     };
     lastRequest = {};
     slowBodyMs = 0;
+    withholdFirstCreateResponse = false;
     created.clear();
   });
 

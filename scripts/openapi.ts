@@ -291,7 +291,8 @@ const document = {
           '204': {
             description: 'Eliminado o ya ausente; sin cuerpo.',
             headers: {
-              'X-Cart-Version': { description: 'Versión actual si existe un carrito activo; ausente si no existe.', schema: { type: 'string', pattern: '^[0-9]+$', example: '4' } },            },
+              'X-Cart-Version': { description: 'Versión actual si existe un carrito activo; ausente si no existe.', schema: { type: 'string', pattern: '^[0-9]+$', example: '4' } },
+            },
           },
           '400': error('SKU inválido.', 'INVALID_SKU'),
           '401': error('Token Bearer inválido o expirado.', 'UNAUTHENTICATED'),
