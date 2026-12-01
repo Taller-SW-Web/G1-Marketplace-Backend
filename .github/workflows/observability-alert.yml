@@ -1,0 +1,182 @@
+name: Observability Alert (Health, Latency & 5xx Gate)
+
+# Alerta automatizada de observabilidad con owner y umbrales explícitos
+# Tarea: TASK-TRANS-S05-OPS-001 (Issue #224)
+# Owner: @andreus710 (Andres Morales)
+# Umbrales:
+#   - /health HTTP != 200 o database.connected != true
+#   - latencia /health > MAX_LATENCY_MS (default: 3000 ms) tras reintento
+#   - tasa de error 5xx en /metrics > MAX_5XX_RATE (default: 0.05 = 5%) cuando totalRequests >= 20
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      max_latency_ms:
+        description: 'Umbral máximo de latencia en ms para /health (bajar para ensayar disparo de alerta)'
+        required: false
+        default: '3000'
+      dry_run:
+        description: 'Si es true, evalúa umbrales y muestra alerta sin abrir Issue en GitHub'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  observability-check:
+    name: Verificar /health, /metrics y disparar alerta si supera umbral
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE_URL: ${{ vars.BACKEND_OBSERVABILITY_URL || 'https://g1-marketplace-backend.onrender.com' }}
+      MAX_LATENCY_MS: ${{ github.event.inputs.max_latency_ms || '3000' }}
+      MAX_5XX_RATE: '0.05'
+      ALERT_OWNER: 'andreus710'
+      DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Evaluar salud, latencia y métricas operativas (sin secretos ni PII)
+        id: probe
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const base = process.env.BASE_URL.replace(/\/$/, "");
+            const maxLatencyMs = Number(process.env.MAX_LATENCY_MS || 3000);
+            const max5xxRate = Number(process.env.MAX_5XX_RATE || 0.05);
+
+            async function probeHealth() {
+              const t0 = performance.now();
+              try {
+                const res = await fetch(`${base}/health`, { signal: AbortSignal.timeout(30000) });
+                const elapsedMs = Math.round(performance.now() - t0);
+                const text = await res.text();
+                let json = {};
+                try { json = JSON.parse(text); } catch {}
+                return {
+                  httpStatus: res.status,
+                  elapsedMs,
+                  requestId: res.headers.get("x-request-id") || "n/a",
+                  dbConnected: Boolean(json?.database?.connected),
+                  serviceStatus: json?.status || "UNKNOWN",
+                };
+              } catch (err) {
+                return {
+                  httpStatus: 0,
+                  elapsedMs: Math.round(performance.now() - t0),
+                  requestId: "n/a",
+                  dbConnected: false,
+                  serviceStatus: `ERROR:${err.message}`,
+                };
+              }
+            }
+
+            async function probeMetrics() {
+              try {
+                const res = await fetch(`${base}/metrics`, {
+                  headers: { Accept: "application/json" },
+                  signal: AbortSignal.timeout(15000),
+                });
+                if (res.status !== 200) return { available: false, httpStatus: res.status };
+                const json = await res.json();
+                return {
+                  available: true,
+                  httpStatus: res.status,
+                  totalRequests: json?.http?.totalRequests ?? 0,
+                  errors5xx: json?.http?.errors5xx ?? 0,
+                  error5xxRate: json?.http?.error5xxRate ?? 0,
+                  p95Ms: json?.http?.latencyMs?.p95 ?? 0,
+                };
+              } catch {
+                return { available: false, httpStatus: 0 };
+              }
+            }
+
+            (async () => {
+              let health = await probeHealth();
+              if (health.httpStatus !== 200 || !health.dbConnected || health.elapsedMs > maxLatencyMs) {
+                await new Promise((r) => setTimeout(r, 5000));
+                health = await probeHealth();
+              }
+              const metrics = await probeMetrics();
+
+              const reasons = [];
+              if (health.httpStatus !== 200) reasons.push(`HTTP /health=${health.httpStatus} (esperado 200)`);
+              if (!health.dbConnected) reasons.push("database.connected=false en /health");
+              if (health.elapsedMs > maxLatencyMs) reasons.push(`latencia /health=${health.elapsedMs}ms > umbral ${maxLatencyMs}ms`);
+              if (metrics.available && metrics.totalRequests >= 20 && metrics.error5xxRate > max5xxRate) {
+                reasons.push(`tasa 5xx=${(metrics.error5xxRate * 100).toFixed(2)}% > umbral ${(max5xxRate * 100).toFixed(2)}%`);
+              }
+
+              const alertTriggered = reasons.length > 0;
+              const report = {
+                checkedAt: new Date().toISOString(),
+                owner: process.env.ALERT_OWNER,
+                baseUrl: base,
+                thresholds: { maxLatencyMs, max5xxRate },
+                health,
+                metrics,
+                alertTriggered,
+                reasons,
+              };
+              fs.writeFileSync("observability-alert-report.json", JSON.stringify(report, null, 2));
+
+              const summary = [
+                "### Observability Alert Check — BE #224",
+                `- **Owner:** @${process.env.ALERT_OWNER}`,
+                `- **Base URL:** \`${base}\``,
+                `- **/health:** HTTP \`${health.httpStatus}\` · \`${health.serviceStatus}\` · DB: \`${health.dbConnected}\` · Latencia: \`${health.elapsedMs} ms\` (umbral ≤ \`${maxLatencyMs} ms\`) · \`X-Request-Id: ${health.requestId}\``,
+                `- **/metrics:** ${metrics.available ? `HTTP 200 · reqs=${metrics.totalRequests} · 5xx=${metrics.errors5xx} (${(metrics.error5xxRate * 100).toFixed(2)}%) · p95=${metrics.p95Ms} ms` : `no disponible aún (HTTP ${metrics.httpStatus})`}`,
+                `- **Estado alerta:** ${alertTriggered ? `🚨 ALERTA DISPARADA (${reasons.join("; ")})` : "✅ OK (dentro de umbrales)"}`,
+              ].join("\n");
+              console.log(summary);
+              if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+
+              const out = process.env.GITHUB_OUTPUT;
+              if (out) {
+                fs.appendFileSync(out, `alert_triggered=${alertTriggered}\n`);
+                fs.appendFileSync(out, `reasons=${reasons.join(" | ").replace(/\r?\n/g, " ")}\n`);
+              }
+            })();
+          '
+
+      - name: Abrir o actualizar Issue de alerta asignado al owner (@andreus710)
+        if: steps.probe.outputs.alert_triggered == 'true' && env.DRY_RUN != 'true'
+        run: |
+          title="[ALERTA-OPS] Degradación detectada en g1-marketplace-backend"
+          body=$(cat <<EOF
+          🚨 **Alerta automática de observabilidad (`TASK-TRANS-S05-OPS-001` / BE #224)**
+
+          - **Owner:** @${ALERT_OWNER}
+          - **Motivo(s):** ${{ steps.probe.outputs.reasons }}
+          - **Run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          - **Runbook:** \`docs/evidencias/H6/TASK-TRANS-S05-OPS-001-observabilidad-as-built.md\`
+
+          \`\`\`json
+          $(cat observability-alert-report.json)
+          \`\`\`
+          EOF
+          )
+          existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body" --assignee "$ALERT_OWNER"
+          fi
+
+      - name: Archivar reporte JSON de observabilidad
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-observability-alert-report
+          path: observability-alert-report.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Fallar job si se disparó alerta operativa
+        if: steps.probe.outputs.alert_triggered == 'true'
+        run: |
+          echo "::error::Alerta de observabilidad disparada (owner @${ALERT_OWNER}): ${{ steps.probe.outputs.reasons }}"
+          exit 1
