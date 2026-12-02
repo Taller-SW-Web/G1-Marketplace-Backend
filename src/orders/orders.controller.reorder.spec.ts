@@ -3,7 +3,7 @@ import { OrdersController } from './orders.controller';
 
 describe('OrdersController reorder contract', () => {
   const customerId = '11111111-1111-4111-8111-111111111111';
-  const key = '22222222-2222-4222-8222-222222222222';
+  const key = '33333333-3333-4333-8333-333333333333';
   const reorder = { reorder: jest.fn() };
   let controller: OrdersController;
 
@@ -21,6 +21,8 @@ describe('OrdersController reorder contract', () => {
     expect(reorder.reorder).toHaveBeenCalledWith(customerId, 'PED-2026-00981', key, 'test-token');
     await expect(controller.reorder(request as never, 'PED-2026-00981', { sku: 'A' })).rejects.toBeInstanceOf(BadRequestException);
     await expect(controller.reorder({ ...request, headers: { ...request.headers, 'idempotency-key': 'bad' } } as never,
+      'PED-2026-00981', undefined)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.reorder({ ...request, headers: { authorization: 'Bearer test-token' } } as never,
       'PED-2026-00981', undefined)).rejects.toBeInstanceOf(BadRequestException);
   });
 });

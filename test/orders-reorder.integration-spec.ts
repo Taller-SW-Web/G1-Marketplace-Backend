@@ -101,6 +101,20 @@ describe('F-031 reorder PostgreSQL integration (synthetic order/catalog provider
     expect(await prisma.cartReorderOperation.count({ where: { customerId, externalOrderId: orderId } })).toBe(2);
   });
 
+  it('replays a committed receipt when the order provider is unavailable on retry', async () => {
+    const first = await service.reorder(customerId, orderId, idempotencyKey, 'synthetic-token');
+    orderProvider.getOrderForReorder.mockRejectedValueOnce(new Error('synthetic provider outage'));
+
+    const retry = await service.reorder(customerId, orderId, idempotencyKey, 'synthetic-token');
+
+    expect(retry).toEqual(first);
+    expect(orderProvider.getOrderForReorder).toHaveBeenCalledTimes(1);
+    expect(commerce.checkSku).toHaveBeenCalledTimes(2);
+    expect(await prisma.cartReorderOperation.count({ where: { customerId, externalOrderId: orderId } })).toBe(1);
+    const item = await prisma.cartItem.findUnique({ where: { cartId_sku: { cartId: first.data.cartId, sku: skuA } } });
+    expect(item?.quantity).toBe(2);
+  });
+
   it('performs no cart mutation when the authorized order provider rejects a foreign order', async () => {
     orderProvider.getOrderForReorder.mockRejectedValueOnce(new Error('ORDER_NOT_AVAILABLE'));
     await expect(service.reorder(customerId, orderId, idempotencyKey, 'synthetic-token')).rejects.toThrow('ORDER_NOT_AVAILABLE');

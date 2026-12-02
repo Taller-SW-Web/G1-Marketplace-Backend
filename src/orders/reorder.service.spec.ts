@@ -75,11 +75,12 @@ describe('ReorderService', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('replays the owner-scoped receipt without checking commerce or mutating the cart again', async () => {
+  it('replays the owner-scoped receipt before checking providers or mutating the cart again', async () => {
     prisma.cartReorderOperation.findUnique.mockResolvedValueOnce(receipt);
+    orders.getOrderForReorder.mockRejectedValueOnce(new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } }));
 
     await expect(service.reorder(customerId, orderId, key, 'fixture-token')).resolves.toEqual({ data: receipt.result });
-    expect(orders.getOrderForReorder).toHaveBeenCalledWith(customerId, orderId, 'fixture-token');
+    expect(orders.getOrderForReorder).not.toHaveBeenCalled();
     expect(prisma.cartReorderOperation.findUnique).toHaveBeenCalledWith({ where: {
       customerId_externalOrderId_idempotencyKey: { customerId, externalOrderId: orderId, idempotencyKey: key },
     } });
@@ -99,7 +100,7 @@ describe('ReorderService', () => {
       status: 503,
       response: { error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } },
     });
-    expect(prisma.cartReorderOperation.findUnique).not.toHaveBeenCalled();
+    expect(prisma.cartReorderOperation.findUnique).toHaveBeenCalledTimes(1);
     expect(cart.getCurrentCart).not.toHaveBeenCalled();
     expect(cart.lockOwner).not.toHaveBeenCalled();
     expect(cart.addItemInTransaction).not.toHaveBeenCalled();

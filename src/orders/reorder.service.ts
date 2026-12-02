@@ -48,6 +48,10 @@ export class ReorderService {
     }
 
     const idempotencyKey = rawIdempotencyKey.toLowerCase();
+    const requestKey = { customerId_externalOrderId_idempotencyKey: { customerId, externalOrderId: orderId, idempotencyKey } };
+    const previous = await this.prisma.cartReorderOperation.findUnique({ where: requestKey });
+    if (previous) return this.replayForOwner(previous, customerId);
+
     const order = await this.orders.getOrderForReorder(customerId, orderId, accessToken);
     if (order.orderId !== orderId || !['PAGADO', 'EN_PREPARACION', 'DESPACHADO', 'ENTREGADO'].includes(order.state)) {
       throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
@@ -55,9 +59,6 @@ export class ReorderService {
     if (order.lines.length === 0) {
       throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });
     }
-    const requestKey = { customerId_externalOrderId_idempotencyKey: { customerId, externalOrderId: orderId, idempotencyKey } };
-    const previous = await this.prisma.cartReorderOperation.findUnique({ where: requestKey });
-    if (previous) return this.replayForOwner(previous, customerId);
 
     const cartBefore = await this.cart.getCurrentCart({ customerId });
     const cartQuantities = new Map(cartBefore.items.map((item) => [item.sku, item.quantity]));
