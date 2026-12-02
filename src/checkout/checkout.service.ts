@@ -157,7 +157,9 @@ export class CheckoutService {
     }, 'QUOTE_UNAVAILABLE');
 
     return this.withCustomerContextLock(customerId, async () => {
-      await this.invalidatePreparedOperations(customerId);
+      if (!this.gateway.isG6ReadOnlyMode?.()) {
+        await this.invalidatePreparedOperations(customerId);
+      }
       return this.quotes.replace(customerId, quote);
     });
   }
@@ -193,6 +195,7 @@ export class CheckoutService {
     idempotencyKey: string | undefined,
     sessionHash?: string,
   ): Promise<CheckoutOperationView> {
+    if (this.gateway.isG6ReadOnlyMode?.()) this.fail(409, 'CHECKOUT_READ_ONLY_MODE');
     this.assertIdempotencyKey(idempotencyKey, false);
     if (!input.simulationConfirmed) this.fail(400, 'SIMULATION_NOT_CONFIRMED');
     let operation = await this.prisma.checkoutOperation.findUnique({
@@ -373,6 +376,9 @@ export class CheckoutService {
     sessionHash?: string,
     accessToken?: string,
   ): Promise<ApiResult<CheckoutOperationView>> {
+    // Read-only G6 mode can be enabled after an operation was prepared. Reject
+    // before any lookup/claim so PREPARED is never persisted as SUBMITTED.
+    if (this.gateway.isG6ReadOnlyMode?.()) this.fail(409, 'CHECKOUT_READ_ONLY_MODE');
     const totalBudgetMs = orderTotalBudgetMs();
     const budgetDeadline = totalBudgetMs === undefined ? undefined : Date.now() + totalBudgetMs;
     this.assertIdempotencyKey(idempotencyKey, true);

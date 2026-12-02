@@ -16,9 +16,17 @@ describe('Environment boundaries', () => {
   it('keeps sandbox off by default and supports existing CORS variable', () => {
     expect(validateEnvironment({ ...base, CORS_ORIGINS: 'http://localhost:3000' }))
       .toMatchObject({ H3_SANDBOX_ENABLED: false, CORS_ORIGINS: ['http://localhost:3000'],
-        CHECKOUT_SALES_SOURCE: 'mock', CHECKOUT_G6_SOURCE: 'mock', CHECKOUT_G6_INTEGRATION_APPROVED: 'false',
+         CHECKOUT_SALES_SOURCE: 'mock', CHECKOUT_G6_SOURCE: 'mock', CHECKOUT_G6_INTEGRATION_APPROVED: 'false',
+         CHECKOUT_COMMERCE_SOURCE: 'mock',
         CHECKOUT_G6_PRICE_APPROVED: 'false', CHECKOUT_G6_QUANTITY_APPROVED: 'false',
         G5_SALES_INTEGRATION_APPROVED: 'false', G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: 'false', CATALOG_CACHE_TTL_MS: 0 });
+  });
+  it('limits the G6 read-only checkout mode to local mock environments', () => {
+    expect(validateEnvironment({ ...base, USE_MOCKS: 'true', CHECKOUT_COMMERCE_SOURCE: 'g6' }))
+      .toMatchObject({ CHECKOUT_COMMERCE_SOURCE: 'g6', USE_MOCKS: true });
+    expect(() => validateEnvironment({ ...base, CHECKOUT_COMMERCE_SOURCE: 'other' })).toThrow();
+    expect(() => validateEnvironment({ ...base, USE_MOCKS: 'false', CHECKOUT_COMMERCE_SOURCE: 'g6' })).toThrow();
+    expect(() => validateEnvironment({ ...base, NODE_ENV: 'production', USE_MOCKS: 'true', CHECKOUT_COMMERCE_SOURCE: 'g6' })).toThrow();
   });
   it('allows the public catalog cache to be disabled or bounded to five minutes', () => {
     expect(validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: '0' }).CATALOG_CACHE_TTL_MS).toBe(0);

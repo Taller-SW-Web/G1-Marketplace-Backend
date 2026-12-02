@@ -105,6 +105,15 @@ export function createG6CommerceAdapter(
       throw unavailable(kind, 'PROVIDER_UNAVAILABLE', name === 'TimeoutError' || name === 'AbortError');
     }
 
+    // Safe operational evidence: never log request headers, tokens, or provider bodies.
+    console.info('[G6 commerce read]', JSON.stringify({
+      at: new Date().toISOString(),
+      method: 'GET',
+      operation: kind,
+      status: response.status,
+      requestCorrelationId: correlationId,
+    }));
+
     if (!response.ok) {
       if (kind === 'price' && response.status === 404) {
         throw new BffCatalogException(422, PRICE_ERROR_CODES.PRICE_NOT_AVAILABLE, 'No hay un precio comercial vigente para este producto');
