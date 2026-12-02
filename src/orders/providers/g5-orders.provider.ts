@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
 import { ApiError } from '../../http/api-error';
-import { OrdersHistoryResponse, OrdersProvider, ListOrdersQuery } from '../orders.types';
+import { OrdersHistoryResponse, OrdersProvider, ListOrdersQuery, ReorderOrder } from '../orders.types';
 
 type G5Order = {
   pedidoId: string;
@@ -102,6 +102,57 @@ export class G5OrdersProvider implements OrdersProvider {
       if (status === 401) throw new UnauthorizedException({ error: { code: 'ORDERS_AUTHENTICATION_FAILED' } });
       if (status === 403) throw new ForbiddenException({ error: { code: 'ORDERS_ACCESS_DENIED' } });
       if (status === 404) throw new NotFoundException({ error: { code: 'ORDER_NOT_FOUND' } });
+      throw this.unavailable();
+    }
+  }
+
+  /** Reads the buyer-authorized Ventas detail; G1 performs reorder/cart logic locally. */
+  async getForReorder(orderId: string, accessToken?: string): Promise<ReorderOrder> {
+    const base = this.baseUrl();
+    if (!accessToken || !/^[A-Za-z0-9._~-]{1,8192}$/u.test(accessToken) ||
+        this.config.get<string>('G5_SALES_INTEGRATION_APPROVED') !== 'true' ||
+        this.config.get<string>('AUTH_ENABLED') !== 'true' || this.config.get<boolean>('USE_MOCKS', false)) {
+      throw this.unavailable();
+    }
+    if (!/^PED-\d{4}-\d{5}$/u.test(orderId)) throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
+    try {
+      const response = await this.get<unknown>(new URL(`/api/v1/pedidos/${encodeURIComponent(orderId)}`, base).href, {
+        headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+        timeout: this.config.get<number>('HTTP_TIMEOUT_MS', 3000),
+        maxRedirects: 0,
+        proxy: false,
+      });
+      if (response.status !== 200 || !isRecord(response.data) || !isRecord(response.data.pago)
+        || !Array.isArray(response.data.items) || response.data.items.length === 0) throw this.unavailable();
+      const summary = mapOrder({
+        pedidoId: response.data.pedidoId,
+        estado: response.data.estado,
+        total: response.data.pago.total,
+        moneda: response.data.pago.moneda,
+        fechaCreacion: response.data.fechaCreacion,
+      });
+      if (!summary) throw this.unavailable();
+      const lines = response.data.items.map((line) => {
+        if (!isRecord(line) || typeof line.sku !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(line.sku)
+          || !Number.isSafeInteger(line.cantidad) || Number(line.cantidad) < 1
+          || (line.descripcion !== undefined && line.descripcion !== null && typeof line.descripcion !== 'string')) {
+          throw this.unavailable();
+        }
+        return {
+          sku: line.sku,
+          ...(typeof line.descripcion === 'string' ? { description: line.descripcion.slice(0, 200) } : {}),
+          quantity: Number(line.cantidad),
+        };
+      });
+      return { ...summary, lines };
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException || error instanceof UnauthorizedException
+        || error instanceof ForbiddenException || error instanceof NotFoundException
+        || error instanceof HttpException && error.getStatus() === 429) throw error;
+      const status = (error as AxiosError).response?.status;
+      if (status === 401) throw new UnauthorizedException({ error: { code: 'ORDERS_AUTHENTICATION_FAILED' } });
+      if (status === 403) throw new ForbiddenException({ error: { code: 'ORDERS_ACCESS_DENIED' } });
+      if (status === 404) throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
       throw this.unavailable();
     }
   }

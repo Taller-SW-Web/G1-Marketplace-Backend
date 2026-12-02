@@ -5,6 +5,7 @@ import {
   ORDERS_PROVIDER,
   OrdersHistoryResponse,
   OrdersProvider,
+  ReorderOrder,
 } from './orders.types';
 import { MOCK_CUSTOMER_IDS } from './fixtures/orders.fixture';
 import { PrismaService } from '../prisma/prisma.service';
@@ -59,6 +60,27 @@ export class OrdersService {
       throw new ServiceUnavailableException({ error: { code: 'MOCK_CUSTOMER_NOT_CONFIGURED' } });
     }
     return this.provider.getForCustomer(orderId, accessToken, customerId);
+  }
+
+  async getOrderForReorder(customerId: string, orderId: string, accessToken: string): Promise<ReorderOrder> {
+    const source = this.config.get<string>('ORDERS_SOURCE', 'unconfigured');
+    const environment = this.config.get<string>('NODE_ENV', 'development');
+    if (source === 'real' && environment !== 'test') {
+      if (!this.provider.getForReorder) {
+        throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });
+      }
+      return this.provider.getForReorder(orderId, accessToken, customerId);
+    }
+    if (source !== 'mock' || environment === 'production') {
+      throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });
+    }
+    if (!(MOCK_CUSTOMER_IDS as readonly string[]).includes(customerId)) {
+      throw new ServiceUnavailableException({ error: { code: 'MOCK_CUSTOMER_NOT_CONFIGURED' } });
+    }
+    if (!this.provider.getForReorder) {
+      throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });
+    }
+    return this.provider.getForReorder(orderId, accessToken, customerId);
   }
 
   async getMyOrderTracking(customerId: string, orderId: string, accessToken: string) {
