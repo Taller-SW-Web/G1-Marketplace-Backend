@@ -84,15 +84,22 @@ describe('G5OrdersProvider', () => {
   it('maps the order detail without exposing the provider PII snapshot', async () => {
     http.get.mockReturnValue(of({ status: 200, data: {
       pedidoId: 'PED-2026-00001', estado: 'PAGADO', fechaCreacion: '2026-11-24T15:00:00Z',
-      contacto: { nombreCompleto: 'Synthetic Buyer', numeroDocumento: 'secret-pii' },
-      pago: { total: 129.9, moneda: 'PEN' },
+      contacto: {
+        nombreCompleto: 'Synthetic Buyer',
+        numeroDocumento: 'DOC-FIXTURE-001',
+        correo: 'buyer-complete@example.test',
+      },
+      pago: { total: 129.9, moneda: 'PEN', tarjeta: { numero: 'CARD-FIXTURE-001' } },
     } }));
     const result = await provider.getForCustomer('PED-2026-00001', 'user-token-A', 'customer-a');
     expect(result).toEqual({
       orderId: 'PED-2026-00001', state: 'PAGADO', total: { amount: 129.9, currency: 'PEN' },
       createdAt: '2026-11-24T15:00:00Z',
     });
-    expect(JSON.stringify(result)).not.toContain('secret-pii');
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain('DOC-FIXTURE-001');
+    expect(serialized).not.toContain('buyer-complete@example.test');
+    expect(serialized).not.toContain('CARD-FIXTURE-001');
   });
 
   it('waits for Retry-After before retrying a rate-limited customer read', async () => {

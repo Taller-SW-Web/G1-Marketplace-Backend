@@ -29,8 +29,6 @@ import { G6CheckoutProvider } from './g6-checkout.provider';
 const PRISM_ADDRESS_BASE = 'http://localhost:4010';
 const FIXTURE_ADDRESS_BASE = 'http://security.mock';
 const G5_FIXTURE_QUOTE_PREFIX = 'Q-G5-MOCK-';
-const G6_READ_ONLY_SKU = 'ADI-ENT22-AZU-M';
-const G6_READ_ONLY_PRODUCT_ID = '32a4172c-81b2-b643-1d0f-ae66f627f2ef';
 
 interface Envelope<T> {
   data: T;
@@ -194,14 +192,16 @@ export class MarketplaceGateway {
     cartVersion: number;
     lines: QuoteLine[];
   }): Promise<CheckoutQuote> {
-    if (input.lines.length !== 1 || input.lines[0].sku !== G6_READ_ONLY_SKU || input.lines[0].quantity !== 1) {
+    const sku = this.config.getOrThrow<string>('CHECKOUT_G6_SKU').trim();
+    const productId = this.config.getOrThrow<string>('CHECKOUT_G6_PRODUCT_ID').trim();
+    if (input.lines.length !== 1 || input.lines[0].sku !== sku || input.lines[0].quantity !== 1) {
       throw new ProviderError(503, 'G6_READ_ONLY_SKU_NOT_APPROVED');
     }
     const adapter = this.g6CommerceAdapter();
     const requestId = randomUUID();
     const [price, availability] = await Promise.all([
-      adapter.getPrice({ productId: G6_READ_ONLY_PRODUCT_ID, sku: G6_READ_ONLY_SKU, requestId }),
-      adapter.getAvailability({ productId: G6_READ_ONLY_PRODUCT_ID, sku: G6_READ_ONLY_SKU, requestId }),
+      adapter.getPrice({ productId, sku, requestId }),
+      adapter.getAvailability({ productId, sku, requestId }),
     ]);
     if (!['AVAILABLE', 'STOCK_LOW'].includes(availability.data.availability)) {
       throw new ProviderError(409, 'STOCK_NOT_AVAILABLE');
@@ -217,7 +217,7 @@ export class MarketplaceGateway {
       // Required by the shared quote shape; this is explicitly not a shipping quote.
       shipping: { amount: 0, currency: 'PEN', estimatedDays: 0 },
       total: { amount: subtotal, currency: 'PEN' },
-      lines: [{ ...input.lines[0], productId: G6_READ_ONLY_PRODUCT_ID,
+      lines: [{ ...input.lines[0], productId,
         unitPrice: { amount: unitPrice, currency: 'PEN' }, availability: availability.data.availability }],
       addressId: input.addressId,
       cartVersion: input.cartVersion,
@@ -263,6 +263,7 @@ export class MarketplaceGateway {
     revalidatedAt: string;
     source: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   }> {
+    if (this.isG6ReadOnlyMode()) throw new ProviderError(503, 'REVALIDATION_DISABLED_IN_READ_ONLY_MODE');
     const fixture = this.checkoutFixture(customerId);
     if (this.usesG6Checkout()) {
       if (!this.g6Checkout) throw new ProviderError(503, 'G6_CHECKOUT_INTEGRATION_DISABLED');

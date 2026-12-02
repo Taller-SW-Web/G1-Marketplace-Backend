@@ -4,6 +4,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   for (const flag of [
     'WISHLIST_G6_APPROVED', 'WISHLIST_G6_QUANTITY_APPROVED',
     'CHECKOUT_G6_INTEGRATION_APPROVED', 'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED',
+    'CHECKOUT_G6_READONLY_APPROVED',
     'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED',
   ]) {
     if (!['true', 'false'].includes(String(config[flag] ?? 'false'))) throw new Error(`${flag} must be true or false`);
@@ -180,8 +181,47 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   if (!['mock', 'real'].includes(checkoutG6Source)) throw new Error('CHECKOUT_G6_SOURCE must be mock or real');
   const checkoutCommerceSource = String(config.CHECKOUT_COMMERCE_SOURCE ?? 'mock');
   if (!['mock', 'g6'].includes(checkoutCommerceSource)) throw new Error('CHECKOUT_COMMERCE_SOURCE must be mock or g6');
+  const checkoutG6ReadOnlyApproved = String(config.CHECKOUT_G6_READONLY_APPROVED ?? 'false');
   if (checkoutCommerceSource === 'g6' && (nodeEnv === 'production' || useMocks !== 'true')) {
-    throw new Error('G6 read-only checkout mode is restricted to local mock checkout environments');
+    if (
+      checkoutG6ReadOnlyApproved !== 'true' ||
+      String(config.PRODUCTOS_PRICE_INTEGRATION_APPROVED ?? 'false') !== 'true' ||
+      String(config.PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED ?? 'false') !== 'true'
+    ) {
+      throw new Error('G6 read-only checkout in non-mock/production requires CHECKOUT_G6_READONLY_APPROVED=true and explicit price/availability approvals');
+    }
+    if (
+      config.PRODUCTOS_COMMERCE_CONTRACT_VERSION !== '0.7.0-rc.3' ||
+      config.PRODUCTOS_COMMERCE_CONTRACT_BLOB !== 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a'
+    ) {
+      throw new Error('G6 read-only checkout requires the pinned 0.7.0-rc.3 commerce contract');
+    }
+    if (!String(config.CHECKOUT_G6_SKU ?? '').trim() || !String(config.CHECKOUT_G6_PRODUCT_ID ?? '').trim()) {
+      throw new Error('G6 read-only checkout requires CHECKOUT_G6_SKU and CHECKOUT_G6_PRODUCT_ID');
+    }
+    let productosUrl: URL;
+    try { productosUrl = new URL(String(config.PRODUCTOS_BASE_URL ?? '')); }
+    catch { throw new Error('PRODUCTOS_BASE_URL is required for G6 read-only checkout'); }
+    if (productosUrl.protocol !== 'https:' || productosUrl.username || productosUrl.password ||
+        productosUrl.pathname !== '/' || productosUrl.search || productosUrl.hash) {
+      throw new Error('PRODUCTOS_BASE_URL must be an HTTPS origin for G6 read-only checkout');
+    }
+    let g7TokenUrl: URL;
+    try { g7TokenUrl = new URL(String(config.G7_TOKEN_URL ?? '')); }
+    catch { throw new Error('G7_TOKEN_URL is required for G6 read-only checkout'); }
+    if (g7TokenUrl.protocol !== 'https:' || g7TokenUrl.username || g7TokenUrl.password ||
+        g7TokenUrl.pathname !== '/api/v1/auth/token' || g7TokenUrl.search || g7TokenUrl.hash) {
+      throw new Error('G7_TOKEN_URL must target the G7 token endpoint over HTTPS');
+    }
+    if (String(config.PRODUCTOS_AUTH_MODE ?? '') !== 'client-credentials' ||
+        typeof config.PRODUCTOS_CLIENT_SECRET !== 'string' || config.PRODUCTOS_CLIENT_SECRET.length < 32 ||
+        config.PRODUCTOS_CLIENT_SECRET.length > 1024 || /[\r\n\0]/u.test(config.PRODUCTOS_CLIENT_SECRET)) {
+      throw new Error('G6 read-only checkout requires client-credentials and PRODUCTOS_CLIENT_SECRET');
+    }
+    const readOnlyTimeout = Number(config.PRODUCTOS_TIMEOUT_MS ?? 5000);
+    if (!Number.isInteger(readOnlyTimeout) || readOnlyTimeout < 100 || readOnlyTimeout > 30000) {
+      throw new Error('PRODUCTOS_TIMEOUT_MS must be between 100 and 30000 for G6 read-only checkout');
+    }
   }
   const checkoutG6Flags = {
     CHECKOUT_G6_INTEGRATION_APPROVED: String(config.CHECKOUT_G6_INTEGRATION_APPROVED ?? 'false'),
@@ -251,7 +291,8 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     SECURITY_EVENTS_BACKOFF_BASE_MS: securityEventsBackoffBaseMs,
     SECURITY_EVENTS_BACKOFF_MAX_MS: securityEventsBackoffMaxMs,
     CHECKOUT_SALES_SOURCE: checkoutSalesSource, G5_SALES_INTEGRATION_APPROVED: g5Approved,
-    CHECKOUT_G6_SOURCE: checkoutG6Source, CHECKOUT_COMMERCE_SOURCE: checkoutCommerceSource, ...checkoutG6Flags,
+    CHECKOUT_G6_SOURCE: checkoutG6Source, CHECKOUT_COMMERCE_SOURCE: checkoutCommerceSource,
+    CHECKOUT_G6_READONLY_APPROVED: checkoutG6ReadOnlyApproved, ...checkoutG6Flags,
     G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: g5ProductFallback,
     ORDERS_SOURCE: ordersSource,
     CATALOG_CACHE_TTL_MS: catalogCacheTtlMs,

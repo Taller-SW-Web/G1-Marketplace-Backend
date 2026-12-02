@@ -21,12 +21,49 @@ describe('Environment boundaries', () => {
         CHECKOUT_G6_PRICE_APPROVED: 'false', CHECKOUT_G6_QUANTITY_APPROVED: 'false',
         G5_SALES_INTEGRATION_APPROVED: 'false', G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: 'false', CATALOG_CACHE_TTL_MS: 0 });
   });
-  it('limits the G6 read-only checkout mode to local mock environments', () => {
+  it('limits the G6 read-only checkout mode to local mock environments or explicitly approved QA/production', () => {
     expect(validateEnvironment({ ...base, USE_MOCKS: 'true', CHECKOUT_COMMERCE_SOURCE: 'g6' }))
       .toMatchObject({ CHECKOUT_COMMERCE_SOURCE: 'g6', USE_MOCKS: true });
     expect(() => validateEnvironment({ ...base, CHECKOUT_COMMERCE_SOURCE: 'other' })).toThrow();
     expect(() => validateEnvironment({ ...base, USE_MOCKS: 'false', CHECKOUT_COMMERCE_SOURCE: 'g6' })).toThrow();
     expect(() => validateEnvironment({ ...base, NODE_ENV: 'production', USE_MOCKS: 'true', CHECKOUT_COMMERCE_SOURCE: 'g6' })).toThrow();
+
+    const approvedRenderQa = {
+      ...base,
+      NODE_ENV: 'production',
+      USE_MOCKS: 'false',
+      AUTH_ENABLED: 'true',
+      G7_API_URL: 'https://g7-auth-service.onrender.com/api/v1',
+      G1_WEB_ORIGIN: 'https://g1-marketplace-frontend.vercel.app',
+      AUTH_SESSION_KEY: `${'s'.repeat(43)}=`,
+      CHECKOUT_ADDRESS_SOURCE: 'g7',
+      CHECKOUT_SALES_SOURCE: 'g5',
+      G5_SALES_INTEGRATION_APPROVED: 'true',
+      G7_SERVICE_CLIENT_ID: 'modulo-marketplace',
+      G7_SERVICE_CLIENT_SECRET: 'g'.repeat(43),
+      VENTAS_BASE_URL: 'https://g5-api-gateway.onrender.com',
+      CHECKOUT_COMMERCE_SOURCE: 'g6',
+      CHECKOUT_G6_READONLY_APPROVED: 'true',
+      CHECKOUT_G6_SKU: 'ADI-ENT22-AZU-M',
+      CHECKOUT_G6_PRODUCT_ID: '32a4172c-81b2-b643-1d0f-ae66f627f2ef',
+      PRODUCTOS_AUTH_MODE: 'client-credentials',
+      PRODUCTOS_BASE_URL: 'https://apim-g6-productos-chile.azure-api.net',
+      G7_TOKEN_URL: 'https://g7-auth-service.onrender.com/api/v1/auth/token',
+      PRODUCTOS_CLIENT_SECRET: 'p'.repeat(43),
+      PRODUCTOS_TIMEOUT_MS: '15000',
+      PRODUCTOS_PRICE_INTEGRATION_APPROVED: 'true',
+      PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED: 'true',
+      PRODUCTOS_COMMERCE_CONTRACT_VERSION: '0.7.0-rc.3',
+      PRODUCTOS_COMMERCE_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
+    };
+    expect(validateEnvironment(approvedRenderQa)).toMatchObject({
+      CHECKOUT_COMMERCE_SOURCE: 'g6',
+      CHECKOUT_G6_READONLY_APPROVED: 'true',
+      CHECKOUT_SALES_SOURCE: 'g5',
+    });
+    expect(() => validateEnvironment({ ...approvedRenderQa, CHECKOUT_G6_READONLY_APPROVED: 'false' })).toThrow();
+    expect(() => validateEnvironment({ ...approvedRenderQa, PRODUCTOS_COMMERCE_CONTRACT_VERSION: '0.6.0' })).toThrow();
+    expect(() => validateEnvironment({ ...approvedRenderQa, CHECKOUT_G6_SKU: '' })).toThrow();
   });
   it('allows the public catalog cache to be disabled or bounded to five minutes', () => {
     expect(validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: '0' }).CATALOG_CACHE_TTL_MS).toBe(0);
