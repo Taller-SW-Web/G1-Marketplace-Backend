@@ -34,14 +34,14 @@ La primera ejecución de las suites tuvo tres fallos de setup porque la copia lo
 
 ## DAST local
 
-Se ejecutó ZAP 2.17.0 en modo baseline pasivo sobre Backend `486593187cd1aa1a636027b7e500c9de74a04b0b`, en una red Docker interna con Postgres temporal, Prism y contrato G7 fijado al commit `1b8f2e35448075a6c396b70fdd4ec1d5b1aa9201`. El resultado fue **59 PASS, 0 FAIL y 2 avisos Low (Medium)**. El código de salida 2 corresponde a los avisos; el runner terminó y limpió los contenedores, la red y el volumen.
+Se ejecutó ZAP 2.17.0 en modo baseline pasivo en una red Docker interna con Postgres temporal, Prism y contrato G7 fijado al commit `1b8f2e35448075a6c396b70fdd4ec1d5b1aa9201`. El código de la aplicación procede de `develop` `486593187cd1aa1a636027b7e500c9de74a04b0b`; el archivo de reporte registra el snapshot de rama `6ee55ac9c694477968e693d1bb29b77e659d0461`, cuyo delta era solo la primera ficha de evidencia. El resultado fue **59 PASS, 0 FAIL y 2 avisos Low (Medium)**. El código de salida 2 de ZAP corresponde a esos avisos; el runner terminó y limpió los contenedores, la red y el volumen.
 
 Avisos observados:
 
-- `X-Powered-By` en 5 respuestas: capacidades de auth, política de contraseña, login y solicitudes OTP.
-- Falta `X-Content-Type-Options` en 5 respuestas: capacidades, sesión, política de contraseña, logout y registro.
+- `X-Powered-By` reportado en 4 rutas: capacidades de auth, OTP solicitar/verificar y registro.
+- Falta `X-Content-Type-Options` reportado en 4 rutas: capacidades, sesión, política de contraseña y logout.
 
-El seed ejercitó rutas de autenticación/contraseña y direcciones de checkout no autenticadas. **No solicitó `GET /api/v1/orders/:orderId/tracking`, no probó titularidad, el webhook de envíos, ni el bundle Frontend.** Por ello, el DAST no valida esos criterios. El reporte sanitizado está en [`dast-159/baseline.json`](dast-159/baseline.json).
+El seed ejercitó rutas de autenticación/contraseña, direcciones de checkout no autenticadas y `GET /api/v1/orders/DAST-159-SYNTHETIC-ORDER-0001/tracking` sin token. Tracking respondió **401** y el seed comprobó que el ID sintético no apareciera en el cuerpo. Esto acredita que la ruta exige autenticación y que la respuesta anónima no devuelve ese identificador; no prueba el control de titularidad entre dos usuarios autenticados. Tampoco cubre el webhook de envíos ni el bundle Frontend. El reporte sanitizado está en [`dast-159/baseline.json`](dast-159/baseline.json).
 
 Para ejecutar el baseline se copió temporalmente el runner a una carpeta de D: y se ajustó allí el comando de arranque de Prisma para usar el binario local, ya que la imagen de runtime elimina `npx`. No se cambió el `tools/dast/compose.yaml` del repositorio como parte de esta rama; la corrección del runner base se propone por separado en [BE PR #465](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/465).
 
@@ -50,7 +50,7 @@ Para ejecutar el baseline se copió temporalmente el runner a una carpeta de D: 
 - No hubo credenciales de producción/sandbox, request/response REAL ni traza de Ventas o Despacho; no se inventaron valores. El estado de **#158 continúa abierto y bloqueado** por I-03/I-06, así que la frontera de integración real sigue pendiente.
 - No se comprobó en esta rama el bundle del Frontend, CI ni un despliegue.
 - SCA reporta dependencias moderadas que requieren decisión/revisión; el análisis no reportó altas/críticas y el árbol de producción dio 0.
-- Se solicita revisión independiente de la evidencia y de los avisos de cabeceras, y complementar DAST con un caso autorizado del endpoint de seguimiento cuando la integración/datos de prueba estén disponibles.
+- Se solicita revisión independiente de la evidencia y de los avisos de cabeceras, y complementar DAST con dos identidades sintéticas autorizadas para probar pedido propio/ajeno cuando el entorno permita una sesión de prueba; la integración con G5 sigue requiriendo su propio gate.
 - **#159 permanece abierto.** Esta rama aporta evidencia local reproducible y no declara terminada la tarea ni sustituye el gate REAL.
 
 ## Artefactos

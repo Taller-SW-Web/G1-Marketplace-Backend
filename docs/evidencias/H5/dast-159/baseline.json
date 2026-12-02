@@ -3,7 +3,7 @@
   "target": "http://marketplace:10000",
   "zapVersion": "2.17.0",
   "zapExit": 2,
-  "appRevision": "486593187cd1aa1a636027b7e500c9de74a04b0b",
+  "appRevision": "6ee55ac9c694477968e693d1bb29b77e659d0461",
   "seedRequests": [
     {
       "method": "GET",
@@ -79,6 +79,11 @@
       "method": "POST",
       "path": "/api/v1/checkout/delivery-addresses",
       "status": 401
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/orders/DAST-159-SYNTHETIC-ORDER-0001/tracking",
+      "status": 401
     }
   ],
   "alerts": [
@@ -86,26 +91,24 @@
       "id": 10037,
       "rule": "Server Leaks Information via \"X-Powered-By\" HTTP Response Header Field(s)",
       "risk": "Low (Medium)",
-      "count": 5,
+      "count": 4,
       "routes": [
         "GET /api/v1/auth/capabilities",
-        "GET /api/v1/password/politica",
-        "POST /api/v1/auth/login",
         "POST /api/v1/auth/otp/solicitar",
-        "POST /api/v1/auth/otp/verificar"
+        "POST /api/v1/auth/otp/verificar",
+        "POST /api/v1/auth/registro"
       ]
     },
     {
       "id": 10021,
       "rule": "X-Content-Type-Options Header Missing",
       "risk": "Low (Medium)",
-      "count": 5,
+      "count": 4,
       "routes": [
         "GET /api/v1/auth/capabilities",
         "GET /api/v1/auth/session",
         "GET /api/v1/password/politica",
-        "POST /api/v1/auth/logout",
-        "POST /api/v1/auth/registro"
+        "POST /api/v1/auth/logout"
       ]
     }
   ],
