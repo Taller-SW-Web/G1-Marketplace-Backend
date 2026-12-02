@@ -19,8 +19,12 @@ import {
 import { CreateDeliveryAddressDto } from '../dto/delivery-address.dto';
 import { record } from '../../auth/g7.client';
 import { G5CheckoutFixture, G5_FIXTURE_ENV, parseG5CheckoutFixture } from '../../config/checkout-g5-fixture';
+import { createG6CommerceAdapter } from '../../catalog/g6-commerce.adapter';
+import { createG6Auth } from '../../catalog/g6-auth';
+import type { CatalogEnvironment } from '../../catalog/types';
 import { ProviderError } from './provider-error';
 import { G5SalesProvider, G5CreateOrderRequest } from './g5-sales.provider';
+import { G6CheckoutProvider } from './g6-checkout.provider';
 
 const PRISM_ADDRESS_BASE = 'http://localhost:4010';
 const FIXTURE_ADDRESS_BASE = 'http://security.mock';
@@ -32,10 +36,14 @@ interface Envelope<T> {
 
 @Injectable()
 export class MarketplaceGateway {
+  private g6Commerce?: ReturnType<typeof createG6CommerceAdapter>;
+  private g6Authorization?: ReturnType<typeof createG6Auth>;
+
   constructor(
     private readonly http: HttpService,
     private readonly config: ConfigService,
     @Optional() private readonly g5Sales?: G5SalesProvider,
+    @Optional() private readonly g6Checkout?: G6CheckoutProvider,
   ) {}
 
   usesG5Sales(): boolean {
@@ -44,6 +52,10 @@ export class MarketplaceGateway {
 
   usesG5ContractProductFallback(): boolean {
     return this.config.get<string>('G5_CONTRACT_PRODUCT_FALLBACK_ENABLED', 'false') === 'true';
+  }
+
+  isG6ReadOnlyMode(): boolean {
+    return this.config.get<string>('CHECKOUT_COMMERCE_SOURCE', 'mock') === 'g6';
   }
 
   /** `deadlineAt` (ms epoch) acota la consulta a G7 hasta terminar de leer el cuerpo; sin él no cambia nada. */
@@ -131,24 +143,112 @@ export class MarketplaceGateway {
     cartVersion: number;
     lines: QuoteLine[];
   }, customerId?: string): Promise<CheckoutQuote> {
+    if (this.isG6ReadOnlyMode()) return this.createG6ReadOnlyQuote(input);
     const fixture = this.checkoutFixture(customerId);
     if (fixture) {
       this.assertFixtureLines(input.lines, fixture);
       const money = (cents: number): Money => ({ amount: cents / 100, currency: 'PEN' });
+      let unitPrice = money(fixture.unitPriceCents);
+      let pricingSource: NonNullable<CheckoutQuote['sources']>['pricing'] = 'G5_FIXTURE';
+      let inventorySource: NonNullable<CheckoutQuote['sources']>['inventoryRevalidation'] = 'G5_FIXTURE';
+      if (this.usesG6Checkout()) {
+        if (!this.g6Checkout) throw new ProviderError(503, 'G6_CHECKOUT_INTEGRATION_DISABLED');
+        const price = await this.g6Checkout.getPrice(fixture.sku);
+        if (Math.round(price.amount * 100) !== fixture.unitPriceCents || price.currency !== 'PEN') {
+          throw new ProviderError(409, 'G6_PRICE_FIXTURE_MISMATCH');
+        }
+        unitPrice = { amount: price.amount, currency: price.currency };
+        pricingSource = 'G6_REAL';
+        inventorySource = 'G6_REAL';
+      }
+      const subtotal = Math.round(unitPrice.amount * 100) / 100;
+      const shipping = money(fixture.shippingCents);
       return {
         quoteId: `${this.fixtureQuotePrefix(fixture)}${randomUUID()}`,
         expiresAt: new Date(Math.min(Date.now() + 300_000, Date.parse(fixture.expiresAt))).toISOString(),
-        subtotal: money(fixture.unitPriceCents), discount: money(0),
-        shipping: { ...money(fixture.shippingCents), estimatedDays: 2 },
-        total: money(fixture.unitPriceCents + fixture.shippingCents),
-        lines: [{ sku: fixture.sku, quantity: 1, productId: fixture.productId, unitPrice: money(fixture.unitPriceCents) }],
+        subtotal: { amount: subtotal, currency: 'PEN' }, discount: money(0),
+        shipping: { ...shipping, estimatedDays: 2 },
+        total: { amount: Math.round((subtotal + shipping.amount) * 100) / 100, currency: 'PEN' },
+        lines: [{ sku: fixture.sku, quantity: 1, productId: fixture.productId, unitPrice }],
         addressId: input.addressId, cartVersion: input.cartVersion,
+        sources: {
+          pricing: pricingSource,
+          shipping: 'G5_FIXTURE',
+          benefits: 'G5_FIXTURE',
+          inventoryRevalidation: inventorySource,
+        },
       };
     }
-    return this.request('post', 'http://catalog.mock/checkout-quotes', input);
+    if (this.usesG6Checkout()) throw new ProviderError(503, 'G6_CHECKOUT_SHIPPING_SOURCE_UNAVAILABLE');
+    const quote = await this.request<CheckoutQuote>('post', 'http://catalog.mock/checkout-quotes', input);
+    return {
+      ...quote,
+      sources: { pricing: 'MOCK', shipping: 'MOCK', benefits: 'MOCK', inventoryRevalidation: 'MOCK' },
+    };
+  }
+
+  private async createG6ReadOnlyQuote(input: {
+    addressId: string;
+    cartVersion: number;
+    lines: QuoteLine[];
+  }): Promise<CheckoutQuote> {
+    const sku = this.config.getOrThrow<string>('CHECKOUT_G6_SKU').trim();
+    const productId = this.config.getOrThrow<string>('CHECKOUT_G6_PRODUCT_ID').trim();
+    if (input.lines.length !== 1 || input.lines[0].sku !== sku || input.lines[0].quantity !== 1) {
+      throw new ProviderError(503, 'G6_READ_ONLY_SKU_NOT_APPROVED');
+    }
+    const adapter = this.g6CommerceAdapter();
+    const requestId = randomUUID();
+    const [price, availability] = await Promise.all([
+      adapter.getPrice({ productId, sku, requestId }),
+      adapter.getAvailability({ productId, sku, requestId }),
+    ]);
+    if (!['AVAILABLE', 'STOCK_LOW'].includes(availability.data.availability)) {
+      throw new ProviderError(409, 'STOCK_NOT_AVAILABLE');
+    }
+    const unitPrice = price.data.price.saleAmount ?? price.data.price.regularAmount;
+    const subtotal = Math.round(unitPrice * 100) / 100;
+    const now = new Date();
+    return {
+      quoteId: `Q-G6-READ-${randomUUID()}`,
+      expiresAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
+      subtotal: { amount: subtotal, currency: 'PEN' },
+      discount: { amount: 0, currency: 'PEN' },
+      // Required by the shared quote shape; this is explicitly not a shipping quote.
+      shipping: { amount: 0, currency: 'PEN', estimatedDays: 0 },
+      total: { amount: subtotal, currency: 'PEN' },
+      lines: [{ ...input.lines[0], productId,
+        unitPrice: { amount: unitPrice, currency: 'PEN' }, availability: availability.data.availability }],
+      addressId: input.addressId,
+      cartVersion: input.cartVersion,
+      sources: {
+        pricing: 'G6_REAL',
+        shipping: 'NOT_QUOTED',
+        benefits: 'NOT_QUOTED',
+        inventoryRevalidation: 'G6_REAL',
+      },
+    };
+  }
+
+  private g6CommerceAdapter() {
+    if (this.g6Commerce) return this.g6Commerce;
+    const keys = [
+      'NODE_ENV', 'CATALOG_INTEGRATION_APPROVED', 'PRODUCTOS_BASE_URL', 'PRODUCTOS_AUTH_MODE',
+      'PRODUCTOS_SERVICE_TOKEN', 'PRODUCTOS_TIMEOUT_MS', 'G7_TOKEN_URL', 'PRODUCTOS_CLIENT_SECRET',
+      'PRODUCTOS_COMMERCE_CONTRACT_VERSION', 'PRODUCTOS_COMMERCE_CONTRACT_BLOB',
+      'PRODUCTOS_PRICE_INTEGRATION_APPROVED', 'PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED',
+    ];
+    const env = Object.fromEntries(keys.map((key) => [key, this.config.get<string>(key)])) as CatalogEnvironment;
+    this.g6Authorization ??= createG6Auth(env, (url, options) => fetch(url, options),
+      Number(env.PRODUCTOS_TIMEOUT_MS || 5000), ['precios:leer', 'inventario:disponibilidad:leer']);
+    this.g6Commerce = createG6CommerceAdapter(env, () => this.g6Authorization!.getAuthorization());
+    return this.g6Commerce;
   }
 
   async applyBenefit(quote: CheckoutQuote, couponCode?: string, customerId?: string): Promise<CheckoutQuote> {
+    if (quote.sources?.benefits === 'NOT_QUOTED') {
+      throw new ProviderError(503, 'BENEFITS_NOT_AVAILABLE_IN_READ_ONLY_MODE');
+    }
     const fixture = this.checkoutFixture(customerId);
     if (fixture || quote.quoteId.startsWith(G5_FIXTURE_QUOTE_PREFIX)) {
       this.g5OrderPaymentMethod(customerId, quote.quoteId);
@@ -158,15 +258,34 @@ export class MarketplaceGateway {
     return this.request('post', 'http://benefits.mock/apply', { quote, couponCode });
   }
 
-  async revalidate(lines: QuoteLine[], customerId?: string, quoteId?: string): Promise<{ available: boolean; revalidatedAt: string }> {
+  async revalidate(lines: QuoteLine[], customerId?: string, quoteId?: string): Promise<{
+    available: boolean;
+    revalidatedAt: string;
+    source: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
+  }> {
+    if (this.isG6ReadOnlyMode()) throw new ProviderError(503, 'REVALIDATION_DISABLED_IN_READ_ONLY_MODE');
     const fixture = this.checkoutFixture(customerId);
+    if (this.usesG6Checkout()) {
+      if (!this.g6Checkout) throw new ProviderError(503, 'G6_CHECKOUT_INTEGRATION_DISABLED');
+      if (!fixture) throw new ProviderError(503, 'G6_CHECKOUT_FIXTURE_REQUIRED');
+      this.g5OrderPaymentMethod(customerId, quoteId);
+      this.assertFixtureLines(lines, fixture);
+      return { ...(await this.g6Checkout.verifyQuantities(lines)), source: 'G6_REAL' };
+    }
     if (fixture || quoteId?.startsWith(G5_FIXTURE_QUOTE_PREFIX)) {
       this.g5OrderPaymentMethod(customerId, quoteId);
       if (!fixture) throw new ProviderError(409, 'SALES_ORDER_CONTEXT_INCOMPLETE');
       this.assertFixtureLines(lines, fixture);
-      return { available: true, revalidatedAt: new Date().toISOString() };
+      return { available: true, revalidatedAt: new Date().toISOString(), source: 'G5_FIXTURE' };
     }
-    return this.request('post', 'http://inventory.mock/revalidate', { lines });
+    return {
+      ...await this.request<{ available: boolean; revalidatedAt: string }>('post', 'http://inventory.mock/revalidate', { lines }),
+      source: 'MOCK',
+    };
+  }
+
+  usesG6Checkout(): boolean {
+    return this.config.get<string>('CHECKOUT_G6_SOURCE', 'mock') === 'real';
   }
 
   g5OrderPaymentMethod(customerId?: string, quoteId?: string, requested?: string): string | undefined {
@@ -224,6 +343,7 @@ export class MarketplaceGateway {
       /** Límite (ms epoch) del presupuesto total de la creación; solo lo usa Ventas (G5). */
       deadlineAt?: number;
   }): Promise<SalesOrder> {
+    if (this.isG6ReadOnlyMode()) throw new ProviderError(503, 'ORDER_CREATION_DISABLED_IN_READ_ONLY_MODE');
     if (this.usesG5Sales()) return this.createG5Order(input);
     const { customerId, checkoutOperationId, idempotencyKey, contact, total } = input;
     const body = { checkoutOperationId, contact, total };

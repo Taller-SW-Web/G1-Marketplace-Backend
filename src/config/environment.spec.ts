@@ -4,7 +4,8 @@ import { validateTestDatabase } from '../../scripts/test-database';
 describe('Environment boundaries', () => {
   const base = { DATABASE_URL: 'postgresql://localhost/development', NODE_ENV: 'test' };
   it('rejects invalid integration flags and mixed real providers/sandbox identity', () => {
-    for (const key of ['WISHLIST_G6_APPROVED', 'WISHLIST_G6_QUANTITY_APPROVED', 'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED']) {
+    for (const key of ['WISHLIST_G6_APPROVED', 'WISHLIST_G6_QUANTITY_APPROVED', 'CHECKOUT_G6_INTEGRATION_APPROVED',
+      'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED', 'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED']) {
       expect(() => validateEnvironment({ ...base, [key]: 'yes' })).toThrow();
     }
     expect(() => validateEnvironment({ ...base, WISHLIST_SOURCE: 'other' })).toThrow();
@@ -15,7 +16,61 @@ describe('Environment boundaries', () => {
   it('keeps sandbox off by default and supports existing CORS variable', () => {
     expect(validateEnvironment({ ...base, CORS_ORIGINS: 'http://localhost:3000' }))
       .toMatchObject({ H3_SANDBOX_ENABLED: false, CORS_ORIGINS: ['http://localhost:3000'],
-        CHECKOUT_SALES_SOURCE: 'mock', G5_SALES_INTEGRATION_APPROVED: 'false', G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: 'false' });
+         CHECKOUT_SALES_SOURCE: 'mock', CHECKOUT_G6_SOURCE: 'mock', CHECKOUT_G6_INTEGRATION_APPROVED: 'false',
+         CHECKOUT_COMMERCE_SOURCE: 'mock',
+        CHECKOUT_G6_PRICE_APPROVED: 'false', CHECKOUT_G6_QUANTITY_APPROVED: 'false',
+        G5_SALES_INTEGRATION_APPROVED: 'false', G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: 'false', CATALOG_CACHE_TTL_MS: 0 });
+  });
+  it('limits the G6 read-only checkout mode to local mock environments or explicitly approved QA/production', () => {
+    expect(validateEnvironment({ ...base, USE_MOCKS: 'true', CHECKOUT_COMMERCE_SOURCE: 'g6' }))
+      .toMatchObject({ CHECKOUT_COMMERCE_SOURCE: 'g6', USE_MOCKS: true });
+    expect(() => validateEnvironment({ ...base, CHECKOUT_COMMERCE_SOURCE: 'other' })).toThrow();
+    expect(() => validateEnvironment({ ...base, USE_MOCKS: 'false', CHECKOUT_COMMERCE_SOURCE: 'g6' })).toThrow();
+    expect(() => validateEnvironment({ ...base, NODE_ENV: 'production', USE_MOCKS: 'true', CHECKOUT_COMMERCE_SOURCE: 'g6' })).toThrow();
+
+    const approvedRenderQa = {
+      ...base,
+      NODE_ENV: 'production',
+      USE_MOCKS: 'false',
+      AUTH_ENABLED: 'true',
+      G7_API_URL: 'https://g7-auth-service.onrender.com/api/v1',
+      G1_WEB_ORIGIN: 'https://g1-marketplace-frontend.vercel.app',
+      AUTH_SESSION_KEY: `${'s'.repeat(43)}=`,
+      CHECKOUT_ADDRESS_SOURCE: 'g7',
+      CHECKOUT_SALES_SOURCE: 'g5',
+      G5_SALES_INTEGRATION_APPROVED: 'true',
+      G7_SERVICE_CLIENT_ID: 'modulo-marketplace',
+      G7_SERVICE_CLIENT_SECRET: 'g'.repeat(43),
+      VENTAS_BASE_URL: 'https://g5-api-gateway.onrender.com',
+      CHECKOUT_COMMERCE_SOURCE: 'g6',
+      CHECKOUT_G6_READONLY_APPROVED: 'true',
+      CHECKOUT_G6_SKU: 'ADI-ENT22-AZU-M',
+      CHECKOUT_G6_PRODUCT_ID: '32a4172c-81b2-b643-1d0f-ae66f627f2ef',
+      PRODUCTOS_AUTH_MODE: 'client-credentials',
+      PRODUCTOS_BASE_URL: 'https://apim-g6-productos-chile.azure-api.net',
+      G7_TOKEN_URL: 'https://g7-auth-service.onrender.com/api/v1/auth/token',
+      PRODUCTOS_CLIENT_SECRET: 'p'.repeat(43),
+      PRODUCTOS_TIMEOUT_MS: '15000',
+      PRODUCTOS_PRICE_INTEGRATION_APPROVED: 'true',
+      PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED: 'true',
+      PRODUCTOS_COMMERCE_CONTRACT_VERSION: '0.7.0-rc.3',
+      PRODUCTOS_COMMERCE_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
+    };
+    expect(validateEnvironment(approvedRenderQa)).toMatchObject({
+      CHECKOUT_COMMERCE_SOURCE: 'g6',
+      CHECKOUT_G6_READONLY_APPROVED: 'true',
+      CHECKOUT_SALES_SOURCE: 'g5',
+    });
+    expect(() => validateEnvironment({ ...approvedRenderQa, CHECKOUT_G6_READONLY_APPROVED: 'false' })).toThrow();
+    expect(() => validateEnvironment({ ...approvedRenderQa, PRODUCTOS_COMMERCE_CONTRACT_VERSION: '0.6.0' })).toThrow();
+    expect(() => validateEnvironment({ ...approvedRenderQa, CHECKOUT_G6_SKU: '' })).toThrow();
+  });
+  it('allows the public catalog cache to be disabled or bounded to five minutes', () => {
+    expect(validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: '0' }).CATALOG_CACHE_TTL_MS).toBe(0);
+    expect(validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: '300000' }).CATALOG_CACHE_TTL_MS).toBe(300000);
+    for (const ttl of ['abc', -1, 1, 999, 300001, 1.5]) {
+      expect(() => validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: ttl })).toThrow();
+    }
   });
   it.each(['production', '', undefined])('rejects sandbox for NODE_ENV=%s', (environment) => {
     expect(() => validateEnvironment({ ...base, NODE_ENV: environment, H3_SANDBOX_ENABLED: 'true', H3_JWT_SECRET: 'x'.repeat(32) })).toThrow();
@@ -160,6 +215,31 @@ describe('Environment boundaries', () => {
     expect(() => validateEnvironment({ ...trial, G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: 'true' })).toThrow(/CHECKOUT_G5_TEST_FIXTURE/);
     expect(() => validateEnvironment({ ...trial, CHECKOUT_G5_TEST_FIXTURE: JSON.stringify({ ...fixture, unitPriceCents: -1 }) }))
       .toThrow(/CHECKOUT_G5_TEST_FIXTURE/);
+  });
+  it('keeps G6 checkout disabled by default and requires separate approval, contract pin and service credentials for REAL', () => {
+    const g6 = {
+      ...base,
+      CHECKOUT_G6_SOURCE: 'real',
+      CHECKOUT_G6_INTEGRATION_APPROVED: 'true',
+      CHECKOUT_G6_PRICE_APPROVED: 'true',
+      CHECKOUT_G6_QUANTITY_APPROVED: 'true',
+      CHECKOUT_G6_CONTRACT_VERSION: '0.7.0-rc.3',
+      CHECKOUT_G6_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
+      PRODUCTOS_BASE_URL: 'https://g6.example.test',
+      G7_TOKEN_URL: 'https://g7.example.test/api/v1/auth/token',
+      PRODUCTOS_CLIENT_SECRET: 'synthetic-only-secret-value-long-enough-for-validation',
+      WISHLIST_COMMERCE_AUTH_MODE: 'client-credentials',
+    };
+    expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'true' })).toThrow(/USE_MOCKS=false/);
+    expect(validateEnvironment({ ...g6, USE_MOCKS: 'false' })).toMatchObject({
+      CHECKOUT_G6_SOURCE: 'real',
+      CHECKOUT_G6_INTEGRATION_APPROVED: 'true',
+      CHECKOUT_G6_PRICE_APPROVED: 'true',
+      CHECKOUT_G6_QUANTITY_APPROVED: 'true',
+    });
+    expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'false', CHECKOUT_G6_PRICE_APPROVED: 'false' })).toThrow(/explicit approval/);
+    expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'false', CHECKOUT_G6_CONTRACT_BLOB: 'wrong' })).toThrow(/pinned/);
+    expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'false', WISHLIST_COMMERCE_AUTH_MODE: 'service-token' })).toThrow(/client-credentials/);
   });
   it('rejects mixing real G7 sessions with mock identity', () => {
     expect(() => validateEnvironment({ ...g7, H3_AUTH_MOCK: 'true' })).toThrow();

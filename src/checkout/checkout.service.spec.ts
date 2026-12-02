@@ -49,6 +49,7 @@ describe('CheckoutService', () => {
     | 'createOrder'
     | 'getOrder'
     | 'getOrderByIdempotencyKey'
+    | 'isG6ReadOnlyMode'
     | 'usesG5Sales'
     | 'usesG5ContractProductFallback'
   >>;
@@ -102,7 +103,7 @@ describe('CheckoutService', () => {
       createAddress: jest.fn(),
       createQuote: jest.fn().mockResolvedValue(quote),
       applyBenefit: jest.fn(),
-      revalidate: jest.fn().mockResolvedValue({ available: true, revalidatedAt: new Date().toISOString() }),
+    revalidate: jest.fn().mockResolvedValue({ available: true, revalidatedAt: new Date().toISOString(), source: 'MOCK' }),
       createOrder: jest.fn(),
       getOrder: jest.fn(),
       getOrderByIdempotencyKey: jest.fn().mockResolvedValue({
@@ -111,6 +112,7 @@ describe('CheckoutService', () => {
         total: { amount: 355, currency: 'PEN' },
         createdAt: new Date().toISOString(),
       }),
+      isG6ReadOnlyMode: jest.fn().mockReturnValue(false),
       usesG5Sales: jest.fn().mockReturnValue(false),
       usesG5ContractProductFallback: jest.fn().mockReturnValue(false),
     };
@@ -120,6 +122,27 @@ describe('CheckoutService', () => {
       gateway as unknown as MarketplaceGateway,
       quotes,
     );
+  });
+
+  it('keeps an existing PREPARED operation unchanged if read-only mode is enabled before order creation', async () => {
+    const prepared = baseOperation();
+    prisma.checkoutOperation.findFirst.mockResolvedValue(prepared);
+    gateway.isG6ReadOnlyMode.mockReturnValue(true);
+
+    await expect(service.createOrder(
+      customerId,
+      { checkoutOperationId: operationId, contact: {} as CheckoutContactDto },
+      'order-key',
+    )).rejects.toMatchObject({
+      status: 409,
+      response: { error: { code: 'CHECKOUT_READ_ONLY_MODE' } },
+    });
+
+    expect(prepared.state).toBe(CheckoutOperationState.PREPARED);
+    expect(prisma.checkoutOperation.findFirst).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.update).not.toHaveBeenCalled();
+    expect(gateway.createOrder).not.toHaveBeenCalled();
   });
 
   it('creates a quote only for an address returned to the owner and their current cart version', async () => {
@@ -146,6 +169,25 @@ describe('CheckoutService', () => {
     await expect(
       service.createQuote(customerId, 'valid-test-token', { addressId: 'ADR-OTHER', cartVersion: 8 }),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('preserves an existing PREPARED operation when a G6 read-only quote is refreshed', async () => {
+    const prepared = baseOperation();
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ data }) => {
+      Object.assign(prepared, data);
+      return { count: 1 };
+    });
+    gateway.isG6ReadOnlyMode.mockReturnValue(true);
+
+    await service.createQuote(
+      customerId,
+      'valid-test-token',
+      { addressId: 'ADR-1', cartVersion: 8 },
+    );
+
+    expect(gateway.createQuote).toHaveBeenCalled();
+    expect(prepared.state).toBe(CheckoutOperationState.PREPARED);
+    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
   });
 
   it('rejects a quote provider response bound to a different cart snapshot and preserves the active quote', async () => {
@@ -485,10 +527,10 @@ describe('CheckoutService', () => {
   it('does not finish preparation against a quote replaced during revalidation', async () => {
     quotes.replace(customerId, quote);
     const preparing = { ...baseOperation(), state: CheckoutOperationState.PREPARING };
-    let releaseRevalidation!: (value: { available: boolean; revalidatedAt: string }) => void;
+    let releaseRevalidation!: (value: { available: boolean; revalidatedAt: string; source: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK' }) => void;
     let markRevalidationStarted!: () => void;
     const revalidationStarted = new Promise<void>((resolve) => { markRevalidationStarted = resolve; });
-    const delayedRevalidation = new Promise<{ available: boolean; revalidatedAt: string }>((resolve) => {
+    const delayedRevalidation = new Promise<{ available: boolean; revalidatedAt: string; source: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK' }>((resolve) => {
       releaseRevalidation = resolve;
     });
     gateway.revalidate.mockImplementation(() => {
@@ -520,7 +562,7 @@ describe('CheckoutService', () => {
     await revalidationStarted;
 
     await service.createQuote(customerId, 'valid-test-token', { addressId: 'ADR-2', cartVersion: 8 });
-    releaseRevalidation({ available: true, revalidatedAt: new Date().toISOString() });
+    releaseRevalidation({ available: true, revalidatedAt: new Date().toISOString(), source: 'MOCK' });
 
     await expect(preparingRequest).rejects.toMatchObject({
       status: 409,
@@ -652,6 +694,7 @@ describe('CheckoutService', () => {
     expect(gateway.revalidate).toHaveBeenCalledTimes(2);
     expect(retried.state).toBe('PREPARED');
     expect(retried.revalidatedAt).toEqual(expect.any(String));
+    expect(retried.revalidationSource).toBe('MOCK');
   });
 
   it('keeps an order SUBMITTED while Sales reports CREADO and persists its ID without contact data', async () => {
@@ -1387,5 +1430,27 @@ describe('CheckoutService', () => {
     expect(prisma.checkoutOperation.findFirst).toHaveBeenCalledWith({
       where: { id: operationId, customerId: '99999999-9999-4999-8999-999999999999' },
     });
+  });
+
+  it('rejects prepare() with 409 CHECKOUT_READ_ONLY_MODE in G6 read-only mode before Prisma, revalidate, or createOrder', async () => {
+    quotes.replace(customerId, quote);
+    gateway.isG6ReadOnlyMode.mockReturnValue(true);
+
+    await expect(service.prepare(
+      customerId,
+      { quoteId: 'Q-1', cartVersion: 8, simulationConfirmed: true },
+      '33333333-3333-4333-8333-333333333333',
+    )).rejects.toMatchObject({
+      status: 409,
+      response: { error: { code: 'CHECKOUT_READ_ONLY_MODE' } },
+    });
+
+    expect(prisma.checkoutOperation.findUnique).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.findFirst).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.create).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.update).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
+    expect(gateway.revalidate).not.toHaveBeenCalled();
+    expect(gateway.createOrder).not.toHaveBeenCalled();
   });
 });

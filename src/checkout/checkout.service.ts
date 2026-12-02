@@ -2,10 +2,12 @@ import {
   HttpException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { CheckoutOperationState, Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
+import { C001QaService } from '../notifications/c001-qa.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CheckoutContactDto } from './dto/contact.dto';
 import { CreateDeliveryAddressDto } from './dto/delivery-address.dto';
@@ -74,6 +76,7 @@ interface PreparedContext {
     discount: Money;
     shipping: CheckoutQuote['shipping'];
     selectedBenefit?: CheckoutQuote['selectedBenefit'];
+    revalidationSource?: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   };
   revalidatedAt?: string;
 }
@@ -86,6 +89,7 @@ export class CheckoutService {
     private readonly prisma: PrismaService,
     private readonly gateway: MarketplaceGateway,
     private readonly quotes: QuotesService,
+    @Optional() private readonly c001Qa?: C001QaService,
   ) {}
 
   async listAddresses(customerId: string, accessToken: string): Promise<DeliveryAddress[]> {
@@ -153,7 +157,9 @@ export class CheckoutService {
     }, 'QUOTE_UNAVAILABLE');
 
     return this.withCustomerContextLock(customerId, async () => {
-      await this.invalidatePreparedOperations(customerId);
+      if (!this.gateway.isG6ReadOnlyMode?.()) {
+        await this.invalidatePreparedOperations(customerId);
+      }
       return this.quotes.replace(customerId, quote);
     });
   }
@@ -189,6 +195,7 @@ export class CheckoutService {
     idempotencyKey: string | undefined,
     sessionHash?: string,
   ): Promise<CheckoutOperationView> {
+    if (this.gateway.isG6ReadOnlyMode?.()) this.fail(409, 'CHECKOUT_READ_ONLY_MODE');
     this.assertIdempotencyKey(idempotencyKey, false);
     if (!input.simulationConfirmed) this.fail(400, 'SIMULATION_NOT_CONFIRMED');
     let operation = await this.prisma.checkoutOperation.findUnique({
@@ -291,7 +298,7 @@ export class CheckoutService {
     }
     if (operation.state === CheckoutOperationState.PREPARED) return this.operationView(operation);
 
-    let revalidation: { available: boolean; revalidatedAt: string };
+    let revalidation: { available: boolean; revalidatedAt: string; source: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK' };
     try {
       revalidation = await this.gateway.revalidate(context.lines, customerId, context.quoteId);
     } catch (error) {
@@ -335,6 +342,14 @@ export class CheckoutService {
         data: {
           state: CheckoutOperationState.PREPARED,
           revalidatedAt: new Date(revalidation.revalidatedAt),
+          preparedQuoteSnapshot: this.preparedContextData({
+            ...context,
+            revalidatedAt: revalidation.revalidatedAt,
+            quoteSnapshot: context.quoteSnapshot ? {
+              ...context.quoteSnapshot,
+              revalidationSource: revalidation.source,
+            } : undefined,
+          }).preparedQuoteSnapshot,
         },
       });
       if (!finalized.count) {
@@ -351,7 +366,7 @@ export class CheckoutService {
       if (!prepared) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
       return prepared;
     });
-    return this.operationView(operation, revalidation.revalidatedAt);
+    return this.operationView(operation, revalidation.revalidatedAt, revalidation.source);
   }
 
   async createOrder(
@@ -361,6 +376,9 @@ export class CheckoutService {
     sessionHash?: string,
     accessToken?: string,
   ): Promise<ApiResult<CheckoutOperationView>> {
+    // Read-only G6 mode can be enabled after an operation was prepared. Reject
+    // before any lookup/claim so PREPARED is never persisted as SUBMITTED.
+    if (this.gateway.isG6ReadOnlyMode?.()) this.fail(409, 'CHECKOUT_READ_ONLY_MODE');
     const totalBudgetMs = orderTotalBudgetMs();
     const budgetDeadline = totalBudgetMs === undefined ? undefined : Date.now() + totalBudgetMs;
     this.assertIdempotencyKey(idempotencyKey, true);
@@ -626,13 +644,17 @@ export class CheckoutService {
     this.assertValidSalesOrder(order);
 
     if (order.estado === 'PAGADO') {
-      const updated = await this.prisma.checkoutOperation.update({
+      const completedAt = this.completionTime(operation.createdAt);
+      const qaCompletion = this.gateway.usesG5Sales?.() && accessToken && this.c001Qa?.isEnabledFor(operation.id)
+        ? await this.c001Qa.completePaidOperation(operation, order, completedAt)
+        : null;
+      const updated = qaCompletion ?? await this.prisma.checkoutOperation.update({
         where: { id: operation.id },
         data: {
           state: CheckoutOperationState.SUCCEEDED,
           externalOrderId: order.pedidoId,
           failureCode: null,
-          completedAt: this.completionTime(operation.createdAt),
+          completedAt,
         },
       });
       return {
@@ -825,6 +847,12 @@ export class CheckoutService {
     };
   }
 
+  private readRevalidationSource(value: Prisma.JsonValue | null | undefined): CheckoutOperationView['revalidationSource'] {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+    const source = (value as Record<string, unknown>).revalidationSource;
+    return source === 'G6_REAL' || source === 'G5_FIXTURE' || source === 'MOCK' ? source : undefined;
+  }
+
   private async pollG5Order(orderId: string, accessToken?: string, budgetDeadline?: number): Promise<SalesOrder> {
     const deadline = Math.min(Date.now() + orderPollMaxMs(), budgetDeadline ?? Number.POSITIVE_INFINITY);
     let lastOrder: SalesOrder | undefined;
@@ -877,6 +905,9 @@ export class CheckoutService {
         discount: snapshot.discount,
         shipping: shipping as CheckoutQuote['shipping'],
         ...(selectedBenefit ? { selectedBenefit: selectedBenefit as CheckoutQuote['selectedBenefit'] } : {}),
+        ...(snapshot.revalidationSource === 'G6_REAL' || snapshot.revalidationSource === 'G5_FIXTURE' || snapshot.revalidationSource === 'MOCK'
+          ? { revalidationSource: snapshot.revalidationSource }
+          : {}),
       },
     };
   }
@@ -1033,7 +1064,8 @@ export class CheckoutService {
     externalOrderId: string | null;
     failureCode: string | null;
     revalidatedAt?: Date | null;
-  }, revalidatedAt?: string): CheckoutOperationView & { simulationConsent?: string; revalidatedAt?: string } {
+    preparedQuoteSnapshot?: Prisma.JsonValue | null;
+  }, revalidatedAt?: string, revalidationSource?: CheckoutOperationView['revalidationSource']): CheckoutOperationView & { simulationConsent?: string } {
     const state =
       operation.state === CheckoutOperationState.PREPARING ? 'PREPARED' : operation.state;
     return {
@@ -1046,6 +1078,9 @@ export class CheckoutService {
             simulationConsent: 'RECORDED',
             ...((revalidatedAt ?? operation.revalidatedAt?.toISOString())
               ? { revalidatedAt: revalidatedAt ?? operation.revalidatedAt!.toISOString() }
+              : {}),
+            ...((revalidationSource ?? this.readRevalidationSource(operation.preparedQuoteSnapshot))
+              ? { revalidationSource: revalidationSource ?? this.readRevalidationSource(operation.preparedQuoteSnapshot) }
               : {}),
           }
         : {}),
@@ -1084,6 +1119,10 @@ export class CheckoutService {
       LINE_NOT_AVAILABLE: { status: 409, code: 'LINE_NOT_AVAILABLE' },
       QUOTE_UNAVAILABLE: { status: 503, code: 'QUOTE_UNAVAILABLE' },
       QUOTE_TIMEOUT: { status: 503, code: 'QUOTE_UNAVAILABLE' },
+      G6_PRICE_NOT_AVAILABLE: { status: 409, code: 'LINE_NOT_AVAILABLE' },
+      G6_PRICE_EXPIRED: { status: 409, code: 'PRICE_CHANGED' },
+      G6_PRICE_NOT_YET_VALID: { status: 409, code: 'PRICE_CHANGED' },
+      G6_PRICE_FIXTURE_MISMATCH: { status: 409, code: 'PRICE_CHANGED' },
       COUPON_NOT_APPLICABLE: { status: 422, code: 'COUPON_NOT_APPLICABLE' },
       BENEFITS_UNAVAILABLE: { status: 503, code: 'BENEFITS_UNAVAILABLE' },
       BENEFITS_TIMEOUT: { status: 503, code: 'BENEFITS_UNAVAILABLE' },
