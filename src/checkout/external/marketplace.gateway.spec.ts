@@ -102,7 +102,7 @@ describe('MarketplaceGateway G6 checkout read-only mode', () => {
         unitPrice: { amount: 79.9, currency: 'PEN' },
       }])).rejects.toMatchObject({ status: 503, code: 'REVALIDATION_DISABLED_IN_READ_ONLY_MODE' });
 
-      await expect(gw.createOrder({
+      await expect(Promise.resolve().then(() => gw.createOrder({
         customerId: '0302573c-9c28-4a2c-a54a-4a977c79271c',
         checkoutOperationId: 'op-test-readonly',
         idempotencyKey: 'idem-test-readonly',
@@ -114,7 +114,7 @@ describe('MarketplaceGateway G6 checkout read-only mode', () => {
           documentNumber: '12345678',
         },
         total: { amount: 79.9, currency: 'PEN' },
-      })).rejects.toMatchObject({ status: 503, code: 'ORDER_CREATION_DISABLED_IN_READ_ONLY_MODE' });
+      }))).rejects.toMatchObject({ status: 503, code: 'ORDER_CREATION_DISABLED_IN_READ_ONLY_MODE' });
 
       expect(global.fetch).not.toHaveBeenCalled();
     } finally {
