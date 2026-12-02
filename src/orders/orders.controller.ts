@@ -1,7 +1,9 @@
 import {
   Controller,
+  ForbiddenException,
   HttpException,
   UnauthorizedException,
+  NotFoundException,
   Get,
   Param,
   Query,
@@ -64,6 +66,9 @@ export class OrdersController {
       return await this.orders.getOrderForCustomer(customerId, orderId, token);
     } catch (error) {
       this.setRetryAfter(response, error);
+      if (error instanceof ForbiddenException || error instanceof NotFoundException) {
+        throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
+      }
       throw error;
     }
   }
