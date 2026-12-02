@@ -56,3 +56,14 @@ El DAST fue un baseline pasivo dirigido a `/docs` de la API local y rutas que el
 - Semgrep no encontró ERROR; Gitleaks no encontró valores en snapshot; npm audit no reportó altas/críticas. OSV reportó cuatro entradas moderadas y ZAP reportó diez tipos de advertencia. No se declara cerrado el gate de “sin hallazgo crítico/alto explotable”: el baseline pasivo no evalúa explotación del flujo autenticado y OSV no proporcionó score numérico CVSS v4.
 - Las pruebas de ownership/replay/precio usan proveedores sintéticos. El cierre REAL sigue dependiendo de la integración G6/G-REORDER e I-03, revisión de Jim y pruebas de despliegue según el issue.
 - GitHub, issues, PRs y estados no se modificaron. No se creó commit ni push.
+
+## Revalidación sobre develop actual — 01/12/2026
+
+- Base: Backend `origin/develop` `959735743f04eca40fe20aef56dafccac4ed03c0`.
+- `npm run prisma:generate`: Prisma Client 5.22.0 generado.
+- `npm run typecheck`: pasó.
+- Suites unitarias focales de reordenado: 4 suites, 11 pruebas pasaron.
+- PostgreSQL 16: se aplicaron las 14 migraciones del candidato, incluida `20261130000100_cart_reorder_operations`; integración F-031: 3/3 pruebas pasaron.
+- La base permitida por el guard fue `marketplace_h3_test`, en contenedor local `postgres:16-alpine`, loopback y `tmpfs`; el contenedor se detuvo con `--rm` después de la prueba. Los providers de pedido/comercio fueron sintéticos.
+- Los escaneos Semgrep, OSV, Gitleaks y ZAP de las secciones anteriores pertenecen al corte 30/11 y no se repitieron sobre este commit actualizado. En ese corte OSV reportó cuatro entradas moderadas y ZAP terminó con exit 2/10 WARN pasivas; requieren revisión antes de declarar completo el gate de seguridad.
+- Sin integración REAL con G5/G6, sin datos de clientes reales ni despliegue. I-01/I-03/G-REORDER y la aceptación independiente continúan pendientes; #153/#155 siguen abiertos.
