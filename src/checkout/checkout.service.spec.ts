@@ -1431,4 +1431,26 @@ describe('CheckoutService', () => {
       where: { id: operationId, customerId: '99999999-9999-4999-8999-999999999999' },
     });
   });
+
+  it('rejects prepare() with 409 CHECKOUT_READ_ONLY_MODE in G6 read-only mode before Prisma, revalidate, or createOrder', async () => {
+    quotes.replace(customerId, quote);
+    (gateway as { isG6ReadOnlyMode?: jest.Mock }).isG6ReadOnlyMode = jest.fn(() => true);
+
+    await expect(service.prepare(
+      customerId,
+      { quoteId: 'Q-1', cartVersion: 8, simulationConfirmed: true },
+      '33333333-3333-4333-8333-333333333333',
+    )).rejects.toMatchObject({
+      status: 409,
+      response: { error: { code: 'CHECKOUT_READ_ONLY_MODE' } },
+    });
+
+    expect(prisma.checkoutOperation.findUnique).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.findFirst).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.create).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.update).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
+    expect(gateway.revalidate).not.toHaveBeenCalled();
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+  });
 });
