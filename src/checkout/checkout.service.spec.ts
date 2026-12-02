@@ -1434,7 +1434,7 @@ describe('CheckoutService', () => {
 
   it('rejects prepare() with 409 CHECKOUT_READ_ONLY_MODE in G6 read-only mode before Prisma, revalidate, or createOrder', async () => {
     quotes.replace(customerId, quote);
-    (gateway as { isG6ReadOnlyMode?: jest.Mock }).isG6ReadOnlyMode = jest.fn(() => true);
+    gateway.isG6ReadOnlyMode.mockReturnValue(true);
 
     await expect(service.prepare(
       customerId,
