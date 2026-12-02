@@ -50,6 +50,34 @@ describe('G5OrdersProvider', () => {
     }));
   });
 
+  it('does not reuse one customer history response for another caller token', async () => {
+    http.get
+      .mockReturnValueOnce(of({ status: 200, data: {
+        items: [{ pedidoId: 'PED-SYN-A', estado: 'PAGADO', total: 1, moneda: 'PEN', fechaCreacion: '2026-11-30T12:00:00Z' }],
+        total: 1, page: 1, pageSize: 10,
+      } }))
+      .mockReturnValueOnce(of({ status: 200, data: {
+        items: [{ pedidoId: 'PED-SYN-B', estado: 'PAGADO', total: 2, moneda: 'PEN', fechaCreacion: '2026-11-30T12:00:00Z' }],
+        total: 1, page: 1, pageSize: 10,
+      } }));
+
+    const historyA = await provider.listForCustomer('ignored-customer-A', { page: 0, pageSize: 10 }, 'synthetic-token-A');
+    const historyB = await provider.listForCustomer('ignored-customer-B', { page: 0, pageSize: 10 }, 'synthetic-token-B');
+
+    expect(historyA.data.map((order) => order.orderId)).toEqual(['PED-SYN-A']);
+    expect(historyB.data.map((order) => order.orderId)).toEqual(['PED-SYN-B']);
+    expect(http.get).toHaveBeenCalledTimes(2);
+    expect(http.get).toHaveBeenNthCalledWith(1, 'https://ventas.example.test/api/v1/pedidos/me', expect.objectContaining({
+      params: { page: 1, pageSize: 10 },
+      headers: expect.objectContaining({ Authorization: 'Bearer synthetic-token-A' }),
+    }));
+    expect(http.get).toHaveBeenNthCalledWith(2, 'https://ventas.example.test/api/v1/pedidos/me', expect.objectContaining({
+      params: { page: 1, pageSize: 10 },
+      headers: expect.objectContaining({ Authorization: 'Bearer synthetic-token-B' }),
+    }));
+    expect(JSON.stringify(http.get.mock.calls)).not.toContain('ignored-customer');
+  });
+
   it('maps a known filter error without exposing the provider response', async () => {
     const error = { response: { status: 400, data: { codigo: 'RANGO_FECHAS_INVALIDO', internal: 'private' } } };
     http.get.mockReturnValue(throwError(() => error));
