@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { formatMarkdownReport, runRealSandboxSuite } from './verify-real-sandboxes.mjs';
 
-test('marks unconfigured modules as NO_DISPONIBLE without failing', async () => {
+test('records unconfigured modules individually as NO_DISPONIBLE', async () => {
   const report = await runRealSandboxSuite({ env: {} });
   assert.equal(report.piiIncluded, false);
   assert.equal(report.modules.length, 4);
@@ -10,6 +12,18 @@ test('marks unconfigured modules as NO_DISPONIBLE without failing', async () => 
     assert.equal(mod.source, 'NO_DISPONIBLE');
     assert.equal(mod.checks.length, 0);
   }
+});
+
+test('CLI fails visibly when no sandbox is configured and still emits the report', () => {
+  const runner = fileURLToPath(new URL('./verify-real-sandboxes.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [runner], { env: {}, encoding: 'utf8', timeout: 5_000 });
+
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  for (const module of ['G6', 'G7', 'G5', 'G2']) {
+    assert.match(result.stdout, new RegExp(`\\| ${module} \\| .+ \\| \`NO_DISPONIBLE\` \\|`));
+  }
+  assert.match(result.stderr, /Ningún caso obtuvo una respuesta HTTP/);
 });
 
 test('executes REAL checks, propagates X-Correlation-Id, and omits secrets/PII', async () => {

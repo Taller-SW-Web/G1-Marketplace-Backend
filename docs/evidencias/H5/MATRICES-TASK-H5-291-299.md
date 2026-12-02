@@ -108,3 +108,28 @@ Los comandos son recetas para reproducir pruebas locales, no identificadores de 
 - RabbitMQ: análisis offline de `docs/checklists/H5-ASYNC-002-BLOQUEADO.md` confirma contrato borrador sin aceptación Marketplace, acuerdo de broker ausente y política de ack/retry/DLQ/idempotencia sin cerrar. No se añadieron dependencias, consumidor ni fixtures de tráfico.
 - #301/#302: el test estático valida sintaxis, guardas loopback/IP literal, modo MOCK/opt-in, endpoints de lectura y umbrales p95 <800 ms / error <1%; no se ejecutó perfil k6. #306 requiere runner, entorno y ventana autorizados.
 - #149: ocho capturas locales V-011–V-014 desktop/móvil documentadas en el worktree frontend; fixtures, sin backend/cobro. No alteran los estados REAL de las matrices.
+
+## Cotejo de integraciones del 02/12/2026
+
+| Issue | Operación y resultado observado | Entorno y referencia | Pendiente |
+|---|---|---|---|
+| [#298](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/298) | Los cuatro módulos permanecen **SIN EJECUTAR** en Actions. El runner se comprobó localmente, incluido el caso sin respuestas HTTP, que ahora conserva el reporte y devuelve exit 1. | Workflow activo en `main`, corte `79f7d50`. [Workflow y corridas](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/workflows/real-sandbox-integration.yml) · [Corte #471](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/471) | Confirmar casos, rutas, entornos y provisionamiento autorizado del runner por módulo. Un health o un rechazo sin JWT acreditan esos casos. Para una operación de negocio, registrar su resultado propio. |
+| [#316](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/316) | Se cotejaron los nombres publicados por G7 y la cobertura local de `usuario.bloqueado`, `usuario.desactivado` y `usuario.roles_cambiados`. La prueba del servicio también conserva cobertura del alias anterior. | [Contrato de nombres confirmado por G7](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/316#issuecomment-7230871151) · [Implementación #389](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/389) | En QA, enlazar publicación, consumo, estado de sesión y efectos en carrito/favoritos según el evento. Comparar la cuenta intervenida con una cuenta de control y registrar el SHA desplegado. |
+| [#320](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/320) | El receptor de Marketplace registró **503 → 200 y una fila** para el mismo evento de despacho. El duplicado explícito tiene cobertura local del receptor. | Evidencia de G1 en Render, deploy QA `dep-dc4sctl6e07s738fl4ag`, 27/11/2026. [Informe #435](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/blob/e906e064462ae2520f2b95f737537f905d787f3f/docs/evidencias/H5/informe-po-392-27nov.md#32-reintento-idempotente-del-webhook-de-ventas) | Vincular Despacho, Ventas y Marketplace con la identidad del evento y el mapeo por intento. Adjuntar resultado de un duplicado explícito en el entorno acordado y constatar que deja un solo efecto. |
+
+La traza de #320 corresponde al pedido de prueba `PED-2026-90013` y al evento `bd6997af-7e55-4211-a422-ded2f49b307a`. Cada intento tiene un identificador de correlación distinto en Marketplace. Se conservan los dos para que Ventas y Despacho puedan cotejarlos.
+
+| Hora UTC | HTTP del receptor | Correlación registrada por Marketplace |
+|---|---:|---|
+| 18:13:17.856 | 503 | `5580e7a6-1d31-447d-8aa0-205d354b84c0` |
+| 18:13:23.317 | 200 | `46afff8f-c550-426b-ba61-532791c2d9fd` |
+
+La evidencia de #320 se puede vincular a [Frontend #103](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/103) cuando se observe el resultado del mismo evento en la interfaz. La recepción del correo F-035 y la prueba de F-034 de [Frontend #102](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/102) requieren evidencia del transporte correspondiente. #291 sigue abierta hasta incorporar los casos pendientes por operación, entorno y SHA.
+
+Pruebas de Backend ejecutadas sobre la base `b77b757` más los cambios de este corte.
+
+- Runner de #298 y estructura de la matriz, **8/8**. `node --test scripts/verify-real-sandboxes.test.mjs scripts/h5-matrices.test.mjs`.
+- Eventos de #316, **31/31**. `npm run test:unit -- --runTestsByPath src/security-events/security-user-event.spec.ts src/security-events/security-user-reaction.service.spec.ts src/security-events/security-user-event-recovery.spec.ts`.
+- Receptor HTTP de #320, **2/2**. `npm run test:e2e -- --runTestsByPath test/shipment-webhook-correlation.e2e-spec.ts`.
+
+Las tres ejecuciones son locales. Usaron fixtures o dobles y no contactaron a los proveedores.
