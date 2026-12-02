@@ -88,4 +88,38 @@ describe('MarketplaceGateway G6 checkout read-only mode', () => {
     }, 'ENTRENA5')).rejects.toMatchObject({ code: 'BENEFITS_NOT_AVAILABLE_IN_READ_ONLY_MODE' });
     expect(global.fetch).not.toHaveBeenCalled();
   });
+
+  it('blocks inventory revalidation and order creation server-side in G6 read-only mode even when CHECKOUT_SALES_SOURCE=g5', async () => {
+    global.fetch = jest.fn() as typeof fetch;
+    const prevSales = values.CHECKOUT_SALES_SOURCE;
+    values.CHECKOUT_SALES_SOURCE = 'g5';
+    try {
+      const gw = gateway();
+      await expect(gw.revalidate([{
+        sku: 'ADI-ENT22-AZU-M',
+        quantity: 1,
+        productId: values.CHECKOUT_G6_PRODUCT_ID,
+        unitPrice: { amount: 79.9, currency: 'PEN' },
+      }])).rejects.toMatchObject({ status: 503, code: 'REVALIDATION_DISABLED_IN_READ_ONLY_MODE' });
+
+      await expect(gw.createOrder({
+        customerId: '0302573c-9c28-4a2c-a54a-4a977c79271c',
+        checkoutOperationId: 'op-test-readonly',
+        idempotencyKey: 'idem-test-readonly',
+        contact: {
+          fullName: 'QA User',
+          email: 'qa@example.org',
+          phone: '999999999',
+          documentType: 'DNI',
+          documentNumber: '12345678',
+        },
+        total: { amount: 79.9, currency: 'PEN' },
+      })).rejects.toMatchObject({ status: 503, code: 'ORDER_CREATION_DISABLED_IN_READ_ONLY_MODE' });
+
+      expect(global.fetch).not.toHaveBeenCalled();
+    } finally {
+      if (prevSales === undefined) delete values.CHECKOUT_SALES_SOURCE;
+      else values.CHECKOUT_SALES_SOURCE = prevSales;
+    }
+  });
 });

@@ -263,6 +263,7 @@ export class MarketplaceGateway {
     revalidatedAt: string;
     source: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   }> {
+    if (this.isG6ReadOnlyMode()) throw new ProviderError(503, 'REVALIDATION_DISABLED_IN_READ_ONLY_MODE');
     const fixture = this.checkoutFixture(customerId);
     if (this.usesG6Checkout()) {
       if (!this.g6Checkout) throw new ProviderError(503, 'G6_CHECKOUT_INTEGRATION_DISABLED');
