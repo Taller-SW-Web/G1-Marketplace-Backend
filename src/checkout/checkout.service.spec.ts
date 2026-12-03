@@ -30,7 +30,13 @@ describe('CheckoutService', () => {
   };
 
   let prisma: {
-    cart: { findFirst: jest.Mock };
+    cart: {
+      findFirst: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+      delete: jest.Mock;
+    };
     checkoutOperation: {
       create: jest.Mock;
       findFirst: jest.Mock;
@@ -80,7 +86,13 @@ describe('CheckoutService', () => {
 
   beforeEach(() => {
     prisma = {
-      cart: { findFirst: jest.fn().mockResolvedValue(cart) },
+      cart: {
+        findFirst: jest.fn().mockResolvedValue(cart),
+        create: jest.fn(),
+        update: jest.fn(),
+        updateMany: jest.fn(),
+        delete: jest.fn(),
+      },
       checkoutOperation: {
         create: jest.fn(),
         findFirst: jest.fn(),
@@ -169,6 +181,76 @@ describe('CheckoutService', () => {
     await expect(
       service.createQuote(customerId, 'valid-test-token', { addressId: 'ADR-OTHER', cartVersion: 8 }),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('rejects B using A synthetic address before quoting and preserves A cart and quote context', async () => {
+    const customerA = '11111111-1111-4111-8111-111111111111';
+    const customerB = '22222222-2222-4222-8222-222222222222';
+    const addressA = {
+      addressId: 'ADR-A01-A',
+      street: 'Synthetic A street',
+      district: 'Synthetic district A',
+      province: 'Lima',
+      department: 'Lima',
+      phone: '900000001',
+    };
+    const addressB = {
+      addressId: 'ADR-A01-B',
+      street: 'Synthetic B street',
+      district: 'Synthetic district B',
+      province: 'Lima',
+      department: 'Lima',
+      phone: '900000002',
+    };
+    const quoteA = { ...quote, quoteId: 'Q-A01-A', addressId: addressA.addressId };
+    const quoteABefore = structuredClone(quoteA);
+    const cartA = {
+      ...cart,
+      id: 'cart-a01-a',
+      items: [{ sku: 'SKU-A01-A', quantity: 1 }],
+    };
+    const cartB = {
+      ...cart,
+      id: 'cart-a01-b',
+      items: [{ sku: 'SKU-A01-B', quantity: 2 }],
+    };
+    const cartsByOwner = new Map([[customerA, cartA], [customerB, cartB]]);
+    const cartsReturned: typeof cart[] = [];
+    const cartABefore = structuredClone(cartA);
+    const cartBBefore = structuredClone(cartB);
+    prisma.cart.findFirst.mockImplementation(async ({ where }: { where: { customerId: string } }) => {
+      const found = cartsByOwner.get(where.customerId);
+      if (found) cartsReturned.push(found);
+      return found ?? null;
+    });
+    quotes.replace(customerA, quoteA);
+    gateway.listAddresses.mockImplementation(async (requestedCustomerId) =>
+      requestedCustomerId === customerA ? [addressA] : [addressB]);
+
+    await expect(service.createQuote(
+      customerB,
+      'synthetic-token-B',
+      { addressId: addressA.addressId, cartVersion: 8 },
+    )).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(prisma.cart.findFirst).toHaveBeenCalledWith({
+      where: { customerId: customerB, state: 'ACTIVE' },
+      include: { items: true },
+      orderBy: { updatedAt: 'desc' },
+    });
+    expect(cartsReturned).toEqual([cartB]);
+    expect(gateway.listAddresses).toHaveBeenCalledWith(customerB, 'synthetic-token-B');
+    expect(gateway.createQuote).not.toHaveBeenCalled();
+    expect(prisma.cart.create).not.toHaveBeenCalled();
+    expect(prisma.cart.update).not.toHaveBeenCalled();
+    expect(prisma.cart.updateMany).not.toHaveBeenCalled();
+    expect(prisma.cart.delete).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
+    expect(cartA).toEqual(cartABefore);
+    expect(cartB).toEqual(cartBBefore);
+    expect(quotes.get(customerA, quoteA.quoteId)).toBe(quoteA);
+    expect(quotes.get(customerA, quoteA.quoteId)).toEqual(quoteABefore);
+    expect(quotes.get(customerB, quoteA.quoteId)).toBeUndefined();
   });
 
   it('preserves an existing PREPARED operation when a G6 read-only quote is refreshed', async () => {
