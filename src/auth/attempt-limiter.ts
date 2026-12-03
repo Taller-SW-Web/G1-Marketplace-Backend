@@ -7,7 +7,8 @@ export type LimitScope = 'login' | 'otp' | 'recovery';
 
 const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_WINDOW_SECONDS = 15 * 60;
-const PRUNE_THRESHOLD = 5000;
+/** Cota de la memoria: máximo de cuentas/sesiones con intentos fallidos en seguimiento a la vez. */
+export const MAX_TRACKED_KEYS = 10_000;
 
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -25,6 +26,8 @@ function positiveInt(value: string | undefined, fallback: number): number {
  *   y nunca revela si la cuenta existe.
  * - Los contadores viven en memoria y las claves se guardan solo como hash. Se reinician al reiniciar
  *   el servicio; el límite fuerte sigue siendo el de Seguridad.
+ * - La memoria está ACOTADA: como máximo MAX_TRACKED_KEYS claves activas. Al llenarse se descartan primero
+ *   las vencidas y, si siguen faltando espacios, las más antiguas (las que vencen antes).
  * - Configurable con AUTH_RATE_LIMIT_MAX (5) y AUTH_RATE_LIMIT_WINDOW_SECONDS (900). En NODE_ENV=test está
  *   apagado salvo AUTH_RATE_LIMIT_ENABLED=true; AUTH_RATE_LIMIT_ENABLED=false lo apaga en cualquier entorno.
  */
@@ -69,13 +72,19 @@ export class AttemptLimiter {
     if (!raw || !this.enabled()) return;
     const now = Date.now();
     const key = this.key(scope, raw);
-    const entry = this.live(key, now) ?? {
+    const existing = this.live(key, now);
+    if (!existing) this.makeRoom(now);
+    const entry = existing ?? {
       count: 0,
       resetAt: now + positiveInt(process.env.AUTH_RATE_LIMIT_WINDOW_SECONDS, DEFAULT_WINDOW_SECONDS) * 1000,
     };
     entry.count += 1;
     this.attempts.set(key, entry);
-    this.prune(now);
+  }
+
+  /** Claves en seguimiento ahora mismo (nunca supera MAX_TRACKED_KEYS). */
+  get trackedKeys(): number {
+    return this.attempts.size;
   }
 
   /** Borra el contador cuando la persona acierta. */
@@ -84,8 +93,16 @@ export class AttemptLimiter {
     this.attempts.delete(this.key(scope, raw));
   }
 
-  private prune(now: number): void {
-    if (this.attempts.size <= PRUNE_THRESHOLD) return;
+  /**
+   * Garantiza lugar para UNA clave nueva sin pasar de MAX_TRACKED_KEYS: descarta las vencidas y, si aún no
+   * alcanza, las más antiguas. Todas las ventanas duran lo mismo, así que las más antiguas son las que vencen antes.
+   */
+  private makeRoom(now: number): void {
+    if (this.attempts.size < MAX_TRACKED_KEYS) return;
     for (const [key, entry] of this.attempts) if (entry.resetAt <= now) this.attempts.delete(key);
+    for (const key of this.attempts.keys()) {
+      if (this.attempts.size < MAX_TRACKED_KEYS) break;
+      this.attempts.delete(key);
+    }
   }
 }

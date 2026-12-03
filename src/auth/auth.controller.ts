@@ -56,15 +56,17 @@ export class AuthController {
   @Post('otp/verificar') @HttpCode(200)
   @Header('Cache-Control', 'no-store, private')
   async verifyOtp(@Body() body: VerifyOtpDto, @Req() request: CookieRequest, @Res({ passthrough: true }) response: CookieResponse) {
-    // A07: el código de un solo uso se limita por sesión; solo cuentan los códigos incorrectos.
-    const session = request.headers.cookie;
-    this.limiter?.assertAllowed('otp', session);
+    // A07: el código de un solo uso se limita por DESAFÍO (la cookie g1_challenge), no por la cabecera Cookie
+    // completa: variar cookies irrelevantes no debe dar un contador nuevo. Solo cuentan los códigos incorrectos.
+    const sessions = this.real();
+    const challenge = sessions.cookie(request, true);
+    this.limiter?.assertAllowed('otp', challenge);
     try {
-      const result = await this.real().otp(request, response, body.codigo);
-      this.limiter?.reset('otp', session);
+      const result = await sessions.otp(request, response, body.codigo);
+      this.limiter?.reset('otp', challenge);
       return result;
     } catch (error) {
-      if (error instanceof ApiError && error.getStatus() === 401) this.limiter?.registerFailure('otp', session);
+      if (error instanceof ApiError && error.getStatus() === 401) this.limiter?.registerFailure('otp', challenge);
       throw error;
     }
   }

@@ -82,16 +82,21 @@ describe('Límite de intentos en los endpoints de acceso (OWASP A07)', () => {
   });
 
   describe('POST /auth/otp/verificar', () => {
-    const sessionsWith = (otp: jest.Mock) => ({ enabled: () => true, otp });
+    // Igual que G7SessionService.cookie(request, true): el valor de g1_challenge solo si hay exactamente una.
+    const challengeOf = (req: { headers: { cookie?: string } }) => {
+      const found = req.headers.cookie?.split(';').map((part) => part.trim()).filter((part) => part.startsWith('g1_challenge='));
+      return found?.length === 1 ? found[0].slice('g1_challenge='.length) : undefined;
+    };
+    const sessionsWith = (otp: jest.Mock) => ({ enabled: () => true, otp, cookie: challengeOf });
 
     it('tras 5 códigos incorrectos en la misma sesión responde 429', async () => {
       const otp = jest.fn().mockRejectedValue(invalidCode());
       const controller = new AuthController({} as never, sessionsWith(otp) as never, limiter);
 
       for (let i = 0; i < 5; i += 1) {
-        await expect(controller.verifyOtp({ codigo: '000000' }, request('sid=sesion-1') as never, response)).rejects.toMatchObject({ status: 401 });
+        await expect(controller.verifyOtp({ codigo: '000000' }, request('g1_challenge=sesion-1') as never, response)).rejects.toMatchObject({ status: 401 });
       }
-      await expect(controller.verifyOtp({ codigo: '000000' }, request('sid=sesion-1') as never, response))
+      await expect(controller.verifyOtp({ codigo: '000000' }, request('g1_challenge=sesion-1') as never, response))
         .rejects.toMatchObject({ status: 429, response: { code: 'RATE_LIMITED' } });
 
       expect(otp).toHaveBeenCalledTimes(5);
@@ -100,9 +105,34 @@ describe('Límite de intentos en los endpoints de acceso (OWASP A07)', () => {
     it('otra sesión no se ve afectada', async () => {
       const otp = jest.fn().mockRejectedValue(invalidCode());
       const controller = new AuthController({} as never, sessionsWith(otp) as never, limiter);
-      for (let i = 0; i < 5; i += 1) await controller.verifyOtp({ codigo: '000000' }, request('sid=sesion-1') as never, response).catch(() => undefined);
+      for (let i = 0; i < 5; i += 1) await controller.verifyOtp({ codigo: '000000' }, request('g1_challenge=sesion-1') as never, response).catch(() => undefined);
 
-      await expect(controller.verifyOtp({ codigo: '000000' }, request('sid=sesion-2') as never, response)).rejects.toMatchObject({ status: 401 });
+      await expect(controller.verifyOtp({ codigo: '000000' }, request('g1_challenge=sesion-2') as never, response)).rejects.toMatchObject({ status: 401 });
+    });
+
+    it('variar cookies irrelevantes NO da un contador nuevo: el límite sigue ligado a la cookie del desafío', async () => {
+      const otp = jest.fn().mockRejectedValue(invalidCode());
+      const controller = new AuthController({} as never, sessionsWith(otp) as never, limiter);
+
+      for (let i = 0; i < 5; i += 1) {
+        await controller.verifyOtp({ codigo: '000000' }, request(`g1_challenge=sesion-1; analitica=${i}`) as never, response).catch(() => undefined);
+      }
+      await expect(controller.verifyOtp({ codigo: '000000' }, request('g1_challenge=sesion-1; analitica=999; otra=zzz') as never, response))
+        .rejects.toMatchObject({ status: 429, response: { code: 'RATE_LIMITED' } });
+      await expect(controller.verifyOtp({ codigo: '000000' }, request('otra=zzz; g1_challenge=sesion-1') as never, response))
+        .rejects.toMatchObject({ status: 429 });
+
+      expect(otp).toHaveBeenCalledTimes(5);
+    });
+
+    it('con la cookie del desafío duplicada (ambigua) no se cuenta: esa solicitud no llega a validar ningún código', async () => {
+      const otp = jest.fn().mockRejectedValue(invalidCode());
+      const controller = new AuthController({} as never, sessionsWith(otp) as never, limiter);
+
+      for (let i = 0; i < 8; i += 1) {
+        await expect(controller.verifyOtp({ codigo: '000000' }, request('g1_challenge=a; g1_challenge=b') as never, response))
+          .rejects.toMatchObject({ status: 401 });
+      }
     });
 
     it('sin cookie de sesión no se limita (la solicitud igual será rechazada por no tener sesión)', async () => {

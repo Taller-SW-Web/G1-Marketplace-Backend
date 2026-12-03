@@ -1,4 +1,4 @@
-import { AttemptLimiter } from './attempt-limiter';
+import { AttemptLimiter, MAX_TRACKED_KEYS } from './attempt-limiter';
 import { ApiError } from '../http/api-error';
 
 const KEYS = ['AUTH_RATE_LIMIT_ENABLED', 'AUTH_RATE_LIMIT_MAX', 'AUTH_RATE_LIMIT_WINDOW_SECONDS'] as const;
@@ -97,6 +97,45 @@ describe('AttemptLimiter (OWASP A07: límite de intentos)', () => {
     fail(5);
 
     expect(() => limiter.assertAllowed('login', 'ana@example.com')).toThrow(ApiError);
+  });
+
+  describe('memoria acotada', () => {
+    const uniqueFailures = (count: number, prefix = 'u') => {
+      for (let i = 0; i < count; i += 1) limiter.registerFailure('login', `${prefix}${i}@example.com`);
+    };
+
+    it('con más claves únicas que el máximo nunca supera la cota: descarta las más antiguas', () => {
+      uniqueFailures(MAX_TRACKED_KEYS + 2500);
+
+      expect(limiter.trackedKeys).toBe(MAX_TRACKED_KEYS);
+    });
+
+    it('una cuenta reciente sigue limitada aunque la memoria se haya llenado de claves únicas', () => {
+      uniqueFailures(MAX_TRACKED_KEYS + 100);
+      fail(5, 'login', 'victima@example.com');
+
+      expect(() => limiter.assertAllowed('login', 'victima@example.com')).toThrow(ApiError);
+      expect(limiter.trackedKeys).toBeLessThanOrEqual(MAX_TRACKED_KEYS);
+    });
+
+    it('al llenarse descarta primero las vencidas y conserva las activas', () => {
+      uniqueFailures(MAX_TRACKED_KEYS - 1, 'viejo');
+      jest.advanceTimersByTime(10 * 60 * 1000);
+      fail(5, 'login', 'activa@example.com');
+      expect(limiter.trackedKeys).toBe(MAX_TRACKED_KEYS);
+
+      jest.advanceTimersByTime(6 * 60 * 1000); // las 'viejo' vencen; 'activa' sigue vigente
+      limiter.registerFailure('login', 'nueva@example.com');
+
+      expect(limiter.trackedKeys).toBe(2);
+      expect(() => limiter.assertAllowed('login', 'activa@example.com')).toThrow(ApiError);
+    });
+
+    it('los contadores de una misma clave no consumen lugar extra', () => {
+      fail(50, 'login', 'ana@example.com');
+
+      expect(limiter.trackedKeys).toBe(1);
+    });
   });
 
   it('sin identificador no cuenta ni bloquea', () => {
