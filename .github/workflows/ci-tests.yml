@@ -31,13 +31,12 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run prisma:generate
+      # Jest coverage already runs the pinned spec and Sales adapter .spec.ts suites.
       - run: npm run test:cov
       - name: Contratos y pruebas E2E
         run: |
           npm run check:apim:v1
           npm run check:apim:v1:rewrite
-          npm run test:pinned-spec:offline
-          npm run test:g5:sales-adapter:offline
           npm run test:e2e
           npm run test:mock-auth
           npm run test:g6:probe
