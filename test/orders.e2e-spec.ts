@@ -111,10 +111,18 @@ describe('F-028 GET /api/v1/orders/me (e2e, MOCK)', () => {
       expect(own.headers['cache-control']).toBe('no-store');
       expect(own.body).toMatchObject({ orderId: 'PED-MOCK-001', state: 'PAGADO' });
 
-      await request(app.getHttpServer())
+      const foreignOrder = await request(app.getHttpServer())
         .get('/api/v1/orders/PED-MOCK-001')
         .set('Authorization', 'Bearer test-B')
-        .expect(403);
+        .expect(404);
+      const missingOrder = await request(app.getHttpServer())
+        .get('/api/v1/orders/PED-MOCK-999')
+        .set('Authorization', 'Bearer test-B')
+        .expect(404);
+
+      expect(foreignOrder.body).toEqual({ error: { code: 'ORDER_NOT_AVAILABLE' } });
+      expect(foreignOrder.body).toEqual(missingOrder.body);
+      expect(JSON.stringify(foreignOrder.body)).not.toContain('PED-MOCK-001');
     });
 
     it('paginates with page and pageSize', async () => {

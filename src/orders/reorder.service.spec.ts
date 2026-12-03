@@ -1,0 +1,116 @@
+import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ReorderService } from './reorder.service';
+
+describe('ReorderService', () => {
+  const customerId = '11111111-1111-4111-8111-111111111111';
+  const orderId = 'PED-2026-00981';
+  const key = '22222222-2222-4222-8222-222222222222';
+  const receipt = {
+    customerId,
+    result: { cartId: 'cart-1', version: 2, added: [{ sku: 'SKU-A', quantity: 1 }], adjustments: [] },
+  };
+  let config: { get: jest.Mock };
+  let prisma: { cartReorderOperation: { findUnique: jest.Mock }; $transaction: jest.Mock };
+  let orders: { getOrderForReorder: jest.Mock };
+  let cart: {
+    getCurrentCart: jest.Mock;
+    lockOwner: jest.Mock;
+    getOrCreateCart: jest.Mock;
+    addItemInTransaction: jest.Mock;
+  };
+  let commerce: { checkSku: jest.Mock };
+  let service: ReorderService;
+
+  beforeEach(() => {
+    const tx = {
+      cartReorderOperation: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
+      cart: { findUnique: jest.fn().mockResolvedValue({ id: 'cart-1', version: 2 }) },
+    };
+    config = { get: jest.fn((name: string, fallback?: unknown) => ({
+      REORDER_ENABLED: true,
+      REORDER_SOURCE: 'mock',
+      NODE_ENV: 'test',
+      ORDERS_SOURCE: 'mock',
+    } as Record<string, unknown>)[name] ?? fallback) };
+    prisma = {
+      cartReorderOperation: { findUnique: jest.fn().mockResolvedValue(null) },
+      $transaction: jest.fn((callback: (transaction: unknown) => unknown) => callback(tx)),
+    };
+    orders = { getOrderForReorder: jest.fn().mockResolvedValue({
+      orderId, state: 'PAGADO', total: { amount: 10, currency: 'PEN' }, createdAt: '2026-01-01T00:00:00Z',
+      lines: [
+        { sku: 'SKU-A', description: 'A', quantity: 2 },
+        { sku: 'SKU-B', description: 'B', quantity: 1 },
+      ],
+    }) };
+    cart = {
+      getCurrentCart: jest.fn().mockResolvedValue({ cartId: 'cart-1', version: 1, items: [{ sku: 'SKU-A', quantity: 1 }] }),
+      lockOwner: jest.fn().mockResolvedValue(undefined),
+      getOrCreateCart: jest.fn().mockResolvedValue({ id: 'cart-1', version: 1, items: [] }),
+      addItemInTransaction: jest.fn().mockResolvedValue(undefined),
+    };
+    commerce = { checkSku: jest.fn(async ({ sku }: { sku: string }) => sku === 'SKU-A'
+      ? { status: 'AVAILABLE', maxAdditionalQuantity: 3, quote: { amount: 25, currency: 'PEN', version: 7 } }
+      : { status: 'OUT_OF_STOCK' }) };
+    service = new ReorderService(prisma as never, orders as never, cart as never, config as never, commerce as never);
+  });
+
+  it('authorizes the source order first and adds only available quantities at a current quote', async () => {
+    const result = await service.reorder(customerId, orderId, key, 'fixture-token');
+    expect(orders.getOrderForReorder).toHaveBeenCalledWith(customerId, orderId, 'fixture-token');
+    expect(commerce.checkSku).toHaveBeenCalledWith({ sku: 'SKU-A', requestedQuantity: 2, currentQuantity: 1 });
+    expect(commerce.checkSku).toHaveBeenCalledWith({ sku: 'SKU-B', requestedQuantity: 1, currentQuantity: 0 });
+    expect(cart.addItemInTransaction).toHaveBeenCalledWith(
+      expect.any(Object), { customerId, sku: 'SKU-A', quantity: 2 }, expect.any(Function), 3,
+    );
+    expect(result.data.added).toEqual([{ sku: 'SKU-A', quantity: 2 }]);
+    expect(result.data.adjustments).toEqual([{ sku: 'SKU-B', reason: 'OUT_OF_STOCK' }]);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not inspect the cart when the source order is not owned', async () => {
+    orders.getOrderForReorder.mockRejectedValueOnce(new NotFoundException());
+    await expect(service.reorder(customerId, orderId, key, 'fixture-token')).rejects.toBeInstanceOf(NotFoundException);
+    expect(cart.getCurrentCart).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('replays the owner-scoped receipt before checking providers or mutating the cart again', async () => {
+    prisma.cartReorderOperation.findUnique.mockResolvedValueOnce(receipt);
+    orders.getOrderForReorder.mockRejectedValueOnce(new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } }));
+
+    await expect(service.reorder(customerId, orderId, key, 'fixture-token')).resolves.toEqual({ data: receipt.result });
+    expect(orders.getOrderForReorder).not.toHaveBeenCalled();
+    expect(prisma.cartReorderOperation.findUnique).toHaveBeenCalledWith({ where: {
+      customerId_externalOrderId_idempotencyKey: { customerId, externalOrderId: orderId, idempotencyKey: key },
+    } });
+    expect(commerce.checkSku).not.toHaveBeenCalled();
+    expect(cart.getCurrentCart).not.toHaveBeenCalled();
+    expect(cart.lockOwner).not.toHaveBeenCalled();
+    expect(cart.addItemInTransaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty source order before reading or mutating the cart or creating a receipt', async () => {
+    orders.getOrderForReorder.mockResolvedValueOnce({
+      orderId, state: 'PAGADO', total: { amount: 0, currency: 'PEN' }, createdAt: '2026-01-01T00:00:00Z', lines: [],
+    });
+
+    await expect(service.reorder(customerId, orderId, key, 'fixture-token')).rejects.toMatchObject({
+      status: 503,
+      response: { error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } },
+    });
+    expect(prisma.cartReorderOperation.findUnique).toHaveBeenCalledTimes(1);
+    expect(cart.getCurrentCart).not.toHaveBeenCalled();
+    expect(cart.lockOwner).not.toHaveBeenCalled();
+    expect(cart.addItemInTransaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not call Ventas or commerce when the local mock gate is disabled', async () => {
+    config.get.mockImplementation((name: string, fallback?: unknown) => name === 'REORDER_ENABLED' ? false : fallback);
+    await expect(service.reorder(customerId, orderId, key, 'fixture-token')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(orders.getOrderForReorder).not.toHaveBeenCalled();
+    expect(commerce.checkSku).not.toHaveBeenCalled();
+  });
+});

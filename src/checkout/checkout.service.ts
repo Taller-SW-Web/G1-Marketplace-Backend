@@ -2,10 +2,12 @@ import {
   HttpException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { CheckoutOperationState, Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
+import { C001QaService } from '../notifications/c001-qa.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CheckoutContactDto } from './dto/contact.dto';
 import { CreateDeliveryAddressDto } from './dto/delivery-address.dto';
@@ -87,6 +89,7 @@ export class CheckoutService {
     private readonly prisma: PrismaService,
     private readonly gateway: MarketplaceGateway,
     private readonly quotes: QuotesService,
+    @Optional() private readonly c001Qa?: C001QaService,
   ) {}
 
   async listAddresses(customerId: string, accessToken: string): Promise<DeliveryAddress[]> {
@@ -154,7 +157,9 @@ export class CheckoutService {
     }, 'QUOTE_UNAVAILABLE');
 
     return this.withCustomerContextLock(customerId, async () => {
-      await this.invalidatePreparedOperations(customerId);
+      if (!this.gateway.isG6ReadOnlyMode?.()) {
+        await this.invalidatePreparedOperations(customerId);
+      }
       return this.quotes.replace(customerId, quote);
     });
   }
@@ -190,6 +195,7 @@ export class CheckoutService {
     idempotencyKey: string | undefined,
     sessionHash?: string,
   ): Promise<CheckoutOperationView> {
+    if (this.gateway.isG6ReadOnlyMode?.()) this.fail(409, 'CHECKOUT_READ_ONLY_MODE');
     this.assertIdempotencyKey(idempotencyKey, false);
     if (!input.simulationConfirmed) this.fail(400, 'SIMULATION_NOT_CONFIRMED');
     let operation = await this.prisma.checkoutOperation.findUnique({
@@ -370,6 +376,9 @@ export class CheckoutService {
     sessionHash?: string,
     accessToken?: string,
   ): Promise<ApiResult<CheckoutOperationView>> {
+    // Read-only G6 mode can be enabled after an operation was prepared. Reject
+    // before any lookup/claim so PREPARED is never persisted as SUBMITTED.
+    if (this.gateway.isG6ReadOnlyMode?.()) this.fail(409, 'CHECKOUT_READ_ONLY_MODE');
     const totalBudgetMs = orderTotalBudgetMs();
     const budgetDeadline = totalBudgetMs === undefined ? undefined : Date.now() + totalBudgetMs;
     this.assertIdempotencyKey(idempotencyKey, true);
@@ -635,13 +644,17 @@ export class CheckoutService {
     this.assertValidSalesOrder(order);
 
     if (order.estado === 'PAGADO') {
-      const updated = await this.prisma.checkoutOperation.update({
+      const completedAt = this.completionTime(operation.createdAt);
+      const qaCompletion = this.gateway.usesG5Sales?.() && accessToken && this.c001Qa?.isEnabledFor(operation.id)
+        ? await this.c001Qa.completePaidOperation(operation, order, completedAt)
+        : null;
+      const updated = qaCompletion ?? await this.prisma.checkoutOperation.update({
         where: { id: operation.id },
         data: {
           state: CheckoutOperationState.SUCCEEDED,
           externalOrderId: order.pedidoId,
           failureCode: null,
-          completedAt: this.completionTime(operation.createdAt),
+          completedAt,
         },
       });
       return {
