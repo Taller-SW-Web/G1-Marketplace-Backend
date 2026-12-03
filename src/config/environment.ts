@@ -296,6 +296,36 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
       throw new Error('VENTAS_BASE_URL must be an HTTPS origin without credentials or path');
     }
   }
+  const ordersTrackingSource = String(config.ORDERS_TRACKING_SOURCE ?? 'g5-inbox');
+  const g2TrackingApproved = String(config.G2_TRACKING_INTEGRATION_APPROVED ?? 'false');
+  const g2TrackingTimeoutMs = Number(config.G2_TRACKING_TIMEOUT_MS ?? 5000);
+  if (!['g5-inbox', 'g2'].includes(ordersTrackingSource)) throw new Error('ORDERS_TRACKING_SOURCE must be g5-inbox or g2');
+  if (!['true', 'false'].includes(g2TrackingApproved)) throw new Error('G2_TRACKING_INTEGRATION_APPROVED must be true or false');
+  if (!Number.isInteger(g2TrackingTimeoutMs) || g2TrackingTimeoutMs < 100 || g2TrackingTimeoutMs > 30_000) {
+    throw new Error('G2_TRACKING_TIMEOUT_MS must be an integer between 100 and 30000');
+  }
+  if (ordersTrackingSource === 'g2') {
+    if (g2TrackingApproved !== 'true' || ordersSource !== 'real' || useMocks === 'true' || authEnabled !== 'true' || nodeEnv === 'test') {
+      throw new Error('G2 tracking requires ORDERS_SOURCE=real, AUTH_ENABLED=true, USE_MOCKS=false and explicit G2 approval');
+    }
+    const clientId = config.G7_DISPATCH_CLIENT_ID;
+    const clientSecret = config.G7_DISPATCH_CLIENT_SECRET;
+    if (typeof clientId !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/u.test(clientId) ||
+        typeof clientSecret !== 'string' || clientSecret.length < 32 || clientSecret.length > 1024 || /[\r\n\0]/u.test(clientSecret)) {
+      throw new Error('G2 tracking requires dedicated G7 dispatch client credentials from the private secret manager');
+    }
+    let dispatchUrl: URL;
+    try { dispatchUrl = new URL(String(config.G2_DISPATCH_API_URL ?? '')); }
+    catch { throw new Error('G2_DISPATCH_API_URL is required for G2 tracking'); }
+    const localDispatch = nodeEnv !== 'production' && dispatchUrl.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(dispatchUrl.hostname);
+    if ((dispatchUrl.protocol !== 'https:' && !localDispatch) || dispatchUrl.username || dispatchUrl.password ||
+        dispatchUrl.pathname.replace(/\/$/u, '') !== '/api/v1' || dispatchUrl.search || dispatchUrl.hash) {
+      throw new Error('G2_DISPATCH_API_URL must be an HTTPS /api/v1 base URL');
+    }
+  } else if (g2TrackingApproved === 'true') {
+    throw new Error('G2 tracking approval requires ORDERS_TRACKING_SOURCE=g2');
+  }
   return {
     ...config, PORT: port, H3_SANDBOX_ENABLED: sandbox, CORS_ORIGINS: origins, AUTH_ENABLED: authEnabled,
     NODE_ENV: nodeEnv, USE_MOCKS: useMocks === 'true', HTTP_TIMEOUT_MS: httpTimeoutMs, ...salesTimeouts,
@@ -309,6 +339,9 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     CHECKOUT_G6_READONLY_APPROVED: checkoutG6ReadOnlyApproved, ...checkoutG6Flags,
     G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: g5ProductFallback,
     ORDERS_SOURCE: ordersSource,
+    ORDERS_TRACKING_SOURCE: ordersTrackingSource,
+    G2_TRACKING_INTEGRATION_APPROVED: g2TrackingApproved,
+    G2_TRACKING_TIMEOUT_MS: g2TrackingTimeoutMs,
     CATALOG_CACHE_TTL_MS: catalogCacheTtlMs,
     AUTH_ISSUER: config.AUTH_ISSUER ?? (authEnabled === 'true' ? `${String(config.G7_API_URL).replace(/\/$/, '')}/auth` : nodeEnv === 'production' ? '' : 'http://127.0.0.1:4010'),
     AUTH_JWKS_URL: config.AUTH_JWKS_URL ?? (authEnabled === 'true' ? `${String(config.G7_API_URL).replace(/\/$/, '')}/auth/.well-known/jwks.json` : nodeEnv === 'production' ? '' : 'http://127.0.0.1:4010/jwks'),
