@@ -14,12 +14,15 @@ import type { CatalogEnvironment, CatalogFetch } from './types';
 export const RECOMMENDATIONS_SCOPE = 'recomendaciones:leer';
 export const CATALOG_READ_SCOPE = 'catalogo:leer';
 export const F015_REQUIRED_SCOPES = [CATALOG_READ_SCOPE, RECOMMENDATIONS_SCOPE] as const;
+/** Cold G7 client-credentials token acquisition budget shared with F-015 work. */
+export const F015_G7_TOKEN_TIMEOUT_MS = 2500;
 /** Per-operation budget leaves room for the full dependency chain in the FE's 18 s integration window. */
 export const F015_CATALOG_READ_TIMEOUT_MS = 2500;
 /** G6 may finish its internal Promotions → Catalog → Inventory chain after the normal catalog read budget. */
 export const RECOMMENDATIONS_READ_TIMEOUT_MS = 8000;
 export const F015_UPSTREAM_BUDGET_MS =
-  F015_CATALOG_READ_TIMEOUT_MS + RECOMMENDATIONS_READ_TIMEOUT_MS + F015_CATALOG_READ_TIMEOUT_MS;
+  F015_G7_TOKEN_TIMEOUT_MS + F015_CATALOG_READ_TIMEOUT_MS + RECOMMENDATIONS_READ_TIMEOUT_MS +
+  F015_CATALOG_READ_TIMEOUT_MS;
 export const F015_G6_PIN = {
   version: '0.7.0-rc.3',
   commit: '40524e96c6973f84d74160076781702fe2a3da19',
