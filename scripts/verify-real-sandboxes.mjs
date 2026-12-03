@@ -251,8 +251,12 @@ async function main() {
     await writeFile(mdPath, markdown, 'utf8');
   }
 
-  const hasFail = report.modules.some((m) => m.status === 'FAIL');
-  if (hasFail) process.exitCode = 1;
+  const hasHttpResponse = report.modules.some(({ checks }) =>
+    checks.some(({ httpStatus }) => httpStatus !== null));
+  if (!hasHttpResponse) {
+    console.error('Ningún caso obtuvo una respuesta HTTP de sandbox. Consulta el reporte NO_DISPONIBLE.');
+  }
+  if (!hasHttpResponse || report.modules.some(({ status }) => status === 'FAIL')) process.exitCode = 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
