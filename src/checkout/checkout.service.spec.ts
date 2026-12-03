@@ -1231,7 +1231,15 @@ describe('CheckoutService', () => {
   });
 
   it('blocks G5 creation before claiming an operation when trusted product pricing metadata is missing', async () => {
-    const operation = baseOperation();
+    const operation = {
+      ...baseOperation(),
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 340, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
+      },
+    };
     prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
     gateway.usesG5Sales.mockReturnValue(true);
 

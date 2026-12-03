@@ -417,9 +417,6 @@ export class MarketplaceGateway {
       deadlineAt?: number;
   }): Promise<SalesOrder> {
     if (this.isG6ReadOnlyMode()) throw new ProviderError(503, 'ORDER_CREATION_DISABLED_IN_READ_ONLY_MODE');
-    if (this.usesG5Sales() && input.quote?.quoteSnapshot?.shippingSource !== 'G2_REAL') {
-      throw new ProviderError(409, 'SHIPPING_RATE_NOT_AUTHORIZED');
-    }
     if (this.usesG5Sales()) return this.createG5Order(input);
     const { customerId, checkoutOperationId, idempotencyKey, contact, total } = input;
     const body = { checkoutOperationId, contact, total };
@@ -542,6 +539,9 @@ export class MarketplaceGateway {
     if (snapshot.subtotal.currency !== snapshot.shipping.currency || snapshot.subtotal.currency !== input.total.currency ||
         Math.round(request.pago.total * 100) !== Math.round((snapshot.subtotal.amount - discountAmount + snapshot.shipping.amount) * 100)) {
       throw new ProviderError(409, 'SALES_ORDER_CONTEXT_INCOMPLETE');
+    }
+    if (snapshot.shippingSource !== 'G2_REAL') {
+      throw new ProviderError(409, 'SHIPPING_RATE_NOT_AUTHORIZED');
     }
     return input.deadlineAt === undefined
       ? this.g5Sales.createOrder(request, input.idempotencyKey)
