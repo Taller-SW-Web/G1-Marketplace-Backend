@@ -406,6 +406,7 @@ export class MarketplaceGateway {
         subtotal: Money;
         discount: Money;
         shipping: Money & { estimatedDays: number };
+        shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
         selectedBenefit?: CheckoutQuote['selectedBenefit'];
       };
     };
@@ -416,6 +417,9 @@ export class MarketplaceGateway {
       deadlineAt?: number;
   }): Promise<SalesOrder> {
     if (this.isG6ReadOnlyMode()) throw new ProviderError(503, 'ORDER_CREATION_DISABLED_IN_READ_ONLY_MODE');
+    if (this.usesG5Sales() && input.quote?.quoteSnapshot?.shippingSource !== 'G2_REAL') {
+      throw new ProviderError(409, 'SHIPPING_RATE_NOT_AUTHORIZED');
+    }
     if (this.usesG5Sales()) return this.createG5Order(input);
     const { customerId, checkoutOperationId, idempotencyKey, contact, total } = input;
     const body = { checkoutOperationId, contact, total };
@@ -455,6 +459,7 @@ export class MarketplaceGateway {
         subtotal: Money;
         discount: Money;
         shipping: Money & { estimatedDays: number };
+        shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
         selectedBenefit?: CheckoutQuote['selectedBenefit'];
       };
     };

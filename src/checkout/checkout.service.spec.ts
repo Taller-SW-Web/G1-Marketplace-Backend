@@ -21,6 +21,7 @@ describe('CheckoutService', () => {
     lines: [{ sku: 'AERO-42-BLK', quantity: 2 }],
     addressId: 'ADR-1',
     cartVersion: 8,
+    sources: { pricing: 'MOCK' as const, shipping: 'MOCK' as const, benefits: 'MOCK' as const, inventoryRevalidation: 'MOCK' as const },
   };
   const cart = {
     id: '55555555-5555-4555-8555-555555555555',
@@ -511,6 +512,7 @@ describe('CheckoutService', () => {
       subtotal: quote.subtotal,
       discount: quote.discount,
       shipping: quote.shipping,
+      shippingSource: 'MOCK',
     });
   });
 
@@ -794,6 +796,7 @@ describe('CheckoutService', () => {
         subtotal: { amount: 79.9, currency: 'PEN' },
         discount: { amount: 5, currency: 'PEN' },
         shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
         selectedBenefit: { type: 'PROMOTION', id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
       },
     };
@@ -822,9 +825,36 @@ describe('CheckoutService', () => {
       total: { amount: 89.9, currency: 'PEN' },
       quote: expect.objectContaining({ quoteSnapshot: expect.objectContaining({
         discount: { amount: 5, currency: 'PEN' },
+        shippingSource: 'G2_REAL',
         selectedBenefit: { type: 'PROMOTION', id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
       }) }),
     }));
+  });
+
+  it('does not call real order creation when prepared shipping is MOCK', async () => {
+    const operation = {
+      ...baseOperation(),
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 79.9, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'MOCK',
+      },
+    };
+    prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
+    gateway.usesG5Sales.mockReturnValue(true);
+
+    await expect(service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'SIMULADO',
+    }, '66666666-6666-4666-8666-666666666666')).rejects.toMatchObject({
+      status: 409,
+      response: { error: { code: 'SHIPPING_RATE_NOT_AUTHORIZED' } },
+    });
+
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
   });
 
   it('passes the remaining total budget to Sales creation and keeps the old call shape when no budget is set', async () => {
