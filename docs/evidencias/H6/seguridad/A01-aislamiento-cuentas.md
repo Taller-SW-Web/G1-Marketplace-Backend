@@ -4,11 +4,11 @@
 
 | Flujo | Cobertura y resultado esperado | Ejecución de este corte |
 | --- | --- | --- |
-| Historial | `test/f028-qa-security.e2e-spec.ts`: A/B aislados por `sub` verificado; no se aceptan filtros de identidad falsificados. | LOCAL/MOCK · PASS |
-| Detalle | `test/orders.e2e-spec.ts`: pedido propio visible; ajeno e inexistente responden igual, sin revelar ID. | LOCAL/MOCK · PASS |
-| Tracking | `test/a01-account-isolation.e2e-spec.ts`: A/B ven su tracking sintético; B sobre el pedido de A recibe el mismo 404 que para uno inexistente y no consulta el inbox. | LOCAL/MOCK · PASS |
+| Historial | `test/f028-qa-security.e2e-spec.ts`: aislamiento A/B con identidad sintética; no se aceptan filtros de identidad falsificados. La identidad/owner se ejercita en contexto de test, no acredita autenticación productiva. | LOCAL/MOCK · PASS |
+| Detalle | `test/orders.e2e-spec.ts`: guard de prueba asigna subjects sintéticos; pedido propio visible, ajeno e inexistente responden igual sin revelar ID. | LOCAL/MOCK · PASS |
+| Tracking | `test/a01-account-isolation.e2e-spec.ts`: guard de prueba asigna subjects sintéticos; A/B ven su tracking; B sobre el pedido de A recibe el mismo 404 que uno inexistente y no consulta el inbox. | LOCAL/MOCK · PASS |
 | Direcciones | `src/checkout/checkout.service.spec.ts`: B recibe su carrito sintético, intenta cotizar con `ADR-A01-A` y se rechaza antes de cotizar; carritos y quote de A/B quedan sin cambios y no se escribe. | LOCAL/MOCK · PASS |
-| Recompra | `src/orders/reorder.service.spec.ts`: rechazo de pedido ajeno antes de leer/modificar carrito; recibo idempotente acotado al owner. Persistencia actual de `test/orders-reorder.integration-spec.ts`: **NOT_RUN**; no se reutiliza la evidencia PostgreSQL F-031 de una base anterior. | LOCAL/MOCK · PASS; PostgreSQL REAL · NOT_RUN |
+| Recompra | `src/orders/reorder.service.spec.ts`: rechazo de pedido ajeno antes de leer/modificar carrito; recibo idempotente acotado al owner. Persistencia local actual con providers/dobles sintéticos, `test/orders-reorder.integration-spec.ts`: **NOT_RUN**; no se reutiliza la evidencia PostgreSQL F-031 de una base anterior. | LOCAL/MOCK · PASS; PostgreSQL local + dobles · NOT_RUN |
 
 ## Comandos y verificación
 
@@ -17,4 +17,4 @@
 - `npm run test:unit -- --runTestsByPath src/checkout/checkout.service.spec.ts src/orders/reorder.service.spec.ts src/orders/orders-tracking.service.spec.ts` — **PASS:** 3 suites, 62 tests.
 - `npm run typecheck -- --pretty false` — **PASS**; `git diff --check` — **PASS**.
 
-La matriz describe fixtures y dobles locales; no prueba autorización de Ventas, datos reales, persistencia compartida ni comportamiento desplegado. La integración PostgreSQL actual no se ejecutó: `docker ps` no pudo conectar con Docker Desktop. No se usaron `.env`, secretos ni DB compartida. Evidencia REAL y despliegue: pendiente.
+La matriz describe fixtures y dobles locales; no prueba autorización de Ventas, datos reales, persistencia compartida ni comportamiento desplegado, ni afirma verificación de JWT en producción. La integración PostgreSQL local actual no se ejecutó: `docker ps` no pudo conectar con Docker Desktop. No se usaron `.env`, secretos ni DB compartida. Proveedores externos y despliegue: **NOT_RUN**.
