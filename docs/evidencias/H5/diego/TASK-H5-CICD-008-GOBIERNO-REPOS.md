@@ -130,4 +130,4 @@ Vercel muestra el dominio público asignado a un despliegue marcado `Production 
 
 [Listado de despliegues](capturas-gobierno/be288-vercel-production-ready.jpg) · [Detalle del despliegue](capturas-gobierno/be288-vercel-production-details.jpg)
 
-La corrida de [GitHub Actions para `7d8766e`](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/actions/runs/46933750909) comprobó disponibilidad por HTTP 200. Sigue pendiente acreditar en Vercel un despliegue activo que coincida con el SHA de `main`.
+La corrida de [GitHub Actions para `7d8766e`](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/actions/runs/46933750909) comprobó disponibilidad por HTTP 200. Diego confirmó después que el despliegue activo de Vercel coincide con `7d8766e`, el SHA de `main` verificado en GitHub.
