@@ -4,10 +4,15 @@ import { LoginDto } from './login.dto';
 import { CookieRequest, CookieResponse, G7SessionService } from './g7-session.service';
 import { VerifyOtpDto } from './otp.dto';
 import { ApiError } from '../http/api-error';
+import { AttemptLimiter } from './attempt-limiter';
 
 @Controller('api/v1/auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService, @Optional() private readonly sessions?: G7SessionService) {}
+  constructor(
+    private readonly auth: AuthService,
+    @Optional() private readonly sessions?: G7SessionService,
+    @Optional() private readonly limiter?: AttemptLimiter,
+  ) {}
 
   private real() {
     if (!this.sessions?.enabled()) throw new ApiError(503, 'AUTH_UNAVAILABLE', 'Acceso no disponible en este entorno.');
@@ -22,9 +27,19 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
-  login(@Body() input: LoginDto, @Req() request: CookieRequest, @Res({ passthrough: true }) response: CookieResponse) {
-    if (this.sessions?.enabled()) return this.sessions.login(input, request, response);
-    return this.auth.login(input);
+  async login(@Body() input: LoginDto, @Req() request: CookieRequest, @Res({ passthrough: true }) response: CookieResponse) {
+    // A07: freno a la adivinación de contraseñas por cuenta; solo cuentan los intentos fallidos.
+    this.limiter?.assertAllowed('login', input.correo);
+    try {
+      const result = this.sessions?.enabled()
+        ? await this.sessions.login(input, request, response)
+        : await this.auth.login(input);
+      this.limiter?.reset('login', input.correo);
+      return result;
+    } catch (error) {
+      if (error instanceof ApiError && error.getStatus() === 401) this.limiter?.registerFailure('login', input.correo);
+      throw error;
+    }
   }
 
   @Get('session')
@@ -40,8 +55,18 @@ export class AuthController {
 
   @Post('otp/verificar') @HttpCode(200)
   @Header('Cache-Control', 'no-store, private')
-  verifyOtp(@Body() body: VerifyOtpDto, @Req() request: CookieRequest, @Res({ passthrough: true }) response: CookieResponse) {
-    return this.real().otp(request, response, body.codigo);
+  async verifyOtp(@Body() body: VerifyOtpDto, @Req() request: CookieRequest, @Res({ passthrough: true }) response: CookieResponse) {
+    // A07: el código de un solo uso se limita por sesión; solo cuentan los códigos incorrectos.
+    const session = request.headers.cookie;
+    this.limiter?.assertAllowed('otp', session);
+    try {
+      const result = await this.real().otp(request, response, body.codigo);
+      this.limiter?.reset('otp', session);
+      return result;
+    } catch (error) {
+      if (error instanceof ApiError && error.getStatus() === 401) this.limiter?.registerFailure('otp', session);
+      throw error;
+    }
   }
 
   @Post('refresh') @HttpCode(200)
