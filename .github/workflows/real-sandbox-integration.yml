@@ -47,7 +47,7 @@ jobs:
           fi
       - name: Publicar reporte sanitizado como artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: real-sandbox-report-${{ github.run_id }}
           path: artifacts/
