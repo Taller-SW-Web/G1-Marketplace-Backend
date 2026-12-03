@@ -1,5 +1,6 @@
 import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ReorderService } from './reorder.service';
+import { CHECKOUT_G6_PIN } from '../checkout/external/g6-checkout.provider';
 
 describe('ReorderService', () => {
   const customerId = '11111111-1111-4111-8111-111111111111';
@@ -8,6 +9,13 @@ describe('ReorderService', () => {
   const receipt = {
     customerId,
     result: { cartId: 'cart-1', version: 2, added: [{ sku: 'SKU-A', quantity: 1 }], adjustments: [] },
+  };
+  const g6Config = {
+    REORDER_ENABLED: 'true', REORDER_SOURCE: 'g6', NODE_ENV: 'development', ORDERS_SOURCE: 'real',
+    USE_MOCKS: false, AUTH_ENABLED: 'true', G5_SALES_INTEGRATION_APPROVED: 'true',
+    REORDER_G6_INTEGRATION_APPROVED: 'true', REORDER_G6_PRICE_APPROVED: 'true',
+    REORDER_G6_QUANTITY_APPROVED: 'true', REORDER_G6_CONTRACT_VERSION: CHECKOUT_G6_PIN.version,
+    REORDER_G6_CONTRACT_BLOB: CHECKOUT_G6_PIN.gitBlob,
   };
   let config: { get: jest.Mock };
   let prisma: { cartReorderOperation: { findUnique: jest.Mock }; $transaction: jest.Mock };
@@ -110,6 +118,44 @@ describe('ReorderService', () => {
   it('does not call Ventas or commerce when the local mock gate is disabled', async () => {
     config.get.mockImplementation((name: string, fallback?: unknown) => name === 'REORDER_ENABLED' ? false : fallback);
     await expect(service.reorder(customerId, orderId, key, 'fixture-token')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(orders.getOrderForReorder).not.toHaveBeenCalled();
+    expect(commerce.checkSku).not.toHaveBeenCalled();
+  });
+
+  it('uses separately approved G6 commerce after G5 authorizes the source order', async () => {
+    config.get.mockImplementation((name: string, fallback?: unknown) => (g6Config as Record<string, unknown>)[name] ?? fallback);
+    const result = await service.reorder(customerId, orderId, key, 'fixture-user-token');
+    expect(orders.getOrderForReorder).toHaveBeenCalledWith(customerId, orderId, 'fixture-user-token');
+    expect(commerce.checkSku).toHaveBeenCalledWith({ sku: 'SKU-A', requestedQuantity: 2, currentQuantity: 1 });
+    expect(result.data.added).toEqual([{ sku: 'SKU-A', quantity: 2 }]);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not mutate the cart when G6 is uncertain or returns malformed current price data', async () => {
+    config.get.mockImplementation((name: string, fallback?: unknown) => (g6Config as Record<string, unknown>)[name] ?? fallback);
+    commerce.checkSku.mockRejectedValueOnce(new Error('synthetic G6 timeout'));
+    await expect(service.reorder(customerId, orderId, key, 'fixture-user-token')).rejects.toMatchObject({
+      status: 503, response: { error: { code: 'COMMERCE_DATA_UNAVAILABLE' } },
+    });
+    expect(cart.addItemInTransaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+
+    commerce.checkSku.mockReset().mockResolvedValueOnce({
+      status: 'AVAILABLE', maxAdditionalQuantity: 1, quote: { amount: 0, currency: 'PEN', version: 2 },
+    }).mockResolvedValue({ status: 'OUT_OF_STOCK' });
+    await expect(service.reorder(customerId, orderId, key, 'fixture-user-token')).rejects.toMatchObject({
+      status: 503, response: { error: { code: 'COMMERCE_DATA_UNAVAILABLE' } },
+    });
+    expect(cart.addItemInTransaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not let checkout gates alone authorize G6 recompra', async () => {
+    config.get.mockImplementation((name: string, fallback?: unknown) => ({
+      ...g6Config, REORDER_G6_INTEGRATION_APPROVED: 'false', CHECKOUT_G6_INTEGRATION_APPROVED: 'true',
+      CHECKOUT_G6_PRICE_APPROVED: 'true', CHECKOUT_G6_QUANTITY_APPROVED: 'true',
+    } as Record<string, unknown>)[name] ?? fallback);
+    await expect(service.reorder(customerId, orderId, key, 'fixture-user-token')).rejects.toMatchObject({ status: 503 });
     expect(orders.getOrderForReorder).not.toHaveBeenCalled();
     expect(commerce.checkSku).not.toHaveBeenCalled();
   });

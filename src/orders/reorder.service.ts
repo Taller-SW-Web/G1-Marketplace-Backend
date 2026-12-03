@@ -14,6 +14,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { OrdersService } from './orders.service';
 import { planReorder, ReorderEligibility } from './reorder-planner';
 import { REORDER_COMMERCE_PROVIDER, ReorderCommerceProvider, ReorderResult } from './reorder.types';
+import { CHECKOUT_G6_PIN } from '../checkout/external/g6-checkout.provider';
 
 const customerIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const idempotencyKeyPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -38,12 +39,21 @@ export class ReorderService {
     if (!idempotencyKeyPattern.test(rawIdempotencyKey)) {
       throw new BadRequestException({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' } });
     }
-    // This first implementation intentionally supports MOCK only in tests.
-    // A future G6 adapter must be separately approved and must not be inferred here.
-    if (String(this.config.get('REORDER_ENABLED', 'false')).toLowerCase() !== 'true'
-      || this.config.get<string>('REORDER_SOURCE', 'unconfigured') !== 'mock'
-      || this.config.get<string>('NODE_ENV', 'development') !== 'test'
-      || this.config.get<string>('ORDERS_SOURCE', 'unconfigured') !== 'mock') {
+    const enabled = String(this.config.get('REORDER_ENABLED', 'false')).toLowerCase() === 'true';
+    const source = this.config.get<string>('REORDER_SOURCE', 'mock');
+    const environment = this.config.get<string>('NODE_ENV', 'development');
+    const ordersSource = this.config.get<string>('ORDERS_SOURCE', 'unconfigured');
+    const mockMode = source === 'mock' && environment === 'test' && ordersSource === 'mock';
+    const g6Mode = source === 'g6' && environment !== 'test' && ordersSource === 'real' &&
+      this.config.get<boolean>('USE_MOCKS', false) === false &&
+      this.config.get<string>('AUTH_ENABLED') === 'true' &&
+      this.config.get<string>('G5_SALES_INTEGRATION_APPROVED') === 'true' &&
+      this.config.get<string>('REORDER_G6_INTEGRATION_APPROVED') === 'true' &&
+      this.config.get<string>('REORDER_G6_PRICE_APPROVED') === 'true' &&
+      this.config.get<string>('REORDER_G6_QUANTITY_APPROVED') === 'true' &&
+      this.config.get<string>('REORDER_G6_CONTRACT_VERSION') === CHECKOUT_G6_PIN.version &&
+      this.config.get<string>('REORDER_G6_CONTRACT_BLOB') === CHECKOUT_G6_PIN.gitBlob;
+    if (!enabled || (!mockMode && !g6Mode)) {
       throw new ServiceUnavailableException({ error: { code: 'REORDER_UNAVAILABLE' } });
     }
 
@@ -80,18 +90,24 @@ export class ReorderService {
 
     const eligibility = new Map<string, ReorderEligibility>();
     for (const [sku, result] of checks) {
-      if (result.status !== 'AVAILABLE') {
+      if (!result || typeof result !== 'object') {
+        throw new ServiceUnavailableException({ error: { code: 'COMMERCE_DATA_UNAVAILABLE' } });
+      }
+      if (result.status === 'NOT_AVAILABLE' || result.status === 'OUT_OF_STOCK' || result.status === 'STOCK_LIMIT') {
         eligibility.set(sku, { status: result.status });
         continue;
       }
+      if (result.status !== 'AVAILABLE') {
+        throw new ServiceUnavailableException({ error: { code: 'COMMERCE_DATA_UNAVAILABLE' } });
+      }
       const quote = result.quote;
-      const quoteIsValid = Number.isFinite(quote.amount) && quote.amount >= 0
+      const quoteIsValid = quote && Number.isFinite(quote.amount) && quote.amount > 0
         && /^[A-Z]{3}$/.test(quote.currency)
         && Number.isSafeInteger(quote.version) && quote.version >= 0;
-      eligibility.set(sku, quoteIsValid && Number.isSafeInteger(result.maxAdditionalQuantity)
-        && result.maxAdditionalQuantity >= 0
-        ? { status: 'AVAILABLE', maxAdditionalQuantity: result.maxAdditionalQuantity }
-        : { status: 'COMMERCE_DATA_UNAVAILABLE' });
+      if (!quoteIsValid || !Number.isSafeInteger(result.maxAdditionalQuantity) || result.maxAdditionalQuantity < 0) {
+        throw new ServiceUnavailableException({ error: { code: 'COMMERCE_DATA_UNAVAILABLE' } });
+      }
+      eligibility.set(sku, { status: 'AVAILABLE', maxAdditionalQuantity: result.maxAdditionalQuantity });
     }
     const planned = planReorder(order.lines, cartBefore.items, eligibility);
 

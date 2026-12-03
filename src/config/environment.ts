@@ -296,6 +296,58 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
       throw new Error('VENTAS_BASE_URL must be an HTTPS origin without credentials or path');
     }
   }
+  const reorderEnabled = String(config.REORDER_ENABLED ?? 'false').toLowerCase();
+  const reorderSource = String(config.REORDER_SOURCE ?? 'mock');
+  const reorderG6Flags = {
+    REORDER_G6_INTEGRATION_APPROVED: String(config.REORDER_G6_INTEGRATION_APPROVED ?? 'false'),
+    REORDER_G6_PRICE_APPROVED: String(config.REORDER_G6_PRICE_APPROVED ?? 'false'),
+    REORDER_G6_QUANTITY_APPROVED: String(config.REORDER_G6_QUANTITY_APPROVED ?? 'false'),
+  };
+  if (!['true', 'false'].includes(reorderEnabled)) throw new Error('REORDER_ENABLED must be true or false');
+  if (!['mock', 'g6'].includes(reorderSource)) throw new Error('REORDER_SOURCE must be mock or g6');
+  if (Object.values(reorderG6Flags).some((value) => !['true', 'false'].includes(value))) {
+    throw new Error('REORDER_G6 approval flags must be true or false');
+  }
+  if (reorderSource === 'mock') {
+    if (Object.values(reorderG6Flags).some((value) => value === 'true')) {
+      throw new Error('REORDER_G6 approvals require REORDER_SOURCE=g6');
+    }
+    if (reorderEnabled === 'true' && (nodeEnv !== 'test' || ordersSource !== 'mock')) {
+      throw new Error('REORDER_SOURCE=mock is only enabled for tests with ORDERS_SOURCE=mock');
+    }
+  } else {
+    if (nodeEnv === 'test' || reorderEnabled !== 'true' || ordersSource !== 'real' || useMocks === 'true' ||
+        authEnabled !== 'true' || g5Approved !== 'true' || Object.values(reorderG6Flags).some((value) => value !== 'true')) {
+      throw new Error('G6 reorder requires real G5 orders/auth, USE_MOCKS=false, REORDER_ENABLED and separate F-031 approvals');
+    }
+    if (config.REORDER_G6_CONTRACT_VERSION !== '0.7.0-rc.3' ||
+        config.REORDER_G6_CONTRACT_BLOB !== 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a') {
+      throw new Error('G6 reorder requires the pinned 0.7.0-rc.3 commerce contract');
+    }
+    if (String(config.WISHLIST_COMMERCE_AUTH_MODE ?? 'client-credentials') !== 'client-credentials' ||
+        typeof config.PRODUCTOS_CLIENT_SECRET !== 'string' || config.PRODUCTOS_CLIENT_SECRET.length < 32 ||
+        config.PRODUCTOS_CLIENT_SECRET.length > 1024 || /[\r\n\0]/u.test(config.PRODUCTOS_CLIENT_SECRET)) {
+      throw new Error('G6 reorder requires a dedicated G7 client-credentials grant');
+    }
+    let productosUrl: URL;
+    try { productosUrl = new URL(String(config.PRODUCTOS_BASE_URL ?? '')); }
+    catch { throw new Error('PRODUCTOS_BASE_URL is required for G6 reorder'); }
+    if (productosUrl.protocol !== 'https:' || productosUrl.username || productosUrl.password ||
+        productosUrl.pathname !== '/' || productosUrl.search || productosUrl.hash) {
+      throw new Error('PRODUCTOS_BASE_URL must be an HTTPS origin for G6 reorder');
+    }
+    let tokenUrl: URL;
+    try { tokenUrl = new URL(String(config.G7_TOKEN_URL ?? '')); }
+    catch { throw new Error('G7_TOKEN_URL is required for G6 reorder'); }
+    if (tokenUrl.protocol !== 'https:' || tokenUrl.username || tokenUrl.password ||
+        tokenUrl.pathname !== '/api/v1/auth/token' || tokenUrl.search || tokenUrl.hash) {
+      throw new Error('G7_TOKEN_URL must target G7 client-credentials over HTTPS');
+    }
+    const reorderG6Timeout = Number(config.PRODUCTOS_TIMEOUT_MS ?? 3000);
+    if (!Number.isInteger(reorderG6Timeout) || reorderG6Timeout < 100 || reorderG6Timeout > 5000) {
+      throw new Error('PRODUCTOS_TIMEOUT_MS must be between 100 and 5000 for G6 reorder');
+    }
+  }
   return {
     ...config, PORT: port, H3_SANDBOX_ENABLED: sandbox, CORS_ORIGINS: origins, AUTH_ENABLED: authEnabled,
     NODE_ENV: nodeEnv, USE_MOCKS: useMocks === 'true', HTTP_TIMEOUT_MS: httpTimeoutMs, ...salesTimeouts,
@@ -309,6 +361,9 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     CHECKOUT_G6_READONLY_APPROVED: checkoutG6ReadOnlyApproved, ...checkoutG6Flags,
     G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: g5ProductFallback,
     ORDERS_SOURCE: ordersSource,
+    REORDER_ENABLED: reorderEnabled === 'true',
+    REORDER_SOURCE: reorderSource,
+    ...reorderG6Flags,
     CATALOG_CACHE_TTL_MS: catalogCacheTtlMs,
     AUTH_ISSUER: config.AUTH_ISSUER ?? (authEnabled === 'true' ? `${String(config.G7_API_URL).replace(/\/$/, '')}/auth` : nodeEnv === 'production' ? '' : 'http://127.0.0.1:4010'),
     AUTH_JWKS_URL: config.AUTH_JWKS_URL ?? (authEnabled === 'true' ? `${String(config.G7_API_URL).replace(/\/$/, '')}/auth/.well-known/jwks.json` : nodeEnv === 'production' ? '' : 'http://127.0.0.1:4010/jwks'),
