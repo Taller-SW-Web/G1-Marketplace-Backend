@@ -8,7 +8,7 @@
 | Detalle | `test/orders.e2e-spec.ts`: guard de prueba asigna subjects sintéticos; pedido propio visible, ajeno e inexistente responden igual sin revelar ID. | LOCAL/MOCK · PASS |
 | Tracking | `test/a01-account-isolation.e2e-spec.ts`: guard de prueba asigna subjects sintéticos; A/B ven su tracking; B sobre el pedido de A recibe el mismo 404 que uno inexistente y no consulta el inbox. | LOCAL/MOCK · PASS |
 | Direcciones | `src/checkout/checkout.service.spec.ts`: B recibe su carrito sintético, intenta cotizar con `ADR-A01-A` y se rechaza antes de cotizar; carritos y quote de A/B quedan sin cambios y no se escribe. | LOCAL/MOCK · PASS |
-| Recompra | `src/orders/reorder.service.spec.ts`: rechazo de pedido ajeno antes de leer/modificar carrito; recibo idempotente acotado al owner. Persistencia local actual con providers/dobles sintéticos, `test/orders-reorder.integration-spec.ts`: **NOT_RUN**; no se reutiliza la evidencia PostgreSQL F-031 de una base anterior. | LOCAL/MOCK · PASS; PostgreSQL local + dobles · NOT_RUN |
+| Recompra | `src/orders/reorder.service.spec.ts`: rechazo de pedido ajeno antes de leer/modificar carrito; recibo idempotente acotado al owner. `test/orders-reorder.integration-spec.ts` pasó en PostgreSQL 16 temporal de CI con dobles HTTP deterministas; no llama a G5/G6. | LOCAL/MOCK · PASS; CI PostgreSQL 16 + dobles · PASS; PostgreSQL local · NOT_RUN |
 
 ## Comandos y verificación
 
@@ -17,4 +17,9 @@
 - `npm run test:unit -- --runTestsByPath src/checkout/checkout.service.spec.ts src/orders/reorder.service.spec.ts src/orders/orders-tracking.service.spec.ts` — **PASS:** 3 suites, 62 tests.
 - `npm run typecheck -- --pretty false` — **PASS**; `git diff --check` — **PASS**.
 
-La matriz describe fixtures y dobles locales; no prueba autorización de Ventas, datos reales, persistencia compartida ni comportamiento desplegado, ni afirma verificación de JWT en producción. La integración PostgreSQL local actual no se ejecutó: `docker ps` no pudo conectar con Docker Desktop. No se usaron `.env`, secretos ni DB compartida. Proveedores externos y despliegue: **NOT_RUN**.
+## Comprobación CI con PostgreSQL
+
+- [GitHub Actions run 47203494853](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/47203494853), job [Disposable PostgreSQL 16 integration (migrate + doubles)](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/47203494853/job/144601233671): **8 suites / 59 tests PASS**; incluye `test/orders-reorder.integration-spec.ts`.
+- La base efímera y los dobles comprueban persistencia/transacción; no acreditan llamadas reales a G5/G6 ni el despliegue.
+
+La matriz no prueba autorización de Ventas, datos reales, persistencia compartida ni comportamiento desplegado, ni afirma verificación de JWT en producción. La repetición local de PostgreSQL no se ejecutó: `docker ps` no pudo conectar con Docker Desktop. No se usaron `.env`, secretos ni DB compartida. Proveedores externos y despliegue: **NOT_RUN**.
