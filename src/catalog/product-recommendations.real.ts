@@ -19,7 +19,7 @@ export const F015_CATALOG_READ_TIMEOUT_MS = 2500;
 /** G6 may finish its internal Promotions → Catalog → Inventory chain after the normal catalog read budget. */
 export const RECOMMENDATIONS_READ_TIMEOUT_MS = 8000;
 export const F015_UPSTREAM_BUDGET_MS =
-  2 * F015_CATALOG_READ_TIMEOUT_MS + RECOMMENDATIONS_READ_TIMEOUT_MS + F015_CATALOG_READ_TIMEOUT_MS;
+  F015_CATALOG_READ_TIMEOUT_MS + RECOMMENDATIONS_READ_TIMEOUT_MS + F015_CATALOG_READ_TIMEOUT_MS;
 export const F015_G6_PIN = {
   version: '0.7.0-rc.3',
   commit: '40524e96c6973f84d74160076781702fe2a3da19',
@@ -107,10 +107,13 @@ export async function realProductRecommendations(
   if (env.CATALOG_SOURCE !== 'real' || env.BFF_MODE !== 'real')
     throw new CatalogError('CATALOG_UNAVAILABLE', 503, 'PROVIDER_NOT_APPROVED');
 
+  // All outbound work, including a cold G7 token request, shares one 15.5 s
+  // deadline. Per-call limits below remain tighter where the contract requires.
+  const requestSignal = AbortSignal.timeout(F015_UPSTREAM_BUDGET_MS);
   const client = createClient();
   const sourcePayload = await client.get(
     `/api/v1/productos/por-slug/${encodeURIComponent(slug)}?canal=MARKETPLACE`,
-    requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS },
+    requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS, signal: requestSignal },
   );
   if (sourcePayload === null) return empty();
   if (!record(sourcePayload) || !text(sourcePayload.product_id))
@@ -119,7 +122,7 @@ export async function realProductRecommendations(
   const sourceProductId = sourcePayload.product_id;
   const params = new URLSearchParams({ productoId: sourceProductId, canal: 'MARKETPLACE' });
   const candidatePayload = await client.get(`/api/v1/recomendaciones?${params}`, requestId, {
-    timeoutMs: RECOMMENDATIONS_READ_TIMEOUT_MS,
+    timeoutMs: RECOMMENDATIONS_READ_TIMEOUT_MS, signal: requestSignal,
   });
   const candidates = parseCandidates(candidatePayload)
     .filter(candidate => candidate.availability !== 'AGOTADO' && candidate.productId !== sourceProductId)
@@ -141,7 +144,7 @@ export async function realProductRecommendations(
   const enriched = await Promise.all(enrichmentCandidates.map(async candidate => {
     const product = await client.get(
       `/api/v1/productos/${encodeURIComponent(candidate.productId)}?canal=MARKETPLACE`,
-      requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS },
+      requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS, signal: requestSignal },
     );
     if (product === null) return null;
     const card = projectRecommendationCard(product, client.mediaHosts, 0);
