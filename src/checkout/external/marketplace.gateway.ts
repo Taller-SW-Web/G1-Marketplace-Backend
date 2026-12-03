@@ -371,7 +371,6 @@ export class MarketplaceGateway {
     this.g2Shipping = createG2ShippingAdapter({
       DESPACHO_BASE_URL: this.config.get<string>('DESPACHO_BASE_URL'),
       DESPACHO_TIMEOUT_MS: String(this.config.get<number>('DESPACHO_TIMEOUT_MS', 5000)),
-      DESPACHO_INTEGRATION_APPROVED: this.config.get<string>('DESPACHO_INTEGRATION_APPROVED'),
       G7_TOKEN_URL: this.config.get<string>('G7_TOKEN_URL'),
       G7_SERVICE_CLIENT_ID: this.config.get<string>('G7_SERVICE_CLIENT_ID'),
       G7_SERVICE_CLIENT_SECRET: this.config.get<string>('G7_SERVICE_CLIENT_SECRET'),

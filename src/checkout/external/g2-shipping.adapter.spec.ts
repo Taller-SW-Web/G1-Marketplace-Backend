@@ -3,7 +3,7 @@ import { createG2ShippingAdapter } from './g2-shipping.adapter';
 const claims = Buffer.from(JSON.stringify({ aud: 'api-despacho', scope: 'cotizaciones:calcular' })).toString('base64url');
 const token = `header.${claims}.signature`;
 const env = {
-  DESPACHO_BASE_URL: 'https://dispatch.example', DESPACHO_TIMEOUT_MS: '1000', DESPACHO_INTEGRATION_APPROVED: 'true',
+  DESPACHO_BASE_URL: 'https://dispatch.example', DESPACHO_TIMEOUT_MS: '1000',
   G7_TOKEN_URL: 'https://security.example/api/v1/auth/token', G7_SERVICE_CLIENT_ID: 'marketplace-service',
   G7_SERVICE_CLIENT_SECRET: 'synthetic-secret-long-enough-for-tests',
 };

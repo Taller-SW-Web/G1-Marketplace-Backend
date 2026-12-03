@@ -85,14 +85,13 @@ describe('Environment boundaries', () => {
       PRODUCTOS_COMMERCE_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
       CATALOG_INTEGRATION_APPROVED: 'true', PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED: 'true',
       PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'true',
-      DESPACHO_INTEGRATION_APPROVED: 'true', DESPACHO_BASE_URL: 'https://taller-api-gateway.onrender.com',
+      DESPACHO_BASE_URL: 'https://taller-api-gateway.onrender.com',
       DESPACHO_TIMEOUT_MS: '5000',
     };
     expect(validateEnvironment(approved).CHECKOUT_COMMERCE_SOURCE).toBe('g6-checkout');
     expect(validateEnvironment({ ...approved, CHECKOUT_G5_TEST_FIXTURE: 'not-used' }).CHECKOUT_COMMERCE_SOURCE)
       .toBe('g6-checkout');
     expect(() => validateEnvironment({ ...approved, PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'false' })).toThrow();
-    expect(() => validateEnvironment({ ...approved, DESPACHO_INTEGRATION_APPROVED: 'false' })).toThrow();
   });
   it('allows the public catalog cache to be disabled or bounded to five minutes', () => {
     expect(validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: '0' }).CATALOG_CACHE_TTL_MS).toBe(0);

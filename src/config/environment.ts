@@ -5,7 +5,6 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     'WISHLIST_G6_APPROVED', 'WISHLIST_G6_QUANTITY_APPROVED',
     'CHECKOUT_G6_INTEGRATION_APPROVED', 'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED',
     'CHECKOUT_G6_READONLY_APPROVED',
-    'DESPACHO_INTEGRATION_APPROVED',
     'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED',
   ]) {
     if (!['true', 'false'].includes(String(config[flag] ?? 'false'))) throw new Error(`${flag} must be true or false`);
@@ -239,8 +238,8 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     }
     if (config.CATALOG_INTEGRATION_APPROVED !== 'true' ||
         config.PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED !== 'true' ||
-        config.PRODUCTOS_PROMOTIONS_SCOPE_APPROVED !== 'true' || config.DESPACHO_INTEGRATION_APPROVED !== 'true') {
-      throw new Error('G6 checkout requires explicit promotion, shipping integration and scope approvals');
+        config.PRODUCTOS_PROMOTIONS_SCOPE_APPROVED !== 'true') {
+      throw new Error('G6 checkout requires explicit promotion integration and scope approvals');
     }
     let despachoUrl: URL;
     try { despachoUrl = new URL(String(config.DESPACHO_BASE_URL ?? '')); }

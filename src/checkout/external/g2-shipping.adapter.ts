@@ -66,7 +66,6 @@ export function createG2ShippingAdapter(env: Record<string, string | undefined>,
     async quote(address: DeliveryAddress, lines: QuoteLine): Promise<{
       amount: number; currency: 'PEN'; estimatedDays: number;
     }> {
-      if (env.DESPACHO_INTEGRATION_APPROVED !== 'true') throw unavailable();
       let response: Response;
       try {
         response = await fetchImpl(new URL('/api/v1/cotizaciones', base), {
