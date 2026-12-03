@@ -302,7 +302,7 @@ describe('MarketplaceGateway with axios-mock-adapter fixtures', () => {
     await expect(liveGateway.createOrder(order)).rejects.toMatchObject({ status: 403 });
     values.CHECKOUT_G5_TEST_FIXTURE = '';
     await expect(liveGateway.createOrder(order)).rejects.toMatchObject({ status: 409 });
-    expect(g5.createOrder).toHaveBeenCalledTimes(1);
+    expect(g5.createOrder).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
   });
 
