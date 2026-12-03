@@ -180,15 +180,16 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   const checkoutG6Source = String(config.CHECKOUT_G6_SOURCE ?? 'mock');
   if (!['mock', 'real'].includes(checkoutG6Source)) throw new Error('CHECKOUT_G6_SOURCE must be mock or real');
   const checkoutCommerceSource = String(config.CHECKOUT_COMMERCE_SOURCE ?? 'mock');
-  if (!['mock', 'g6'].includes(checkoutCommerceSource)) throw new Error('CHECKOUT_COMMERCE_SOURCE must be mock or g6');
+  if (!['mock', 'g6', 'g6-checkout'].includes(checkoutCommerceSource)) {
+    throw new Error('CHECKOUT_COMMERCE_SOURCE must be mock, g6 or g6-checkout');
+  }
   const checkoutG6ReadOnlyApproved = String(config.CHECKOUT_G6_READONLY_APPROVED ?? 'false');
-  if (checkoutCommerceSource === 'g6' && (nodeEnv === 'production' || useMocks !== 'true')) {
-    if (
-      checkoutG6ReadOnlyApproved !== 'true' ||
-      String(config.PRODUCTOS_PRICE_INTEGRATION_APPROVED ?? 'false') !== 'true' ||
-      String(config.PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED ?? 'false') !== 'true'
-    ) {
-      throw new Error('G6 read-only checkout in non-mock/production requires CHECKOUT_G6_READONLY_APPROVED=true and explicit price/availability approvals');
+  if (['g6', 'g6-checkout'].includes(checkoutCommerceSource) && (nodeEnv === 'production' || useMocks !== 'true')) {
+    if ((checkoutCommerceSource === 'g6' && checkoutG6ReadOnlyApproved !== 'true') ||
+        (checkoutCommerceSource === 'g6-checkout' && String(config.CHECKOUT_G6_INTEGRATION_APPROVED ?? 'false') !== 'true') ||
+        String(config.PRODUCTOS_PRICE_INTEGRATION_APPROVED ?? 'false') !== 'true' ||
+        String(config.PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED ?? 'false') !== 'true') {
+      throw new Error('G6 checkout requires explicit checkout, price and availability approvals');
     }
     if (
       config.PRODUCTOS_COMMERCE_CONTRACT_VERSION !== '0.7.0-rc.3' ||
@@ -228,6 +229,19 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     CHECKOUT_G6_PRICE_APPROVED: String(config.CHECKOUT_G6_PRICE_APPROVED ?? 'false'),
     CHECKOUT_G6_QUANTITY_APPROVED: String(config.CHECKOUT_G6_QUANTITY_APPROVED ?? 'false'),
   };
+  for (const flag of ['PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED', 'PRODUCTOS_PROMOTIONS_SCOPE_APPROVED']) {
+    if (!['true', 'false'].includes(String(config[flag] ?? 'false'))) throw new Error(`${flag} must be true or false`);
+  }
+  if (checkoutCommerceSource === 'g6-checkout') {
+    if (checkoutSalesSource !== 'g5' || checkoutG6Source !== 'real' || !g5TestFixture) {
+      throw new Error('G6 checkout requires G5 sales, real G6 price/quantity and an approved checkout fixture');
+    }
+    if (config.CATALOG_INTEGRATION_APPROVED !== 'true' ||
+        config.PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED !== 'true' ||
+        config.PRODUCTOS_PROMOTIONS_SCOPE_APPROVED !== 'true') {
+      throw new Error('G6 checkout requires explicit promotion integration and scope approval');
+    }
+  }
   if (checkoutG6Source === 'real') {
     if (useMocks === 'true' || Object.values(checkoutG6Flags).some((value) => value !== 'true')) {
       throw new Error('G6 checkout requires USE_MOCKS=false and explicit approval for pricing and quantity verification');

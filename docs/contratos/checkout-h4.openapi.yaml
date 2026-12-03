@@ -108,7 +108,7 @@ paths:
         implementation: 'CheckoutController.createQuote -> CheckoutService.createQuote'
         authentication: 'AuthGuard; customerId y carrito se resuelven desde el contexto autenticado.'
         ownership: 'addressId debe pertenecer al titular; cartVersion debe coincidir con el carrito vigente.'
-        downstreamCompatibility: 'Carrito G1 y validación de dirección del titular por la fuente configurada. Con CHECKOUT_G6_SOURCE=real (todos los gates explícitos), precio por SKU se consulta a G6; envío y beneficios continúan siendo fixture/MOCK y se exponen en sources. El total no es íntegramente REAL.'
+        downstreamCompatibility: 'Carrito G1 y validación de dirección del titular por la fuente configurada. CHECKOUT_COMMERCE_SOURCE=g6 conserva checkout de solo lectura. CHECKOUT_COMMERCE_SOURCE=g6-checkout integra precio/disponibilidad y promociones G6 con pedido G5; el envío procede del fixture aprobado.'
         errorCodes:
           '400': [REQUEST_VALIDATION_ERROR, CART_VERSION_REQUIRED]
           '401': [UNAUTHENTICATED]
@@ -712,7 +712,7 @@ components:
       properties:
         pricing: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
         shipping: { type: string, enum: [G5_FIXTURE, MOCK, NOT_QUOTED] }
-        benefits: { type: string, enum: [G5_FIXTURE, MOCK, NOT_QUOTED] }
+        benefits: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK, NOT_QUOTED] }
         inventoryRevalidation: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
     SelectedBenefit:
       type: object

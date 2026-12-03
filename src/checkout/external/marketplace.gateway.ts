@@ -25,6 +25,7 @@ import type { CatalogEnvironment } from '../../catalog/types';
 import { ProviderError } from './provider-error';
 import { G5SalesProvider, G5CreateOrderRequest } from './g5-sales.provider';
 import { G6CheckoutProvider } from './g6-checkout.provider';
+import { createG6PromotionsAdapter } from './g6-promotions.adapter';
 
 const PRISM_ADDRESS_BASE = 'http://localhost:4010';
 const FIXTURE_ADDRESS_BASE = 'http://security.mock';
@@ -56,6 +57,10 @@ export class MarketplaceGateway {
 
   isG6ReadOnlyMode(): boolean {
     return this.config.get<string>('CHECKOUT_COMMERCE_SOURCE', 'mock') === 'g6';
+  }
+
+  usesG6PromotionsCheckout(): boolean {
+    return this.config.get<string>('CHECKOUT_COMMERCE_SOURCE') === 'g6-checkout';
   }
 
   /** `deadlineAt` (ms epoch) acota la consulta a G7 hasta terminar de leer el cuerpo; sin él no cambia nada. */
@@ -163,7 +168,7 @@ export class MarketplaceGateway {
       }
       const subtotal = Math.round(unitPrice.amount * 100) / 100;
       const shipping = money(fixture.shippingCents);
-      return {
+      const quote: CheckoutQuote = {
         quoteId: `${this.fixtureQuotePrefix(fixture)}${randomUUID()}`,
         expiresAt: new Date(Math.min(Date.now() + 300_000, Date.parse(fixture.expiresAt))).toISOString(),
         subtotal: { amount: subtotal, currency: 'PEN' }, discount: money(0),
@@ -174,10 +179,13 @@ export class MarketplaceGateway {
         sources: {
           pricing: pricingSource,
           shipping: 'G5_FIXTURE',
-          benefits: 'G5_FIXTURE',
+          benefits: this.usesG6PromotionsCheckout() ? 'G6_REAL' : 'G5_FIXTURE',
           inventoryRevalidation: inventorySource,
         },
       };
+      return this.usesG6PromotionsCheckout()
+        ? this.g6PromotionsAdapter().evaluateQuote(quote, undefined, customerId ?? '')
+        : quote;
     }
     if (this.usesG6Checkout()) throw new ProviderError(503, 'G6_CHECKOUT_SHIPPING_SOURCE_UNAVAILABLE');
     const quote = await this.request<CheckoutQuote>('post', 'http://catalog.mock/checkout-quotes', input);
@@ -252,6 +260,9 @@ export class MarketplaceGateway {
     const fixture = this.checkoutFixture(customerId);
     if (fixture || quote.quoteId.startsWith(G5_FIXTURE_QUOTE_PREFIX)) {
       this.g5OrderPaymentMethod(customerId, quote.quoteId);
+      if (this.usesG6PromotionsCheckout()) {
+        return this.g6PromotionsAdapter().evaluateQuote(quote, couponCode, customerId ?? '');
+      }
       if (couponCode) throw new ProviderError(422, 'COUPON_NOT_APPLICABLE');
       return quote;
     }
@@ -286,6 +297,17 @@ export class MarketplaceGateway {
 
   usesG6Checkout(): boolean {
     return this.config.get<string>('CHECKOUT_G6_SOURCE', 'mock') === 'real';
+  }
+
+  private g6PromotionsAdapter() {
+    const keys = [
+      'NODE_ENV', 'CATALOG_INTEGRATION_APPROVED', 'PRODUCTOS_BASE_URL', 'PRODUCTOS_AUTH_MODE',
+      'PRODUCTOS_SERVICE_TOKEN', 'PRODUCTOS_TIMEOUT_MS', 'G7_TOKEN_URL', 'PRODUCTOS_CLIENT_SECRET',
+      'PRODUCTOS_COMMERCE_CONTRACT_VERSION', 'PRODUCTOS_COMMERCE_CONTRACT_BLOB',
+      'PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED', 'PRODUCTOS_PROMOTIONS_SCOPE_APPROVED',
+    ];
+    const env = Object.fromEntries(keys.map((key) => [key, this.config.get<string>(key)])) as CatalogEnvironment;
+    return createG6PromotionsAdapter(env);
   }
 
   g5OrderPaymentMethod(customerId?: string, quoteId?: string, requested?: string): string | undefined {
@@ -403,7 +425,8 @@ export class MarketplaceGateway {
     if (fixture) {
       this.assertFixtureLines(quote.lines, fixture);
       if (quote.lines[0].productId !== fixture.productId || quote.lines[0].unitPrice?.amount !== fixture.unitPriceCents / 100 ||
-          snapshot.shipping.amount !== fixture.shippingCents / 100 || snapshot.discount.amount !== 0 || snapshot.selectedBenefit) {
+          snapshot.shipping.amount !== fixture.shippingCents / 100 ||
+          (snapshot.discount.amount > 0 && !snapshot.selectedBenefit?.code)) {
         throw new ProviderError(409, 'SALES_ORDER_CONTEXT_INCOMPLETE');
       }
     }

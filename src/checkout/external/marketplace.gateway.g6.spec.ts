@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { HttpService } from '@nestjs/axios';
 import { G6CheckoutProvider } from './g6-checkout.provider';
 import { MarketplaceGateway } from './marketplace.gateway';
+import { G6_COMMERCE_PIN } from '../../catalog/g6-commerce.adapter';
 
 describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', () => {
   const customerId = '11111111-1111-4111-8111-111111111111';
@@ -60,6 +61,37 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
         pricing: 'G6_REAL', shipping: 'G5_FIXTURE', benefits: 'G5_FIXTURE', inventoryRevalidation: 'G6_REAL',
       },
     });
+  });
+
+  it('keeps full G6 promotions checkout separate from read-only mode and prices coupon from G6', async () => {
+    Object.assign(values, {
+      CHECKOUT_COMMERCE_SOURCE: 'g6-checkout',
+      CATALOG_INTEGRATION_APPROVED: 'true',
+      PRODUCTOS_BASE_URL: 'https://g6.example',
+      PRODUCTOS_AUTH_MODE: 'service-token',
+      PRODUCTOS_SERVICE_TOKEN: 'synthetic-token',
+      PRODUCTOS_TIMEOUT_MS: '1000',
+      PRODUCTOS_COMMERCE_CONTRACT_VERSION: G6_COMMERCE_PIN.version,
+      PRODUCTOS_COMMERCE_CONTRACT_BLOB: G6_COMMERCE_PIN.gitBlob,
+      PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED: 'true',
+      PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'true',
+    });
+    const responses = [
+      { promotion_id: null, original_amount: 79.9, discount_amount: 0, result_amount: 79.9, currency: 'PEN' },
+      { promotion_id: 'ENTRENA5-PROMO', original_amount: 79.9, discount_amount: 3.99, result_amount: 75.91, currency: 'PEN' },
+    ];
+    const fetch = jest.spyOn(global, 'fetch').mockImplementation(async () => Response.json(responses.shift()));
+    try {
+      const quote = await gateway.createQuote(input, customerId);
+      expect(quote.sources).toMatchObject({ benefits: 'G6_REAL', shipping: 'G5_FIXTURE' });
+      expect(gateway.isG6ReadOnlyMode()).toBe(false);
+      const discounted = await gateway.applyBenefit(quote, 'ENTRENA5', customerId);
+      expect(discounted).toMatchObject({ discount: { amount: 3.99 }, total: { amount: 88.41 },
+        selectedBenefit: { code: 'ENTRENA5', id: 'ENTRENA5-PROMO' } });
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      fetch.mockRestore();
+    }
   });
 
   it('refuses to issue a fixture quote when its expected price differs from G6', async () => {
