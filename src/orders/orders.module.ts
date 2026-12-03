@@ -6,6 +6,8 @@ import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
 import { MockOrdersProvider } from './providers/mock-orders.provider';
 import { G5OrdersProvider } from './providers/g5-orders.provider';
+import { G2TrackingProvider } from './providers/g2-tracking.provider';
+import { G7DispatchTokenProvider } from './providers/g7-dispatch-token.provider';
 import { AuthGuard } from '../security/auth.guard';
 import { G7IntegrationModule } from '../auth/g7-integration.module';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -23,6 +25,8 @@ import { REORDER_COMMERCE_PROVIDER } from './reorder.types';
     MockReorderCommerceProvider,
     MockOrdersProvider,
     G5OrdersProvider,
+    G7DispatchTokenProvider,
+    G2TrackingProvider,
     AuthGuard,
     { provide: REORDER_COMMERCE_PROVIDER, useExisting: MockReorderCommerceProvider },
     {
