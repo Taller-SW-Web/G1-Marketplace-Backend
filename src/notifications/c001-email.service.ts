@@ -166,7 +166,7 @@ export async function processC001EmailDelivery(queue: Queue, settings: C001Email
       row.payloadVersion !== C001_DELIVERY_VERSION) {
     const quarantine = await queue.updateMany({
       where: { id: row.id, ...pending },
-      data: { state: NotificationDeliveryState.FAILED },
+      data: { state: NotificationDeliveryState.SUPPRESSED },
     });
     return quarantine.count === 1
       ? { status: 'invalid_snapshot', deliveryId: row.id } as const

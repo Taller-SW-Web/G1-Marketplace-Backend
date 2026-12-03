@@ -140,7 +140,7 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
     await expect(processC001EmailDelivery(prisma.notificationDelivery, settings, transport))
       .resolves.toMatchObject({ status: 'invalid_snapshot', deliveryId: invalid.id });
     await expect(prisma.notificationDelivery.findUniqueOrThrow({ where: { id: invalid.id } }))
-      .resolves.toMatchObject({ state: NotificationDeliveryState.FAILED, attemptCount: 0 });
+      .resolves.toMatchObject({ state: NotificationDeliveryState.SUPPRESSED, attemptCount: 0 });
     await expect(processC001EmailDelivery(prisma.notificationDelivery, settings, transport))
       .resolves.toMatchObject({ status: 'sent' });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
