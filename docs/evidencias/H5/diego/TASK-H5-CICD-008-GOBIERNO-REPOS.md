@@ -121,3 +121,13 @@ GitHub volvió a habilitar el merge cuando terminó el check y registró la fusi
 ### Evidencia pendiente de configuración y Frontend
 
 Queda pendiente la prueba de Frontend desde `main` con espera de aprobación y el SHA publicado en Vercel. Andrés aprobó el workflow de Frontend #196. Falta confirmar el destino del hook y si existe un despliegue automático de producción en paralelo antes de ejecutar la prueba. También queda adjuntar las capturas de la protección clásica de `main` y los entornos `production` para los dos repositorios. La API permitió verificar su configuración en el corte anterior. [Frontend PR #196](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/196)
+
+## Actualización del 2 de diciembre de 2026
+
+Las capturas de Settings quedaron [adjuntas en #288](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/288#issuecomment-7326924216). Después del ajuste solicitado por Jim se retiró la revisión manual del entorno `production` en ambos repositorios. Se conservó la restricción a ramas protegidas y la aprobación obligatoria en la PR.
+
+Vercel muestra el dominio público asignado a un despliegue marcado `Production · Current`, con estado `Ready`, origen `main` y disparo por Deploy Hook. El detalle identifica un redeploy del merge de [Frontend #195](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/195). El SHA se identifica por el registro de merge en GitHub, `cee49260358252ab63bd59589503ab9743275877`. El head de [`main` al cotejar](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/commit/7d8766e067217248ed8f2e6d1ebec56be0e1c374) era `7d8766e067217248ed8f2e6d1ebec56be0e1c374`.
+
+[Listado de despliegues](capturas-gobierno/be288-vercel-production-ready.jpg) · [Detalle del despliegue](capturas-gobierno/be288-vercel-production-details.jpg)
+
+La corrida de [GitHub Actions para `7d8766e`](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/actions/runs/46933750909) comprobó disponibilidad por HTTP 200. Sigue pendiente acreditar en Vercel un despliegue activo que coincida con el SHA de `main`.
