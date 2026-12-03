@@ -12,8 +12,14 @@ import {
 import type { CatalogEnvironment, CatalogFetch } from './types';
 
 export const RECOMMENDATIONS_SCOPE = 'recomendaciones:leer';
-/** G6 may finish its internal Promotions → Catalog → Inventory chain just after the default 5 s. */
+export const CATALOG_READ_SCOPE = 'catalogo:leer';
+export const F015_REQUIRED_SCOPES = [CATALOG_READ_SCOPE, RECOMMENDATIONS_SCOPE] as const;
+/** Per-operation budget leaves room for the full dependency chain in the FE's 18 s integration window. */
+export const F015_CATALOG_READ_TIMEOUT_MS = 2500;
+/** G6 may finish its internal Promotions → Catalog → Inventory chain after the normal catalog read budget. */
 export const RECOMMENDATIONS_READ_TIMEOUT_MS = 8000;
+export const F015_UPSTREAM_BUDGET_MS =
+  2 * F015_CATALOG_READ_TIMEOUT_MS + RECOMMENDATIONS_READ_TIMEOUT_MS + F015_CATALOG_READ_TIMEOUT_MS;
 export const F015_G6_PIN = {
   version: '0.7.0-rc.3',
   commit: '40524e96c6973f84d74160076781702fe2a3da19',
@@ -89,8 +95,8 @@ export async function realProductRecommendations(
   fetchImpl: CatalogFetch = fetch,
   requestId?: string,
   createClient: () => ReturnType<typeof createG6Client> = () =>
-    createG6Client(env, fetchImpl, {
-      requestedScopes: [RECOMMENDATIONS_SCOPE],
+    createG6Client({ ...env, PRODUCTOS_TIMEOUT_MS: String(F015_CATALOG_READ_TIMEOUT_MS) }, fetchImpl, {
+      requestedScopes: F015_REQUIRED_SCOPES,
       contractVersion: F015_G6_PIN.version,
       contractSha: F015_G6_PIN.blob,
       approvalKey: 'PRODUCTOS_RECOMMENDATIONS_INTEGRATION_APPROVED',
@@ -104,7 +110,7 @@ export async function realProductRecommendations(
   const client = createClient();
   const sourcePayload = await client.get(
     `/api/v1/productos/por-slug/${encodeURIComponent(slug)}?canal=MARKETPLACE`,
-    requestId, { allowProductNotFound: true },
+    requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS },
   );
   if (sourcePayload === null) return empty();
   if (!record(sourcePayload) || !text(sourcePayload.product_id))
@@ -122,19 +128,30 @@ export async function realProductRecommendations(
   const seenIds = new Set<string>([sourceProductId]);
   const seenSlugs = new Set<string>();
   const data: RecommendationCardDTO[] = [];
+  const enrichmentCandidates: Candidate[] = [];
   for (const candidate of candidates) {
-    if (data.length === MAX_RECOMMENDATIONS) break;
     if (seenIds.has(candidate.productId)) continue;
     seenIds.add(candidate.productId);
+    enrichmentCandidates.push(candidate);
+    if (enrichmentCandidates.length === MAX_RECOMMENDATIONS) break;
+  }
+
+  // Enrich a bounded set concurrently. Promise.all preserves the G6 ranking
+  // order while keeping the slowest detail read within one per-request budget.
+  const enriched = await Promise.all(enrichmentCandidates.map(async candidate => {
     const product = await client.get(
       `/api/v1/productos/${encodeURIComponent(candidate.productId)}?canal=MARKETPLACE`,
-      requestId, { allowProductNotFound: true },
+      requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS },
     );
-    if (product === null) continue;
-    const card = projectRecommendationCard(product, client.mediaHosts, data.length);
+    if (product === null) return null;
+    const card = projectRecommendationCard(product, client.mediaHosts, 0);
+    return card ? { ...card, type: candidate.type } : null;
+  }));
+
+  for (const card of enriched) {
     if (!card || seenSlugs.has(card.slug)) continue;
     seenSlugs.add(card.slug);
-    data.push({ ...card, type: candidate.type });
+    data.push({ ...card, presentationOrder: data.length });
   }
 
   const response: RecommendationsResponseDTO = { data, meta: { sourceProductId } };

@@ -19,7 +19,12 @@ import {
   type RecommendationCardDTO,
   type RecommendationsResponseDTO,
 } from './product-recommendations.dto';
-import { F015_G6_PIN, realProductRecommendations, RECOMMENDATIONS_SCOPE } from './product-recommendations.real';
+import {
+  F015_CATALOG_READ_TIMEOUT_MS,
+  F015_G6_PIN,
+  F015_REQUIRED_SCOPES,
+  realProductRecommendations,
+} from './product-recommendations.real';
 import { MOCK_RECOMMENDATIONS_BY_SLUG } from './product-recommendations.fixture';
 
 const MOCK_LATENCY_MS = 90;
@@ -40,15 +45,18 @@ export class ProductRecommendationsService {
   };
 
   private configuredClient(): ReturnType<typeof createG6Client> {
-    const values = [...G6_CLIENT_CONFIG_KEYS.map((key) => process.env[key]), RECOMMENDATIONS_SCOPE];
+    const values = [...G6_CLIENT_CONFIG_KEYS.map((key) => process.env[key]), ...F015_REQUIRED_SCOPES];
     if (
       this.realClient &&
       this.realClient.values.every((value, index) => value === values[index])
     ) {
       return this.realClient.client;
     }
-    const client = createG6Client(process.env, fetch, {
-      requestedScopes: [RECOMMENDATIONS_SCOPE],
+    const client = createG6Client({
+      ...process.env,
+      PRODUCTOS_TIMEOUT_MS: String(F015_CATALOG_READ_TIMEOUT_MS),
+    }, fetch, {
+      requestedScopes: F015_REQUIRED_SCOPES,
       contractVersion: F015_G6_PIN.version,
       contractSha: F015_G6_PIN.blob,
       approvalKey: 'PRODUCTOS_RECOMMENDATIONS_INTEGRATION_APPROVED',

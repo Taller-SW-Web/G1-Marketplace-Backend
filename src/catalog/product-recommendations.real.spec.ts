@@ -2,6 +2,9 @@ import { CatalogError } from './errors';
 import {
   projectRecommendationCard,
   realProductRecommendations,
+  F015_CATALOG_READ_TIMEOUT_MS,
+  F015_REQUIRED_SCOPES,
+  F015_UPSTREAM_BUDGET_MS,
   RECOMMENDATIONS_READ_TIMEOUT_MS,
   RECOMMENDATIONS_SCOPE,
 } from './product-recommendations.real';
@@ -68,9 +71,33 @@ describe('realProductRecommendations (F-015 REAL)', () => {
     expect(result.data[1].type).toBe('UPSELL');
     expect(result.data.every(card => card.price === null)).toBe(true);
     expect(RECOMMENDATIONS_READ_TIMEOUT_MS).toBe(8000);
-    expect(client.get).toHaveBeenCalledWith('/api/v1/productos/por-slug/polo-real?canal=MARKETPLACE', requestId, { allowProductNotFound: true });
+    expect(client.get).toHaveBeenCalledWith('/api/v1/productos/por-slug/polo-real?canal=MARKETPLACE', requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS });
     expect(client.get).toHaveBeenCalledWith('/api/v1/recomendaciones?productoId=p-source&canal=MARKETPLACE', requestId, { timeoutMs: 8000 });
-    expect(client.get).toHaveBeenCalledWith('/api/v1/productos/p-1?canal=MARKETPLACE', requestId, { allowProductNotFound: true });
+    expect(client.get).toHaveBeenCalledWith('/api/v1/productos/p-1?canal=MARKETPLACE', requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS });
+    expect((client.get as jest.Mock).mock.calls.filter(([path]) => path.startsWith('/api/v1/productos/p-')).length).toBe(MAX_RECOMMENDATIONS);
+  });
+
+  it('enriches a bounded ranked set concurrently without changing G6 order', async () => {
+    const client = fakeClient([rec('p-1', 0, 1), rec('p-2', 0, 2), rec('p-3', 0, 3)]);
+    const originalGet = client.get as jest.Mock;
+    let active = 0;
+    let maximumActive = 0;
+    originalGet.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/v1/productos/p-')) {
+        active += 1;
+        maximumActive = Math.max(maximumActive, active);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        active -= 1;
+      }
+      if (path.startsWith('/api/v1/productos/por-slug/')) return source;
+      if (path.startsWith('/api/v1/recomendaciones?')) return { recommendations: [rec('p-1', 0, 1), rec('p-2', 0, 2), rec('p-3', 0, 3)] };
+      const id = decodeURIComponent(path.split('/')[4]?.split('?')[0] ?? '');
+      return candidate(id);
+    });
+
+    const result = await realProductRecommendations('polo-real', env, fetch, undefined, () => client);
+    expect(maximumActive).toBe(3);
+    expect(result.data.map(card => card.productId)).toEqual(['p-1', 'p-2', 'p-3']);
   });
 
   it('omits cards that cannot be enriched and returns empty only for a valid empty G6 result', async () => {
@@ -107,6 +134,8 @@ describe('realProductRecommendations (F-015 REAL)', () => {
       .rejects.toMatchObject({ status: 503 });
     expect(fetcher).not.toHaveBeenCalled();
     expect(RECOMMENDATIONS_SCOPE).toBe('recomendaciones:leer');
+    expect(F015_REQUIRED_SCOPES).toEqual(['catalogo:leer', 'recomendaciones:leer']);
+    expect(F015_UPSTREAM_BUDGET_MS).toBe(15500);
   });
 
   it('fails closed before transport unless the operation gate and rc3 pin match', () => {
@@ -119,12 +148,12 @@ describe('realProductRecommendations (F-015 REAL)', () => {
       PRODUCTOS_COMMERCE_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
     };
     expect(() => createG6Client(configured, fetcher, {
-      requestedScopes: [RECOMMENDATIONS_SCOPE], contractVersion: '0.7.0-rc.3',
+      requestedScopes: F015_REQUIRED_SCOPES, contractVersion: '0.7.0-rc.3',
       contractSha: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
       approvalKey: 'PRODUCTOS_RECOMMENDATIONS_INTEGRATION_APPROVED',
     })).toThrow();
     expect(() => createG6Client({ ...configured, PRODUCTOS_RECOMMENDATIONS_INTEGRATION_APPROVED: 'true' }, fetcher, {
-      requestedScopes: [RECOMMENDATIONS_SCOPE], contractVersion: '0.7.0-rc.3',
+      requestedScopes: F015_REQUIRED_SCOPES, contractVersion: '0.7.0-rc.3',
       contractSha: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
       approvalKey: 'PRODUCTOS_RECOMMENDATIONS_INTEGRATION_APPROVED',
     })).not.toThrow();
