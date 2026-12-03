@@ -71,9 +71,9 @@ describe('realProductRecommendations (F-015 REAL)', () => {
     expect(result.data[1].type).toBe('UPSELL');
     expect(result.data.every(card => card.price === null)).toBe(true);
     expect(RECOMMENDATIONS_READ_TIMEOUT_MS).toBe(8000);
-    expect(client.get).toHaveBeenCalledWith('/api/v1/productos/por-slug/polo-real?canal=MARKETPLACE', requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS });
-    expect(client.get).toHaveBeenCalledWith('/api/v1/recomendaciones?productoId=p-source&canal=MARKETPLACE', requestId, { timeoutMs: 8000 });
-    expect(client.get).toHaveBeenCalledWith('/api/v1/productos/p-1?canal=MARKETPLACE', requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS });
+    expect(client.get).toHaveBeenCalledWith('/api/v1/productos/por-slug/polo-real?canal=MARKETPLACE', requestId, expect.objectContaining({ allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS, signal: expect.any(AbortSignal) }));
+    expect(client.get).toHaveBeenCalledWith('/api/v1/recomendaciones?productoId=p-source&canal=MARKETPLACE', requestId, expect.objectContaining({ timeoutMs: 8000, signal: expect.any(AbortSignal) }));
+    expect(client.get).toHaveBeenCalledWith('/api/v1/productos/p-1?canal=MARKETPLACE', requestId, expect.objectContaining({ allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS, signal: expect.any(AbortSignal) }));
     expect((client.get as jest.Mock).mock.calls.filter(([path]) => path.startsWith('/api/v1/productos/p-')).length).toBe(MAX_RECOMMENDATIONS);
   });
 
