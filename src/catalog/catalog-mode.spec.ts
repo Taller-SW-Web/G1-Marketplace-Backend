@@ -74,9 +74,9 @@ describe('guarda REAL/MOCK en los servicios comerciales', () => {
       },
     });
 
-    const recommendations =
-      await new ProductRecommendationsService().getRecommendations(SLUG);
-    expect(recommendations.data).toEqual([]);
+    await expect(
+      new ProductRecommendationsService().getRecommendations(SLUG),
+    ).rejects.toMatchObject({ status: 503 });
   });
 
   it('MOCK/MOCK sigue sirviendo fixtures', async () => {
