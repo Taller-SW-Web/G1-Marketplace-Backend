@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { CheckoutOperationState } from '@prisma/client';
 import { createHash } from 'node:crypto';
+import { C001EmailService } from '../notifications/c001-email.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CheckoutService } from './checkout.service';
 import { CheckoutContactDto } from './dto/contact.dto';
@@ -73,6 +74,7 @@ describe('CheckoutService', () => {
     revalidatedAt: new Date(),
     orderIdempotencyKey: null as string | null,
     externalOrderId: null as string | null,
+    confirmationEmailEncrypted: null as Uint8Array | null,
     failureCode: null as string | null,
     createdAt: new Date(),
     completedAt: null as Date | null,
@@ -716,7 +718,7 @@ describe('CheckoutService', () => {
     expect(retried.revalidationSource).toBe('MOCK');
   });
 
-  it('keeps an order SUBMITTED while Sales reports CREADO and persists its ID without contact data', async () => {
+  it('keeps an order SUBMITTED while Sales reports CREADO and persists only the encrypted contact email', async () => {
     const operation = baseOperation();
     prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) =>
       where.id ? operation : null,
@@ -755,6 +757,18 @@ describe('CheckoutService', () => {
       phone: '999999999',
       email: 'ana@example.test',
     };
+    const encryptedEmail = Buffer.from('encrypted-recipient-fixture');
+    const c001Email = {
+      encryptRecipient: jest.fn().mockReturnValue(encryptedEmail),
+      isEnabledFor: jest.fn().mockReturnValue(false),
+      completePaidOperation: jest.fn(),
+    };
+    service = new CheckoutService(
+      prisma as unknown as PrismaService,
+      gateway as unknown as MarketplaceGateway,
+      quotes,
+      c001Email as unknown as C001EmailService,
+    );
 
     const result = await service.createOrder(
       customerId,
@@ -769,6 +783,8 @@ describe('CheckoutService', () => {
       orderId: 'PED-2026-00001',
     });
     expect(operation.externalOrderId).toBe('PED-2026-00001');
+    expect(operation.confirmationEmailEncrypted).toEqual(encryptedEmail);
+    expect(c001Email.encryptRecipient).toHaveBeenCalledWith(operationId, customerId, contact.email);
     expect(gateway.getOrder).toHaveBeenCalledWith('PED-2026-00001', undefined);
     expect(gateway.getOrderByIdempotencyKey).not.toHaveBeenCalled();
     expect(gateway.createOrder).toHaveBeenCalledWith(expect.objectContaining({
@@ -782,6 +798,7 @@ describe('CheckoutService', () => {
       'orderIdempotencyKey',
       '66666666-6666-4666-8666-666666666666',
     );
+    expect(persistedOrderRequest).toHaveProperty('confirmationEmailEncrypted', encryptedEmail);
     expect(JSON.stringify(persistedOrderRequest)).not.toContain('ana@example.test');
   });
 

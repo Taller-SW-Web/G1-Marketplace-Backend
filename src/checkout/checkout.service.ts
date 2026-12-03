@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { CheckoutOperationState, Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
-import { C001QaService } from '../notifications/c001-qa.service';
+import { C001EmailService } from '../notifications/c001-email.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CheckoutContactDto } from './dto/contact.dto';
 import { CreateDeliveryAddressDto } from './dto/delivery-address.dto';
@@ -89,7 +89,7 @@ export class CheckoutService {
     private readonly prisma: PrismaService,
     private readonly gateway: MarketplaceGateway,
     private readonly quotes: QuotesService,
-    @Optional() private readonly c001Qa?: C001QaService,
+    @Optional() private readonly c001Email?: C001EmailService,
   ) {}
 
   async listAddresses(customerId: string, accessToken: string): Promise<DeliveryAddress[]> {
@@ -484,6 +484,11 @@ export class CheckoutService {
     }
 
     if (operation.state === CheckoutOperationState.PREPARED) {
+      const confirmationEmailEncrypted = this.c001Email?.encryptRecipient(
+        operation.id,
+        customerId,
+        input.contact.email,
+      );
       let claimed: { count: number };
       try {
         claimed = await this.prisma.checkoutOperation.updateMany({
@@ -496,6 +501,7 @@ export class CheckoutService {
             state: CheckoutOperationState.SUBMITTED,
             requestFingerprint,
             orderIdempotencyKey: idempotencyKey,
+            ...(confirmationEmailEncrypted ? { confirmationEmailEncrypted } : {}),
           },
         });
       } catch (error) {
@@ -645,16 +651,17 @@ export class CheckoutService {
 
     if (order.estado === 'PAGADO') {
       const completedAt = this.completionTime(operation.createdAt);
-      const qaCompletion = this.gateway.usesG5Sales?.() && accessToken && this.c001Qa?.isEnabledFor(operation.id)
-        ? await this.c001Qa.completePaidOperation(operation, order, completedAt)
+      const emailCompletion = this.gateway.usesG5Sales?.() && accessToken && this.c001Email?.isEnabledFor(operation)
+        ? await this.c001Email.completePaidOperation(operation, order, completedAt)
         : null;
-      const updated = qaCompletion ?? await this.prisma.checkoutOperation.update({
+      const updated = emailCompletion ?? await this.prisma.checkoutOperation.update({
         where: { id: operation.id },
         data: {
           state: CheckoutOperationState.SUCCEEDED,
           externalOrderId: order.pedidoId,
           failureCode: null,
           completedAt,
+          confirmationEmailEncrypted: null,
         },
       });
       return {
@@ -676,6 +683,7 @@ export class CheckoutService {
           externalOrderId: null,
           failureCode: order.failureCode ?? 'PAGO_NO_COMPLETADO',
           completedAt: this.completionTime(operation.createdAt),
+          confirmationEmailEncrypted: null,
         },
       });
       return {
