@@ -32,6 +32,8 @@ jobs:
       - name: Validate OpenAPI contracts
         run: npm run docs:validate
       - run: npm test
+      - name: Verify Render deployment orchestration with HTTP doubles
+        run: node --test scripts/deploy-render-production.test.mjs
       - name: Verify generated OpenAPI
         run: |
           npm run docs:openapi
