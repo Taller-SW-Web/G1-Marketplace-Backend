@@ -6,6 +6,7 @@ import request from 'supertest';
 import { SANDBOX_AUDIENCE, SANDBOX_ISSUER, SANDBOX_CUSTOMERS } from '../src/identity/sandbox-token';
 import { OrdersController } from '../src/orders/orders.controller';
 import { OrdersService } from '../src/orders/orders.service';
+import { ReorderService } from '../src/orders/reorder.service';
 import { AuthGuard } from '../src/security/auth.guard';
 
 const secret = 'f028-qa-synthetic-secret-key-only-for-local-tests';
@@ -44,6 +45,7 @@ describe('F-028 local security: verified subject, owner isolation and cache cont
         AuthGuard,
         { provide: ConfigService, useValue: config },
         { provide: OrdersService, useValue: { listMyOrders, getOrderForCustomer: jest.fn(), getMyOrderTracking: jest.fn() } },
+        { provide: ReorderService, useValue: { reorder: jest.fn() } },
       ],
     }).compile();
 

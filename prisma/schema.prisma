@@ -90,6 +90,7 @@ model Cart {
   mergedCarts          Cart[]                    @relation("CartMerge")
   items                CartItem[]
   checkoutOperations   CheckoutOperation[]
+  reorderOperations    CartReorderOperation[]
 
   @@index([mergedIntoCartId], map: "carts_merged_into_cart_idx")
   // Partial active-cart unique indexes are defined in 0_init/migration.sql;
@@ -117,6 +118,22 @@ model CartItem {
   @@index([productId], map: "cart_items_product_id_idx")
   @@index([variantId], map: "cart_items_variant_id_idx")
   @@map("cart_items")
+}
+
+model CartReorderOperation {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  externalOrderId String   @map("external_order_id") @db.VarChar(100)
+  customerId      String   @map("customer_id") @db.Uuid
+  idempotencyKey  String   @map("idempotency_key") @db.VarChar(36)
+  cartId          String   @map("cart_id") @db.Uuid
+  result          Json     @db.JsonB
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([customerId, externalOrderId, idempotencyKey], map: "cart_reorder_operations_request_uk")
+  @@index([customerId, createdAt(sort: Desc)], map: "cart_reorder_operations_customer_created_idx")
+  @@map("cart_reorder_operations")
 }
 
 model WishlistItem {
