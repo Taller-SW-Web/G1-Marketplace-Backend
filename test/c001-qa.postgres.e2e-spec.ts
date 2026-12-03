@@ -1,4 +1,4 @@
-import { CheckoutOperationState, NotificationDeliveryState, NotificationDeliveryType } from '@prisma/client';
+import { CheckoutOperationState, NotificationDeliveryState, NotificationDeliveryType, Prisma } from '@prisma/client';
 import { CheckoutService } from '../src/checkout/checkout.service';
 import type { SalesOrder } from '../src/checkout/checkout.types';
 import type { MarketplaceGateway } from '../src/checkout/external/marketplace.gateway';
@@ -128,7 +128,7 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
         eventKey: 'c001:PED-2026-00002',
         recipientEmailEncrypted: Buffer.from('invalid-ciphertext'),
         payloadVersion: C001_DELIVERY_VERSION,
-        confirmationSnapshot: null,
+        confirmationSnapshot: Prisma.DbNull,
         createdAt: new Date(Date.now() - 60_000),
       },
     });
