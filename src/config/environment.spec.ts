@@ -19,7 +19,26 @@ describe('Environment boundaries', () => {
          CHECKOUT_SALES_SOURCE: 'mock', CHECKOUT_G6_SOURCE: 'mock', CHECKOUT_G6_INTEGRATION_APPROVED: 'false',
          CHECKOUT_COMMERCE_SOURCE: 'mock',
         CHECKOUT_G6_PRICE_APPROVED: 'false', CHECKOUT_G6_QUANTITY_APPROVED: 'false',
-        G5_SALES_INTEGRATION_APPROVED: 'false', G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: 'false', CATALOG_CACHE_TTL_MS: 0 });
+         G5_SALES_INTEGRATION_APPROVED: 'false', G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: 'false', CATALOG_CACHE_TTL_MS: 0,
+         REORDER_ENABLED: false, REORDER_SOURCE: 'mock', REORDER_G6_INTEGRATION_APPROVED: 'false' });
+  });
+  it('requires independent F-031 gates, G5 ownership and the pinned G6 grant for REAL recompra', () => {
+    const realReorder = {
+      ...base, NODE_ENV: 'development', USE_MOCKS: 'false', AUTH_ENABLED: 'true',
+      G7_API_URL: 'https://g7.example.test/api/v1', G1_WEB_ORIGIN: 'https://g1.example.test',
+      AUTH_SESSION_KEY: Buffer.alloc(32, 7).toString('base64'),
+      ORDERS_SOURCE: 'real', G5_SALES_INTEGRATION_APPROVED: 'true', VENTAS_BASE_URL: 'https://g5.example.test',
+      REORDER_ENABLED: 'true', REORDER_SOURCE: 'g6', REORDER_G6_INTEGRATION_APPROVED: 'true',
+      REORDER_G6_PRICE_APPROVED: 'true', REORDER_G6_QUANTITY_APPROVED: 'true',
+      REORDER_G6_CONTRACT_VERSION: '0.7.0-rc.3', REORDER_G6_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
+      PRODUCTOS_BASE_URL: 'https://g6.example.test', G7_TOKEN_URL: 'https://g7.example.test/api/v1/auth/token',
+      PRODUCTOS_CLIENT_SECRET: 'synthetic-reorder-client-secret-only', WISHLIST_COMMERCE_AUTH_MODE: 'client-credentials',
+    };
+    expect(validateEnvironment(realReorder)).toMatchObject({ REORDER_SOURCE: 'g6', REORDER_ENABLED: true });
+    expect(() => validateEnvironment({ ...realReorder, REORDER_G6_QUANTITY_APPROVED: 'false',
+      CHECKOUT_G6_INTEGRATION_APPROVED: 'true', CHECKOUT_G6_PRICE_APPROVED: 'true', CHECKOUT_G6_QUANTITY_APPROVED: 'true' }))
+      .toThrow(/separate F-031 approvals/u);
+    expect(() => validateEnvironment({ ...realReorder, REORDER_G6_CONTRACT_BLOB: 'wrong' })).toThrow(/pinned/u);
   });
   it('keeps G5/inbox as the default tracking source and gates G2 selection', () => {
     expect(validateEnvironment(base)).toMatchObject({
