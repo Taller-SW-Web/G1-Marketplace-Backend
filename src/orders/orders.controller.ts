@@ -1,9 +1,16 @@
 import {
   Controller,
+  BadRequestException,
+  ForbiddenException,
   HttpException,
   UnauthorizedException,
+  NotFoundException,
+  Body,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
+  Post,
   Query,
   Res,
   Req,
@@ -12,6 +19,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { parseOrdersQuery } from './dto/orders-query.dto';
 import { OrdersService } from './orders.service';
+import { ReorderService } from './reorder.service';
 import { AuthGuard } from '../security/auth.guard';
 import { AuthenticatedRequest } from '../security/auth.types';
 
@@ -29,6 +37,7 @@ export class OrdersController {
   constructor(
     private readonly orders: OrdersService,
     private readonly config: ConfigService,
+    private readonly reorders: ReorderService,
   ) {}
 
   @Get('me')
@@ -64,6 +73,9 @@ export class OrdersController {
       return await this.orders.getOrderForCustomer(customerId, orderId, token);
     } catch (error) {
       this.setRetryAfter(response, error);
+      if (error instanceof ForbiddenException || error instanceof NotFoundException) {
+        throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
+      }
       throw error;
     }
   }
@@ -86,6 +98,30 @@ export class OrdersController {
       this.setRetryAfter(response, error);
       throw error;
     }
+  }
+
+  @Post(':orderId/reorder')
+  @HttpCode(HttpStatus.OK)
+  async reorder(
+    @Req() request: AuthenticatedRequest,
+    @Param('orderId') orderId: string,
+    @Body() body: unknown,
+  ) {
+    const { customerId, token } = this.buyerSession(request);
+    if (!/^[A-Za-z0-9-]{1,100}$/.test(orderId)) {
+      throw new BadRequestException({ error: { code: 'INVALID_ORDER_ID' } });
+    }
+    if (body !== undefined && (typeof body !== 'object' || body === null || Array.isArray(body)
+      || Object.keys(body).length !== 0)) {
+      throw new BadRequestException({ error: { code: 'EMPTY_BODY_REQUIRED' } });
+    }
+    const rawKey = request.headers['idempotency-key'];
+    const idempotencyKey = Array.isArray(rawKey) ? rawKey[0] : rawKey;
+    if (typeof idempotencyKey !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) {
+      throw new BadRequestException({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' } });
+    }
+    return this.reorders.reorder(customerId, orderId, idempotencyKey, token);
   }
 
   private buyerSession(request: AuthenticatedRequest): { customerId: string; token: string } {

@@ -92,7 +92,7 @@ Se consultaron las protecciones clásicas de `main`, las reglas efectivas de `de
 
 ### Evidencia adicional pendiente
 
-Confirmar el orden de aprobación y los checks con el revisor independiente. Las referencias a PRs de las secciones anteriores documentan checks requeridos y estado `BLOCKED` mientras CI estaba en curso, en PRs en borrador. Para aislar el bloqueo por CI, falta registrar una PR lista para revisión con aprobaciones suficientes y al menos un check obligatorio pendiente o fallido. También queda incorporar las capturas de la configuración que pide la issue.
+Quedan pendientes la revisión independiente de la prueba de bloqueo que se documenta a continuación, las capturas de configuración indicadas al final y la corrida de producción de Frontend.
 
 ---
 
@@ -106,4 +106,18 @@ GitHub reportó `isDraft: false` y `mergeStateStatus: BLOCKED` para Backend PR #
 
 OSV detectó `GHSA-ghv9-86vm-4v8m` en `cross-spawn` 7.0.6, dependencia transitiva de Jest. La actualización del lockfile a `7.1.2` se presentó por separado. [Corrección en Backend PR #458](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/458)
 
-Queda pendiente la prueba de Frontend desde `main` con espera de aprobación y el SHA publicado en Vercel. El workflow está en revisión. También queda adjuntar las capturas de la protección clásica de `main` y los entornos `production` para los dos repositorios. La API permitió verificar su configuración en el corte anterior. [Frontend PR #196](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/196)
+### Un check obligatorio como único bloqueo del merge
+
+El 1 de diciembre de 2026 se relanzó únicamente el job obligatorio `backend (24)` de Backend #459 hacia `develop`. La PR estaba lista para revisión, con las aprobaciones de Saire y Andrés, sin conflictos y con el mismo SHA `6f0425959f191bed2a18faba0c22d61b79c6bd4e` en las tres consultas. [PR #459](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/459) · [Job relanzado](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926733/job/142973506422)
+
+| Hora UTC | `backend (24)` | Otros checks obligatorios | Revisiones | Estado de merge |
+|---|---|---|---|---|
+| 20:37:30 | `SUCCESS` | 6 de 6 en `SUCCESS` | `APPROVED` | `CLEAN` |
+| 20:37:39 | `IN_PROGRESS` | 6 de 6 en `SUCCESS` | `APPROVED` | `BLOCKED` |
+| 20:40:40 | `SUCCESS` | 6 de 6 en `SUCCESS` | `APPROVED` | `CLEAN` |
+
+GitHub volvió a habilitar el merge cuando terminó el check y registró la fusión a las 20:40:44 UTC. Las tres consultas incluyen el estado de cada check requerido y su enlace. [Registro JSON](capturas-gobierno/be288-check-unico-pr459.json) · [Commit de merge](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/3d9f7deb728d19b585c2ead0c9adcaa17327e848)
+
+### Evidencia pendiente de configuración y Frontend
+
+Queda pendiente la prueba de Frontend desde `main` con espera de aprobación y el SHA publicado en Vercel. Andrés aprobó el workflow de Frontend #196. Falta confirmar el destino del hook y si existe un despliegue automático de producción en paralelo antes de ejecutar la prueba. También queda adjuntar las capturas de la protección clásica de `main` y los entornos `production` para los dos repositorios. La API permitió verificar su configuración en el corte anterior. [Frontend PR #196](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/196)

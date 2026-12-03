@@ -77,19 +77,21 @@ describe('SecurityUserReactionService', () => {
     }));
   });
 
-  it('handles usuario.eliminado and usuario.roles_cambiados atomically', async () => {
-    const service = new SecurityUserReactionService(prisma, inbox);
+  it.each(['usuario.desactivado', 'usuario.eliminado'] as const)(
+    'handles %s and usuario.roles_cambiados atomically', async (deactivationEvent) => {
+      const service = new SecurityUserReactionService(prisma, inbox);
 
-    await service.handleEvent(makeEvent('usuario.eliminado'));
-    expect(tx.securityUserState.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
-      create: expect.objectContaining({ status: 'DEACTIVATED' }),
-    }));
+      await service.handleEvent(makeEvent(deactivationEvent));
+      expect(tx.securityUserState.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
+        create: expect.objectContaining({ status: 'DEACTIVATED' }),
+      }));
 
-    await service.handleEvent(makeEvent('usuario.roles_cambiados'));
-    expect(tx.securityUserState.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
-      create: expect.objectContaining({ status: 'ROLE_CHANGED' }),
-    }));
-  });
+      await service.handleEvent(makeEvent('usuario.roles_cambiados'));
+      expect(tx.securityUserState.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
+        create: expect.objectContaining({ status: 'ROLE_CHANGED' }),
+      }));
+    },
+  );
 
   it('skips side effects on duplicate events (idempotency)', async () => {
     (inbox.recordWithClient as jest.Mock).mockResolvedValue('duplicate');
