@@ -130,6 +130,25 @@ test.each([
   await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
 });
 
+test('F-015 explicit catalog and recommendations scopes still require the api-productos audience', async () => {
+  const scopes = [SERVICE_SCOPE, 'recomendaciones:leer'];
+  const validToken = catalogTestJwt({ scope: scopes.join(' ') });
+  let form: URLSearchParams | undefined;
+  const provider = makeTokenProvider(async (_url, options) => {
+    form = new URLSearchParams(String(options.body));
+    return Response.json({ accessToken: validToken, tokenType: 'Bearer', expiresIn: 3600, scopes });
+  }, undefined, scopes);
+
+  await expect(provider.getAccessToken()).resolves.toBe(validToken);
+  expect(form?.get('scope')).toBe('catalogo:leer recomendaciones:leer');
+
+  const wrongAudience = makeTokenProvider(async () => Response.json({
+    accessToken: catalogTestJwt({ aud: 'api-ventas', scope: scopes.join(' ') }),
+    tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+  await expect(wrongAudience.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
 test('uses one in-flight token request for concurrent callers', async () => {
   let resolveResponse!: (response: Response) => void;
   const responsePromise = new Promise<Response>((resolve) => { resolveResponse = resolve; });
