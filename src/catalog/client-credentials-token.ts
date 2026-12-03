@@ -40,20 +40,32 @@ function unavailable(diagnostic: string): CatalogError {
   return new CatalogError('CATALOG_UNAVAILABLE', 503, diagnostic);
 }
 
-function hasCatalogGrant(token: string): boolean {
+function hasRequiredGrant(token: string, requiredScopes: readonly string[], allowScopesClaim: boolean): boolean {
   const parts = token.split('.');
   if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/u.test(part))) return false;
   try {
     // Consistency check on the HTTPS issuer response. G6 validates the JWT signature.
     const claims: unknown = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
     if (!isRecord(claims)) return false;
+    if (claims.sub !== SERVICE_CLIENT_ID || claims.tipo !== 'servicio') return false;
     const { aud } = claims;
     const audienceMatches = aud === CATALOG_AUDIENCE ||
       (Array.isArray(aud) && aud.every(value => typeof value === 'string') && aud.includes(CATALOG_AUDIENCE));
-    const hasScope = (value: unknown) => typeof value === 'string'
-      ? value.split(/\s+/u).includes(SERVICE_SCOPE)
-      : Array.isArray(value) && value.every(scope => typeof scope === 'string') && value.includes(SERVICE_SCOPE);
-    return audienceMatches && (hasScope(claims.scope) || hasScope(claims.scopes));
+    if (!audienceMatches) return false;
+
+    const grantedScopes = new Set<string>();
+    // G6 commerce validates the standard textual `scope` claim. Catalog's
+    // issuer-derived grant keeps compatibility with its existing `scopes` form.
+    if (!allowScopesClaim && typeof claims.scope !== 'string') return false;
+    const scopeClaims = allowScopesClaim ? [claims.scope, claims.scopes] : [claims.scope];
+    for (const value of scopeClaims) {
+      if (typeof value === 'string') {
+        value.split(/\s+/u).filter(Boolean).forEach(scope => grantedScopes.add(scope));
+      } else if (allowScopesClaim && Array.isArray(value) && value.every(scope => typeof scope === 'string')) {
+        value.forEach(scope => grantedScopes.add(scope));
+      }
+    }
+    return requiredScopes.every(scope => grantedScopes.has(scope));
   } catch {
     return false;
   }
@@ -68,7 +80,8 @@ function parseTokenResponse(value: unknown, requiredScopes: readonly string[], c
     !/^[\x21-\x7e]+$/.test(accessToken) || tokenType !== 'Bearer' ||
     typeof expiresIn !== 'number' || !Number.isSafeInteger(expiresIn) || expiresIn <= 0 ||
     !Array.isArray(scopes) || !scopes.every((scope) => typeof scope === 'string') ||
-    !requiredScopes.every((scope) => scopes.includes(scope)) || (catalogGrant && !hasCatalogGrant(accessToken))
+    !requiredScopes.every((scope) => scopes.includes(scope)) ||
+    !hasRequiredGrant(accessToken, requiredScopes, catalogGrant)
   ) throw unavailable('G7_TOKEN_INVALID_RESPONSE');
 
   return { accessToken, tokenType, expiresIn, scopes };

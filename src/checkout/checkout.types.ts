@@ -21,6 +21,7 @@ export interface QuoteLine {
   productId?: string;
   description?: string;
   unitPrice?: Money;
+  availability?: 'AVAILABLE' | 'STOCK_LOW' | 'OUT_OF_STOCK' | 'UNDETERMINED';
 }
 
 export interface CheckoutQuote {
@@ -33,8 +34,15 @@ export interface CheckoutQuote {
   lines: QuoteLine[];
   addressId: string;
   cartVersion: number;
+  sources?: {
+    pricing: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
+    shipping: 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+    benefits: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+    inventoryRevalidation: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
+  };
+  couponValidation?: { valid: boolean; reason?: string };
   selectedBenefit?: {
-    type: 'COUPON';
+    type: 'COUPON' | 'PROMOTION';
     id: string;
     discount: Money;
     code?: string;
@@ -65,6 +73,7 @@ export interface CheckoutOperationView {
   total?: Money;
   createdAt?: string;
   revalidatedAt?: string;
+  revalidationSource?: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   failureCode?: string;
   recoveryRequired?: boolean;
 }

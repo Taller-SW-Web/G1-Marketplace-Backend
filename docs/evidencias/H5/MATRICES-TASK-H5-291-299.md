@@ -20,7 +20,7 @@
 | G6 `GET /categorias` y `GET /productos` (catálogo y búsqueda) | LOCAL | LOCAL | LOCAL: entrada 400 y proveedores 401/403 mapeados a 503 | LOCAL: búsqueda | LOCAL: 503 | N/A | LOCAL: rechazo técnico de proveedor, no autorización REAL | `test/catalog-g6-contract.e2e-spec.ts`; `test/catalog.e2e-spec.ts`. Solo simulador HTTP local. |
 | G6 `GET /productos/por-slug/{slug}` (detalle) | LOCAL | N/A | LOCAL: 404 proveedor→404, payload inválido→502, slug inválido→400 | LOCAL: timeout proveedor→504 | LOCAL: 401 proveedor→503; 403 no cubierto para detalle | N/A | 401 es respuesta de proveedor ensayada, no validación REAL de scopes | `test/catalog-public-detail.e2e-spec.ts`; servidor HTTP efímero. No se ensaya `/productos/{productoId}`. |
 | G6 `GET /productos/{productoId}` | PIN | N/A | PIN: códigos declarados; no se envía request | NOT-COVERED | PIN: 500/503 declarados | N/A | PIN: 401/403 declarados; scope sin registrar | `test/g6-pinned-openapi.spec.ts`; no existe consumidor G1 de esta ruta en el adaptador auditado. |
-| G6 `GET /precios/skus/{sku}` (precio) | PIN + LOCAL | N/A | PIN + LOCAL: mapeos y fallos en doble HTTP | LOCAL: timeout sintético | LOCAL: error sintético | N/A | LOCAL: 401/403 sintéticos, no grants | `src/catalog/g6-commerce.adapter.spec.ts` en `G1-Marketplace-Backend-h5-g6-adapters` (PR #358); `npm run test:g6:commerce-adapter:offline` (10/10). Adapter no conectado; F-012 REAL sigue bloqueada. |
+| G6 `GET /precios/skus/{sku}` (precio) | PIN + LOCAL | N/A | PIN + LOCAL: mapeos y fallos en doble HTTP | LOCAL: timeout sintético | LOCAL: error sintético | N/A | LOCAL: 401/403 sintéticos, no grants | `src/catalog/g6-commerce.adapter.spec.ts` en `G1-Marketplace-Backend-h5-g6-adapters` (PR #358); `npm run test:unit -- --runTestsByPath src/catalog/g6-commerce.adapter.spec.ts src/catalog/g6-availability.mapper.spec.ts` (10/10). Adapter no conectado; F-012 REAL sigue bloqueada. |
 | G6 `GET /inventario/disponibilidad/comercial` | PIN + LOCAL | N/A | PIN + LOCAL: mapeos y fallos en doble HTTP | LOCAL: timeout sintético | LOCAL: error sintético | N/A | LOCAL: 401/403 sintéticos, no grants | Mismo test offline (10/10), PR #358. Operación provisional; adapter no conectado y no acredita disponibilidad REAL de F-014. |
 | G7 `POST /auth/registro` | LOCAL | N/A | LOCAL: 409/422 de ejemplos Prism | NOT-COVERED | PIN/NOT-COVERED | LOCAL: 409 de contrato | N/A | `node --test test/g7-prism-contract.test.mjs`; ejemplos Prism, no estado de G7. |
 | G7 `POST /auth/login` | LOCAL | N/A | LOCAL: 401 Prism | NOT-COVERED | PIN/NOT-COVERED | LOCAL: 401; 403 N/A | N/A | Misma suite Prism; no usa credenciales reales. |
@@ -93,6 +93,8 @@ Los comandos son recetas para reproducir pruebas locales, no identificadores de 
 
 ### Correlación y criterio de run
 
+- #291 y #299 permanecen abiertas hasta registrar los runs de integración y trazabilidad pendientes.
+
 - El middleware `src/http/request-id.middleware.ts` conserva un `X-Request-Id` seguro o genera UUID y lo devuelve. Algunas suites comprueban además la cabecera y el paso `X-Correlation-Id` hacia el doble G6.
 - `src/http/access-log.middleware.ts`, montado globalmente después del middleware de request-id, emite `http_access` al terminar cada respuesta con `requestId`, método, plantilla estática de ruta, status y duración. No registra URL cruda, query, cabeceras ni cuerpos. Las pruebas unitarias cubren plantilla, fallback, status y datos sensibles; `test/health.e2e-spec.ts` captura el evento desde `configureApp` para `/live` (200) y una ruta inexistente (404) con Supertest en proceso local. Es una comprobación `LOCAL` del logger, no un run de feature de negocio ni evidencia REAL.
 - Esta instrumentación no crea runs para rutas no ejecutadas: F-029, F-030–F-034, F-039 y F-040 conservan sus estados GAP/BLOCKED. F-035 conserva una prueba LOCAL, pero la entrega REAL sigue BLOCKED. La trazabilidad completa F↔test↔run de #299 permanece parcial hasta registrar runs identificables para cada feature operativa y mantener explícitas las no cubiertas.
@@ -101,8 +103,33 @@ Los comandos son recetas para reproducir pruebas locales, no identificadores de 
 
 ## Actualización del corte 24/11/2026
 
-- Suites repetidas offline: `npm run test:h5-matrices` **2/2**; `npm run test:h5-k6:static` **4/4**; `npm run test:apim-policy` **6/6**; G6 pinned **6/6**; adaptadores G6 de precio/disponibilidad **10/10**; provider G5 M1 **5/5**, provider de historial **3/3**; receptor webhook **9/9**. Typechecks de los worktrees G5/G6/webhook pasan. Son verificaciones separadas con snapshots o dobles locales, no un run REAL conjunto.
+- Suites repetidas offline: `node --test scripts/h5-matrices.test.mjs` **2/2**; `node --test scripts/performance/k6/k6-static.test.mjs` **4/4** en la rama del PR #356; `npm run test:apim-policy` **6/6**; G6 pinned **6/6**; adaptadores G6 de precio/disponibilidad **10/10**; provider G5 M1 **5/5**, provider de historial **3/3**; receptor webhook **9/9**. Typechecks de los worktrees G5/G6/webhook pasan. Son verificaciones separadas con snapshots o dobles locales, no un run REAL conjunto.
 - APIM: sigue pendiente decisión de header público `X-Request-Id` (BFF) frente a `X-Correlation-Id` (policy APIM/interfaz interna G1→G6). No se cambió el contrato, no se inventó alias y no se activó caché (`no-store`/TTL 0).
 - RabbitMQ: análisis offline de `docs/checklists/H5-ASYNC-002-BLOQUEADO.md` confirma contrato borrador sin aceptación Marketplace, acuerdo de broker ausente y política de ack/retry/DLQ/idempotencia sin cerrar. No se añadieron dependencias, consumidor ni fixtures de tráfico.
 - #301/#302: el test estático valida sintaxis, guardas loopback/IP literal, modo MOCK/opt-in, endpoints de lectura y umbrales p95 <800 ms / error <1%; no se ejecutó perfil k6. #306 requiere runner, entorno y ventana autorizados.
 - #149: ocho capturas locales V-011–V-014 desktop/móvil documentadas en el worktree frontend; fixtures, sin backend/cobro. No alteran los estados REAL de las matrices.
+
+## Cotejo de integraciones del 02/12/2026
+
+| Issue | Operación y resultado observado | Entorno y referencia | Pendiente |
+|---|---|---|---|
+| [#298](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/298) | Los cuatro módulos permanecen **SIN EJECUTAR** en Actions. El runner se comprobó localmente, incluido el caso sin respuestas HTTP, que ahora conserva el reporte y devuelve exit 1. | Workflow activo en `main`, corte `79f7d50`. [Workflow y corridas](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/workflows/real-sandbox-integration.yml) · [Corte #471](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/471) | Confirmar casos, rutas, entornos y provisionamiento autorizado del runner por módulo. Un health o un rechazo sin JWT acreditan esos casos. Para una operación de negocio, registrar su resultado propio. |
+| [#316](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/316) | Se cotejaron los nombres publicados por G7 y la cobertura local de `usuario.bloqueado`, `usuario.desactivado` y `usuario.roles_cambiados`. La prueba del servicio también conserva cobertura del alias anterior. | [Contrato de nombres confirmado por G7](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/316#issuecomment-7230871151) · [Implementación #389](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/389) | En QA, enlazar publicación, consumo, estado de sesión y efectos en carrito/favoritos según el evento. Comparar la cuenta intervenida con una cuenta de control y registrar el SHA desplegado. |
+| [#320](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/320) | El receptor de Marketplace registró **503 → 200 y una fila** para el mismo evento de despacho. El duplicado explícito tiene cobertura local del receptor. | Evidencia de G1 en Render, deploy QA `dep-dc4sctl6e07s738fl4ag`, 27/11/2026. [Informe #435](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/blob/e906e064462ae2520f2b95f737537f905d787f3f/docs/evidencias/H5/informe-po-392-27nov.md#32-reintento-idempotente-del-webhook-de-ventas) | Vincular Despacho, Ventas y Marketplace con la identidad del evento y el mapeo por intento. Adjuntar resultado de un duplicado explícito en el entorno acordado y constatar que deja un solo efecto. |
+
+La traza de #320 corresponde al pedido de prueba `PED-2026-90013` y al evento `bd6997af-7e55-4211-a422-ded2f49b307a`. Cada intento tiene un identificador de correlación distinto en Marketplace. Se conservan los dos para que Ventas y Despacho puedan cotejarlos.
+
+| Hora UTC | HTTP del receptor | Correlación registrada por Marketplace |
+|---|---:|---|
+| 18:13:17.856 | 503 | `5580e7a6-1d31-447d-8aa0-205d354b84c0` |
+| 18:13:23.317 | 200 | `46afff8f-c550-426b-ba61-532791c2d9fd` |
+
+La evidencia de #320 se puede vincular a [Frontend #103](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/103) cuando se observe el resultado del mismo evento en la interfaz. La recepción del correo F-035 y la prueba de F-034 de [Frontend #102](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/102) requieren evidencia del transporte correspondiente. #291 sigue abierta hasta incorporar los casos pendientes por operación, entorno y SHA.
+
+Pruebas de Backend ejecutadas sobre la base `b77b757` más los cambios de este corte.
+
+- Runner de #298 y estructura de la matriz, **8/8**. `node --test scripts/verify-real-sandboxes.test.mjs scripts/h5-matrices.test.mjs`.
+- Eventos de #316, **31/31**. `npm run test:unit -- --runTestsByPath src/security-events/security-user-event.spec.ts src/security-events/security-user-reaction.service.spec.ts src/security-events/security-user-event-recovery.spec.ts`.
+- Receptor HTTP de #320, **2/2**. `npm run test:e2e -- --runTestsByPath test/shipment-webhook-correlation.e2e-spec.ts`.
+
+Las tres ejecuciones son locales. Usaron fixtures o dobles y no contactaron a los proveedores.

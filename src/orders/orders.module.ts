@@ -9,15 +9,22 @@ import { G5OrdersProvider } from './providers/g5-orders.provider';
 import { AuthGuard } from '../security/auth.guard';
 import { G7IntegrationModule } from '../auth/g7-integration.module';
 import { PrismaModule } from '../prisma/prisma.module';
+import { CartModule } from '../cart/cart.module';
+import { ReorderService } from './reorder.service';
+import { MockReorderCommerceProvider } from './providers/mock-reorder-commerce.provider';
+import { REORDER_COMMERCE_PROVIDER } from './reorder.types';
 
 @Module({
-  imports: [G7IntegrationModule, HttpModule, PrismaModule],
+  imports: [G7IntegrationModule, HttpModule, PrismaModule, CartModule],
   controllers: [OrdersController],
   providers: [
     OrdersService,
+    ReorderService,
+    MockReorderCommerceProvider,
     MockOrdersProvider,
     G5OrdersProvider,
     AuthGuard,
+    { provide: REORDER_COMMERCE_PROVIDER, useExisting: MockReorderCommerceProvider },
     {
       provide: ORDERS_PROVIDER,
       inject: [ConfigService, MockOrdersProvider, G5OrdersProvider],
