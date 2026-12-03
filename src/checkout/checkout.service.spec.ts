@@ -259,6 +259,25 @@ describe('CheckoutService', () => {
     expect(quotes.get(customerId, 'Q-DISCOUNTED')).toBe(discountedQuote);
   });
 
+  it('returns coupon rejection details while retaining a valid automatic promotion', async () => {
+    quotes.replace(customerId, quote);
+    const automaticPromotionQuote = {
+      ...quote,
+      quoteId: 'Q-AUTO-PROMO',
+      discount: { amount: 5, currency: 'PEN' },
+      total: { amount: 350, currency: 'PEN' },
+      selectedBenefit: { type: 'PROMOTION' as const, id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
+      couponValidation: { valid: false, reason: 'COUPON_NOT_APPLICABLE' },
+    };
+    gateway.applyBenefit.mockResolvedValue(automaticPromotionQuote);
+
+    const result = await service.applyBenefit(customerId, { quoteId: 'Q-1', couponCode: 'BADCODE' });
+
+    expect(result).toBe(automaticPromotionQuote);
+    expect(result.couponValidation).toEqual({ valid: false, reason: 'COUPON_NOT_APPLICABLE' });
+    expect(result.selectedBenefit?.type).toBe('PROMOTION');
+  });
+
   it('preserves the active quote when a coupon is rejected by the benefits provider', async () => {
     quotes.replace(customerId, quote);
     gateway.applyBenefit.mockRejectedValue(new ProviderError(422, 'COUPON_NOT_APPLICABLE'));
@@ -764,6 +783,48 @@ describe('CheckoutService', () => {
       '66666666-6666-4666-8666-666666666666',
     );
     expect(JSON.stringify(persistedOrderRequest)).not.toContain('ana@example.test');
+  });
+
+  it('keeps an automatic promotion through prepared-context validation and submits its discount to G5', async () => {
+    const operation = {
+      ...baseOperation(),
+      preparedTotalAmount: 89.9,
+      preparedLines: [{ sku: 'SKU-1', quantity: 1, productId: 'PROD-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 79.9, currency: 'PEN' },
+        discount: { amount: 5, currency: 'PEN' },
+        shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
+        selectedBenefit: { type: 'PROMOTION', id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
+      },
+    };
+    prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) => where.id ? operation : null);
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ where, data }) => {
+      if (!where.id) return { count: 0 };
+      Object.assign(operation, data);
+      return { count: 1 };
+    });
+    prisma.checkoutOperation.update.mockImplementation(async ({ data }) => { Object.assign(operation, data); return operation; });
+    gateway.usesG5Sales.mockReturnValue(true);
+    const order = { pedidoId: 'PED-2026-00011', estado: 'PAGADO' as const,
+      total: { amount: 89.9, currency: 'PEN' as const }, createdAt: new Date().toISOString() };
+    gateway.createOrder.mockResolvedValue(order);
+    gateway.getOrder.mockResolvedValue(order);
+
+    const result = await service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'SIMULADO',
+    }, '66666666-6666-4666-8666-666666666666');
+
+    expect(result.status).toBe(200);
+    expect(gateway.createOrder).toHaveBeenCalledWith(expect.objectContaining({
+      paymentMethod: 'SIMULADO',
+      total: { amount: 89.9, currency: 'PEN' },
+      quote: expect.objectContaining({ quoteSnapshot: expect.objectContaining({
+        discount: { amount: 5, currency: 'PEN' },
+        selectedBenefit: { type: 'PROMOTION', id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
+      }) }),
+    }));
   });
 
   it('passes the remaining total budget to Sales creation and keeps the old call shape when no budget is set', async () => {
