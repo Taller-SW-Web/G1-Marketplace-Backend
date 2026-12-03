@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   ListOrdersQuery,
@@ -10,6 +10,7 @@ import {
 import { MOCK_CUSTOMER_IDS } from './fixtures/orders.fixture';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseShipmentStatusUpdatedEvent } from '../webhooks/ventas/shipment-event';
+import { G2TrackingProvider } from './providers/g2-tracking.provider';
 
 @Injectable()
 export class OrdersService {
@@ -17,6 +18,7 @@ export class OrdersService {
     private readonly config: ConfigService,
     @Inject(ORDERS_PROVIDER) private readonly provider: OrdersProvider,
     private readonly prisma: PrismaService,
+    @Optional() private readonly g2Tracking?: G2TrackingProvider,
   ) {}
 
   async listMyOrders(
@@ -88,6 +90,19 @@ export class OrdersService {
     const summary = await this.getOrderForCustomer(customerId, orderId, accessToken);
     if (summary.orderId !== orderId) {
       throw new NotFoundException({ error: { code: 'ORDER_NOT_FOUND' } });
+    }
+
+    // Ownership remains verified by G5 before the independent dispatch read.
+    // G2 is explicitly selected; a failure never falls back to the local inbox.
+    const trackingSource = this.config.get<string>('ORDERS_TRACKING_SOURCE', 'g5-inbox');
+    if (trackingSource === 'g2') {
+      if (!this.g2Tracking) {
+        throw new ServiceUnavailableException({ error: { code: 'TRACKING_UNAVAILABLE' } });
+      }
+      return this.g2Tracking.getTracking(orderId);
+    }
+    if (trackingSource !== 'g5-inbox') {
+      throw new ServiceUnavailableException({ error: { code: 'TRACKING_UNAVAILABLE' } });
     }
 
     let state = summary.state;
