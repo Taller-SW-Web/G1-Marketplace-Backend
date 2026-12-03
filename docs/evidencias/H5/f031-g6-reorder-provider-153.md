@@ -15,9 +15,9 @@
 
 ## Verificación de este corte
 
-- `node_modules\.bin\jest.cmd --runInBand --runTestsByPath src/orders/providers/g6-reorder-commerce.provider.spec.ts src/orders/reorder.service.spec.ts src/config/environment.spec.ts src/checkout/external/g6-checkout.provider.spec.ts` — **PENDIENTE en esta sesión**: Jest no inició suites por `ERR_SWC_NATIVE_CACHE` al cargar el binding nativo SWC (0 suites ejecutadas). Las pruebas añadidas usan fixtures; no hicieron llamadas externas.
+- `node_modules\.bin\jest.cmd --runInBand --runTestsByPath src/orders/providers/g6-reorder-commerce.provider.spec.ts src/orders/reorder.service.spec.ts src/orders/reorder-planner.spec.ts src/orders/orders.controller.reorder.spec.ts src/orders/providers/g5-orders-provider.reorder.spec.ts src/config/environment.spec.ts src/checkout/external/g6-checkout.provider.spec.ts` — **PASS**, 7 suites / 71 pruebas. Ejecución LOCAL/MOCK con fixtures; el binding SWC se cargó con `SWC_NATIVE_BINDING_CACHE` ya disponible en la sesión elevada. Sin llamadas a proveedores reales.
 - `npm run typecheck -- --pretty false` — **PASS**.
-- `git diff --check` — **PASS**.
+- `git diff --check origin/develop...HEAD` — **PASS**.
 - No se llamó a G5/G6/G7 reales; no se usaron secretos, Docker ni PostgreSQL.
 
 ## Límites y dependencias externas
