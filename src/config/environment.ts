@@ -5,6 +5,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     'WISHLIST_G6_APPROVED', 'WISHLIST_G6_QUANTITY_APPROVED',
     'CHECKOUT_G6_INTEGRATION_APPROVED', 'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED',
     'CHECKOUT_G6_READONLY_APPROVED',
+    'DESPACHO_INTEGRATION_APPROVED',
     'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED',
   ]) {
     if (!['true', 'false'].includes(String(config[flag] ?? 'false'))) throw new Error(`${flag} must be true or false`);
@@ -151,6 +152,10 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   }
   const checkoutSalesSource = String(config.CHECKOUT_SALES_SOURCE ?? 'mock');
   if (!['mock', 'g5'].includes(checkoutSalesSource)) throw new Error('CHECKOUT_SALES_SOURCE must be mock or g5');
+  const checkoutCommerceSource = String(config.CHECKOUT_COMMERCE_SOURCE ?? 'mock');
+  if (!['mock', 'g6', 'g6-checkout'].includes(checkoutCommerceSource)) {
+    throw new Error('CHECKOUT_COMMERCE_SOURCE must be mock, g6 or g6-checkout');
+  }
   const g5Approved = String(config.G5_SALES_INTEGRATION_APPROVED ?? 'false');
   const g5ProductFallback = String(config.G5_CONTRACT_PRODUCT_FALLBACK_ENABLED ?? 'false');
   if (!['true', 'false'].includes(g5Approved) || !['true', 'false'].includes(g5ProductFallback)) {
@@ -159,7 +164,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   if (g5ProductFallback === 'true' && checkoutSalesSource !== 'g5') {
     throw new Error('G5 contract product fallback requires CHECKOUT_SALES_SOURCE=g5');
   }
-  const g5TestFixture = parseG5CheckoutFixture(config[G5_FIXTURE_ENV]);
+  const g5TestFixture = checkoutCommerceSource === 'g6-checkout' ? undefined : parseG5CheckoutFixture(config[G5_FIXTURE_ENV]);
   if (g5TestFixture && (checkoutSalesSource !== 'g5' || g5ProductFallback === 'true')) {
     throw new Error(`${G5_FIXTURE_ENV} requires G5 checkout without the contract product fallback`);
   }
@@ -179,10 +184,6 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   }
   const checkoutG6Source = String(config.CHECKOUT_G6_SOURCE ?? 'mock');
   if (!['mock', 'real'].includes(checkoutG6Source)) throw new Error('CHECKOUT_G6_SOURCE must be mock or real');
-  const checkoutCommerceSource = String(config.CHECKOUT_COMMERCE_SOURCE ?? 'mock');
-  if (!['mock', 'g6', 'g6-checkout'].includes(checkoutCommerceSource)) {
-    throw new Error('CHECKOUT_COMMERCE_SOURCE must be mock, g6 or g6-checkout');
-  }
   const checkoutG6ReadOnlyApproved = String(config.CHECKOUT_G6_READONLY_APPROVED ?? 'false');
   if (['g6', 'g6-checkout'].includes(checkoutCommerceSource) && (nodeEnv === 'production' || useMocks !== 'true')) {
     if ((checkoutCommerceSource === 'g6' && checkoutG6ReadOnlyApproved !== 'true') ||
@@ -233,13 +234,22 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     if (!['true', 'false'].includes(String(config[flag] ?? 'false'))) throw new Error(`${flag} must be true or false`);
   }
   if (checkoutCommerceSource === 'g6-checkout') {
-    if (checkoutSalesSource !== 'g5' || checkoutG6Source !== 'real' || !g5TestFixture) {
-      throw new Error('G6 checkout requires G5 sales, real G6 price/quantity and an approved checkout fixture');
+    if (checkoutSalesSource !== 'g5' || checkoutG6Source !== 'real') {
+      throw new Error('G6 checkout requires G5 sales and real G6 price/quantity');
     }
     if (config.CATALOG_INTEGRATION_APPROVED !== 'true' ||
         config.PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED !== 'true' ||
-        config.PRODUCTOS_PROMOTIONS_SCOPE_APPROVED !== 'true') {
-      throw new Error('G6 checkout requires explicit promotion integration and scope approval');
+        config.PRODUCTOS_PROMOTIONS_SCOPE_APPROVED !== 'true' || config.DESPACHO_INTEGRATION_APPROVED !== 'true') {
+      throw new Error('G6 checkout requires explicit promotion, shipping integration and scope approvals');
+    }
+    let despachoUrl: URL;
+    try { despachoUrl = new URL(String(config.DESPACHO_BASE_URL ?? '')); }
+    catch { throw new Error('DESPACHO_BASE_URL is required for G6 checkout'); }
+    if (despachoUrl.protocol !== 'https:' || despachoUrl.username || despachoUrl.password || despachoUrl.pathname !== '/' ||
+        despachoUrl.search || despachoUrl.hash) throw new Error('DESPACHO_BASE_URL must be an HTTPS origin');
+    const despachoTimeoutMs = Number(config.DESPACHO_TIMEOUT_MS ?? 5000);
+    if (!Number.isInteger(despachoTimeoutMs) || despachoTimeoutMs < 100 || despachoTimeoutMs > 30000) {
+      throw new Error('DESPACHO_TIMEOUT_MS must be between 100 and 30000');
     }
   }
   if (checkoutG6Source === 'real') {

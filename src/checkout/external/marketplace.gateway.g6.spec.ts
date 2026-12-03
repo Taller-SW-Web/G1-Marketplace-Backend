@@ -2,7 +2,8 @@ import { ConfigService } from '@nestjs/config';
 import { HttpService } from '@nestjs/axios';
 import { G6CheckoutProvider } from './g6-checkout.provider';
 import { MarketplaceGateway } from './marketplace.gateway';
-import { G6_COMMERCE_PIN } from '../../catalog/g6-commerce.adapter';
+import type { ProductPriceResponseDTO } from '../../catalog/product-price.dto';
+import type { ProductAvailabilityResponseDTO } from '../../catalog/product-availability.dto';
 
 describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', () => {
   const customerId = '11111111-1111-4111-8111-111111111111';
@@ -25,11 +26,16 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
       CHECKOUT_SALES_SOURCE: 'g5',
       CHECKOUT_G5_TEST_FIXTURE: JSON.stringify(fixture),
       CHECKOUT_G6_SOURCE: 'real',
+      CHECKOUT_G6_SKU: fixture.sku,
+      CHECKOUT_G6_PRODUCT_ID: fixture.productId,
     });
     price = jest.fn().mockResolvedValue({ amount: 79.9, currency: 'PEN', version: 9 });
     verifyQuantities = jest.fn().mockResolvedValue({ available: true, revalidatedAt: new Date().toISOString() });
     const g6 = { getPrice: price, verifyQuantities } as unknown as G6CheckoutProvider;
-    const config = { get: (key: string, fallback?: unknown) => values[key] ?? fallback } as unknown as ConfigService;
+    const config = {
+      get: (key: string, fallback?: unknown) => values[key] ?? fallback,
+      getOrThrow: (key: string) => { if (values[key] === undefined) throw new Error(`${key} is required`); return values[key]; },
+    } as unknown as ConfigService;
     gateway = new MarketplaceGateway({} as HttpService, config, undefined, g6);
   });
 
@@ -63,35 +69,31 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
     });
   });
 
-  it('keeps full G6 promotions checkout separate from read-only mode and prices coupon from G6', async () => {
-    Object.assign(values, {
-      CHECKOUT_COMMERCE_SOURCE: 'g6-checkout',
-      CATALOG_INTEGRATION_APPROVED: 'true',
-      PRODUCTOS_BASE_URL: 'https://g6.example',
-      PRODUCTOS_AUTH_MODE: 'service-token',
-      PRODUCTOS_SERVICE_TOKEN: 'synthetic-token',
-      PRODUCTOS_TIMEOUT_MS: '1000',
-      PRODUCTOS_COMMERCE_CONTRACT_VERSION: G6_COMMERCE_PIN.version,
-      PRODUCTOS_COMMERCE_CONTRACT_BLOB: G6_COMMERCE_PIN.gitBlob,
-      PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED: 'true',
-      PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'true',
-    });
-    const responses = [
-      { promotion_id: null, original_amount: 79.9, discount_amount: 0, result_amount: 79.9, currency: 'PEN' },
-      { promotion_id: 'ENTRENA5-PROMO', original_amount: 79.9, discount_amount: 3.99, result_amount: 75.91, currency: 'PEN' },
-    ];
-    const fetch = jest.spyOn(global, 'fetch').mockImplementation(async () => Response.json(responses.shift()));
-    try {
-      const quote = await gateway.createQuote(input, customerId);
-      expect(quote.sources).toMatchObject({ benefits: 'G6_REAL', shipping: 'G5_FIXTURE' });
-      expect(gateway.isG6ReadOnlyMode()).toBe(false);
-      const discounted = await gateway.applyBenefit(quote, 'ENTRENA5', customerId);
-      expect(discounted).toMatchObject({ discount: { amount: 3.99 }, total: { amount: 88.41 },
-        selectedBenefit: { code: 'ENTRENA5', id: 'ENTRENA5-PROMO' } });
-      expect(fetch).toHaveBeenCalledTimes(2);
-    } finally {
-      fetch.mockRestore();
-    }
+  it('keeps full G6 checkout separate from read-only and combines real commerce, shipping and promotion quotes', async () => {
+    values.CHECKOUT_COMMERCE_SOURCE = 'g6-checkout';
+    const getPrice = jest.fn().mockResolvedValue({ data: { price: { regularAmount: 79.9, saleAmount: null } } } as ProductPriceResponseDTO);
+    const getAvailability = jest.fn().mockResolvedValue({ data: { availability: 'AVAILABLE', checkedAt: new Date().toISOString() } } as ProductAvailabilityResponseDTO);
+    const shipping = { quote: jest.fn().mockResolvedValue({ amount: 12.5, currency: 'PEN', estimatedDays: 2 }) };
+    const promotions = { evaluateQuote: jest.fn(async (quote, couponCode) => couponCode
+      ? { ...quote, discount: { amount: 3.99, currency: 'PEN' }, total: { amount: 88.41, currency: 'PEN' },
+        selectedBenefit: { type: 'COUPON', id: 'ENTRENA5-PROMO', code: couponCode, discount: { amount: 3.99, currency: 'PEN' } } }
+      : quote) };
+    const privateGateway = gateway as unknown as Record<string, jest.Mock>;
+    privateGateway.g6CommerceAdapter = jest.fn(() => ({ getPrice, getAvailability }));
+    privateGateway.g2ShippingAdapter = jest.fn(() => shipping);
+    privateGateway.g6PromotionsAdapter = jest.fn(() => promotions);
+
+    const quote = await gateway.createQuote(input, customerId);
+    expect(gateway.isG6ReadOnlyMode()).toBe(false);
+    expect(quote).toMatchObject({ subtotal: { amount: 79.9 }, shipping: { amount: 12.5 }, total: { amount: 92.4 },
+      sources: { pricing: 'G6_REAL', shipping: 'G2_REAL', benefits: 'G6_REAL' } });
+    expect(shipping.quote).toHaveBeenCalledWith(input.address, input.lines[0]);
+    expect(promotions.evaluateQuote).toHaveBeenCalledWith(expect.objectContaining({ quoteId: quote.quoteId }), undefined, customerId);
+    expect(gateway.g5OrderPaymentMethod(customerId, quote.quoteId, 'SIMULADO')).toBe('SIMULADO');
+    const discounted = await gateway.applyBenefit(quote, 'ENTRENA5', customerId);
+    expect(promotions.evaluateQuote).toHaveBeenLastCalledWith(quote, 'ENTRENA5', customerId);
+    expect(discounted).toMatchObject({ discount: { amount: 3.99 }, total: { amount: 88.41 },
+      selectedBenefit: { code: 'ENTRENA5', id: 'ENTRENA5-PROMO' } });
   });
 
   it('refuses to issue a fixture quote when its expected price differs from G6', async () => {
