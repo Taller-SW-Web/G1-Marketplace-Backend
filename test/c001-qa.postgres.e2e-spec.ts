@@ -119,6 +119,35 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
     });
   });
 
+  it('quarantines an invalid oldest delivery and then processes the next valid one', async () => {
+    const invalid = await prisma.notificationDelivery.create({
+      data: {
+        externalOrderId: 'PED-2026-00002',
+        customerId,
+        type: C001,
+        eventKey: 'c001:PED-2026-00002',
+        recipientEmailEncrypted: Buffer.from('invalid-ciphertext'),
+        payloadVersion: C001_DELIVERY_VERSION,
+        confirmationSnapshot: null,
+        createdAt: new Date(Date.now() - 60_000),
+      },
+    });
+    const operation = await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operationId } });
+    await completeC001EmailOperation(prisma, settings, operation, order, new Date());
+    const { fetchImpl, transport } = stubBrevo(() =>
+      Response.json({ messageId: '<qa-after-invalid@provider.example.org>' }, { status: 201 }));
+
+    await expect(processC001EmailDelivery(prisma.notificationDelivery, settings, transport))
+      .resolves.toMatchObject({ status: 'invalid_snapshot', deliveryId: invalid.id });
+    await expect(prisma.notificationDelivery.findUniqueOrThrow({ where: { id: invalid.id } }))
+      .resolves.toMatchObject({ state: NotificationDeliveryState.FAILED, attemptCount: 0 });
+    await expect(processC001EmailDelivery(prisma.notificationDelivery, settings, transport))
+      .resolves.toMatchObject({ status: 'sent' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
+    expect(payload).toMatchObject({ to: [{ email: contactEmail }] });
+  });
+
   it('keeps external order IDs forbidden before submission', async () => {
     await expect(prisma.checkoutOperation.update({
       where: { id: operationId },

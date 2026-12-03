@@ -164,7 +164,13 @@ export async function processC001EmailDelivery(queue: Queue, settings: C001Email
       typeof snapshot.totalCents !== 'number' || !Number.isSafeInteger(snapshot.totalCents) || snapshot.totalCents < 0 ||
       !to || !ORDER_ID.test(row.externalOrderId) || row.eventKey !== `c001:${row.externalOrderId}` ||
       row.payloadVersion !== C001_DELIVERY_VERSION) {
-    return { status: 'invalid_snapshot', deliveryId: row.id } as const;
+    const quarantine = await queue.updateMany({
+      where: { id: row.id, ...pending },
+      data: { state: NotificationDeliveryState.FAILED },
+    });
+    return quarantine.count === 1
+      ? { status: 'invalid_snapshot', deliveryId: row.id } as const
+      : { status: 'contended' } as const;
   }
   const lastAttemptAt = new Date(Math.max(Date.now(), row.createdAt.getTime() + 1));
   // The claim commits before the provider call. An uncertain attempt is never sent again automatically.
