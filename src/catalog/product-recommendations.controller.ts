@@ -3,10 +3,10 @@
  *
  * Endpoint: GET /api/v1/catalog/products/:slug/recommendations
  *
- * Región no crítica: un fallo técnico se degrada a `200` con arreglo vacío.
- * Sólo un slug fuera del patrón canónico responde `400 INVALID_PRODUCT_SLUG`.
+ * Un arreglo vacío de G6 es válido. Fallos técnicos conservan un 5xx BFF para
+ * que el cliente pueda distinguirlos de la ausencia de recomendaciones.
  *
- * ⚠️ MOCK — H3/H4: respuestas desde fixtures hasta cerrar I-01.
+ * G6 calls require the F-015 operation gate, contract pin and service grant.
  *
  * @see SPECS/contrato-api/F-015-productos-relacionados.md
  */
@@ -15,6 +15,7 @@ import {
   Controller,
   Get,
   Param,
+  Req,
   UseFilters,
   UseInterceptors,
 } from '@nestjs/common';
@@ -24,6 +25,9 @@ import { ProblemDetailsFilter } from '../http/problem-details.filter';
 import type { RecommendationsResponseDTO } from './product-recommendations.dto';
 import { ProductRecommendationsService } from './product-recommendations.service';
 import { validateProductSlug } from './product-slug';
+import { CatalogError } from './errors';
+
+interface RecommendationRequest { requestId?: string }
 
 const INVALID_PRODUCT_SLUG = 'INVALID_PRODUCT_SLUG';
 
@@ -38,6 +42,7 @@ export class ProductRecommendationsController {
   @Get(':slug/recommendations')
   async getRecommendations(
     @Param('slug') slug: string,
+    @Req() request: RecommendationRequest,
   ): Promise<RecommendationsResponseDTO> {
     const validation = validateProductSlug(slug);
     if (!validation.valid) {
@@ -48,6 +53,16 @@ export class ProductRecommendationsController {
       );
     }
 
-    return this.productRecommendations.getRecommendations(slug);
+    try {
+      return await this.productRecommendations.getRecommendations(slug, request.requestId);
+    } catch (error) {
+      if (error instanceof BffCatalogException) throw error;
+      if (error instanceof CatalogError) {
+        const status = error.status;
+        const code = status === 400 ? INVALID_PRODUCT_SLUG : 'RECOMMENDATIONS_UNAVAILABLE';
+        throw new BffCatalogException(status, code, 'No se pudieron obtener las recomendaciones');
+      }
+      throw new BffCatalogException(503, 'RECOMMENDATIONS_UNAVAILABLE', 'No se pudieron obtener las recomendaciones');
+    }
   }
 }
