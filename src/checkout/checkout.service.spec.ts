@@ -30,7 +30,13 @@ describe('CheckoutService', () => {
   };
 
   let prisma: {
-    cart: { findFirst: jest.Mock };
+    cart: {
+      findFirst: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+      delete: jest.Mock;
+    };
     checkoutOperation: {
       create: jest.Mock;
       findFirst: jest.Mock;
@@ -80,7 +86,13 @@ describe('CheckoutService', () => {
 
   beforeEach(() => {
     prisma = {
-      cart: { findFirst: jest.fn().mockResolvedValue(cart) },
+      cart: {
+        findFirst: jest.fn().mockResolvedValue(cart),
+        create: jest.fn(),
+        update: jest.fn(),
+        updateMany: jest.fn(),
+        delete: jest.fn(),
+      },
       checkoutOperation: {
         create: jest.fn(),
         findFirst: jest.fn(),
@@ -191,7 +203,26 @@ describe('CheckoutService', () => {
       phone: '900000002',
     };
     const quoteA = { ...quote, quoteId: 'Q-A01-A', addressId: addressA.addressId };
-    const cartBefore = structuredClone(cart);
+    const quoteABefore = structuredClone(quoteA);
+    const cartA = {
+      ...cart,
+      id: 'cart-a01-a',
+      items: [{ sku: 'SKU-A01-A', quantity: 1 }],
+    };
+    const cartB = {
+      ...cart,
+      id: 'cart-a01-b',
+      items: [{ sku: 'SKU-A01-B', quantity: 2 }],
+    };
+    const cartsByOwner = new Map([[customerA, cartA], [customerB, cartB]]);
+    const cartsReturned: typeof cart[] = [];
+    const cartABefore = structuredClone(cartA);
+    const cartBBefore = structuredClone(cartB);
+    prisma.cart.findFirst.mockImplementation(async ({ where }: { where: { customerId: string } }) => {
+      const found = cartsByOwner.get(where.customerId);
+      if (found) cartsReturned.push(found);
+      return found ?? null;
+    });
     quotes.replace(customerA, quoteA);
     gateway.listAddresses.mockImplementation(async (requestedCustomerId) =>
       requestedCustomerId === customerA ? [addressA] : [addressB]);
@@ -207,11 +238,18 @@ describe('CheckoutService', () => {
       include: { items: true },
       orderBy: { updatedAt: 'desc' },
     });
+    expect(cartsReturned).toEqual([cartB]);
     expect(gateway.listAddresses).toHaveBeenCalledWith(customerB, 'synthetic-token-B');
     expect(gateway.createQuote).not.toHaveBeenCalled();
+    expect(prisma.cart.create).not.toHaveBeenCalled();
+    expect(prisma.cart.update).not.toHaveBeenCalled();
+    expect(prisma.cart.updateMany).not.toHaveBeenCalled();
+    expect(prisma.cart.delete).not.toHaveBeenCalled();
     expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
-    expect(cart).toEqual(cartBefore);
+    expect(cartA).toEqual(cartABefore);
+    expect(cartB).toEqual(cartBBefore);
     expect(quotes.get(customerA, quoteA.quoteId)).toBe(quoteA);
+    expect(quotes.get(customerA, quoteA.quoteId)).toEqual(quoteABefore);
     expect(quotes.get(customerB, quoteA.quoteId)).toBeUndefined();
   });
 
