@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { HttpService } from '@nestjs/axios';
 import { G6CheckoutProvider } from './g6-checkout.provider';
+import { G5SalesProvider } from './g5-sales.provider';
 import { MarketplaceGateway } from './marketplace.gateway';
 import type { ProductPriceResponseDTO } from '../../catalog/product-price.dto';
 import type { ProductAvailabilityResponseDTO } from '../../catalog/product-availability.dto';
@@ -91,6 +92,39 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
     expect(promotions.evaluateQuote).toHaveBeenLastCalledWith(quote, 'ENTRENA5', customerId);
     expect(discounted).toMatchObject({ discount: { amount: 3.99 }, total: { amount: 90.91 },
       selectedBenefit: { code: 'ENTRENA5', id: 'ENTRENA5-PROMO' } });
+  });
+
+  it('sends an automatic promotion as a G5 discount without fabricating a coupon', async () => {
+    values.CHECKOUT_COMMERCE_SOURCE = 'g6-checkout';
+    const createSalesOrder = jest.fn().mockResolvedValue({
+      pedidoId: 'PED-2026-00010', estado: 'CREADO', total: { amount: 89.9, currency: 'PEN' },
+      createdAt: new Date().toISOString(),
+    });
+    const sales = { createOrder: createSalesOrder } as unknown as G5SalesProvider;
+    const config = {
+      get: (key: string, fallback?: unknown) => ({
+        CHECKOUT_SALES_SOURCE: 'g5', CHECKOUT_COMMERCE_SOURCE: 'g6-checkout',
+        CHECKOUT_ADDRESS_SOURCE: 'fixture', USE_MOCKS: true, NODE_ENV: 'test',
+      } as Record<string, unknown>)[key] ?? fallback,
+      getOrThrow: (key: string) => { throw new Error(`${key} is not configured in this test`); },
+    } as unknown as ConfigService;
+    const g5Gateway = new MarketplaceGateway({} as HttpService, config, sales);
+    jest.spyOn(g5Gateway, 'listAddresses').mockResolvedValue([input.address]);
+
+    await g5Gateway.createOrder({
+      customerId, checkoutOperationId: 'op-1', idempotencyKey: 'key-1',
+      contact: { fullName: 'Ana Prueba', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      total: { amount: 89.9, currency: 'PEN' }, paymentMethod: 'SIMULADO', customerAccessToken: 'customer-token',
+      quote: { quoteId: 'Q-G6-CHECKOUT-1', addressId: input.addressId, lines: [
+        { sku: fixture.sku, quantity: 1, productId: fixture.productId, unitPrice: { amount: 79.9, currency: 'PEN' } },
+      ], quoteSnapshot: { subtotal: { amount: 79.9, currency: 'PEN' }, discount: { amount: 5, currency: 'PEN' },
+        shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
+        selectedBenefit: { type: 'PROMOTION', id: 'AUTO-PROMO-1', discount: { amount: 5, currency: 'PEN' } } } },
+    });
+
+    const request = createSalesOrder.mock.calls[0][0];
+    expect(request).not.toHaveProperty('cupon');
+    expect(request.pago).toMatchObject({ subtotal: 79.9, descuentoCupon: 5, costoEnvio: 15, total: 89.9 });
   });
 
   it('refuses to issue a fixture quote when its expected price differs from G6', async () => {

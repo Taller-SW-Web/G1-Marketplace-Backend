@@ -15,8 +15,8 @@ info:
       status: implemented-mock-only
       behavior: El BFF valida addressId contra las direcciones del titular. En g6-checkout usa temporalmente S/ 15.00 como mock académico; G2 no está integrado.
     benefits:
-      status: implemented-mock-only
-      behavior: El adaptador devuelve elegibilidad y descuento; omitir couponCode solicita una cotización base.
+      status: implemented-mock-and-approved-real
+      behavior: En g6-checkout G6 evalúa cupones y promociones automáticas. Los cupones no aplicables devuelven couponValidation.valid=false y se conserva cualquier promoción automática; las promociones automáticas se envían a G5 como descuento sin inventar un código de cupón.
     inventory:
       status: implemented-mock-only
       behavior: La preparación revalida el contexto; PREPARED no representa pedido creado, pago ni reserva externa.
@@ -719,9 +719,17 @@ components:
       additionalProperties: false
       required: [type, id, discount]
       properties:
-        type: { type: string, enum: [COUPON] }
+        type: { type: string, enum: [COUPON, PROMOTION] }
         id: { type: string, minLength: 1 }
         discount: { $ref: '#/components/schemas/Money' }
+        code: { type: string, minLength: 1, maxLength: 30 }
+    CouponValidation:
+      type: object
+      additionalProperties: false
+      required: [valid]
+      properties:
+        valid: { type: boolean }
+        reason: { type: string, minLength: 1 }
     QuoteResult:
       type: object
       description: Cotización recalculada por el servidor a partir del carrito y proveedor.
@@ -752,6 +760,7 @@ components:
             addressId: { type: string, minLength: 1 }
             cartVersion: { type: integer, minimum: 0 }
             selectedBenefit: { $ref: '#/components/schemas/SelectedBenefit' }
+            couponValidation: { $ref: '#/components/schemas/CouponValidation' }
             sources: { $ref: '#/components/schemas/QuoteSources' }
     CheckoutOperation:
       type: object

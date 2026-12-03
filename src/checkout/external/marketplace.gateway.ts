@@ -183,13 +183,11 @@ export class MarketplaceGateway {
         sources: {
           pricing: pricingSource,
           shipping: 'G5_FIXTURE',
-          benefits: this.usesG6PromotionsCheckout() ? 'G6_REAL' : 'G5_FIXTURE',
+          benefits: 'G5_FIXTURE',
           inventoryRevalidation: inventorySource,
         },
       };
-      return this.usesG6PromotionsCheckout()
-        ? this.g6PromotionsAdapter().evaluateQuote(quote, undefined, customerId ?? '')
-        : quote;
+      return quote;
     }
     if (this.usesG6Checkout()) throw new ProviderError(503, 'G6_CHECKOUT_SHIPPING_SOURCE_UNAVAILABLE');
     const quote = await this.request<CheckoutQuote>('post', 'http://catalog.mock/checkout-quotes', input);
@@ -303,9 +301,6 @@ export class MarketplaceGateway {
     const fixture = this.checkoutFixture(customerId);
     if (fixture || quote.quoteId.startsWith(G5_FIXTURE_QUOTE_PREFIX)) {
       this.g5OrderPaymentMethod(customerId, quote.quoteId);
-      if (this.usesG6PromotionsCheckout()) {
-        return this.g6PromotionsAdapter().evaluateQuote(quote, couponCode, customerId ?? '');
-      }
       if (couponCode) throw new ProviderError(422, 'COUPON_NOT_APPLICABLE');
       return quote;
     }
@@ -501,7 +496,10 @@ export class MarketplaceGateway {
     const items = this.g5Items(quote.lines, snapshot.subtotal.amount);
     const discountAmount = snapshot.discount.amount;
     const benefit = snapshot.selectedBenefit;
-    if (discountAmount > 0 && !benefit?.code?.trim()) {
+    if (discountAmount > 0 && (!benefit || benefit.discount.amount !== discountAmount ||
+        benefit.discount.currency !== snapshot.discount.currency ||
+        (benefit.type === 'COUPON' && !benefit.code?.trim()) ||
+        (benefit.type === 'PROMOTION' && !benefit.id.trim()))) {
       throw new ProviderError(409, 'SALES_ORDER_CONTEXT_INCOMPLETE');
     }
     const request: G5CreateOrderRequest = {
@@ -515,7 +513,8 @@ export class MarketplaceGateway {
         ...(input.contact.email ? { email: input.contact.email } : {}),
       },
       items,
-      ...(benefit?.code ? { cupon: { codigo: benefit.code, descuento: discountAmount, aplicado: true } } : {}),
+      ...(benefit?.type === 'COUPON' && benefit.code
+        ? { cupon: { codigo: benefit.code, descuento: discountAmount, aplicado: true } } : {}),
       envio: {
         modalidad: 'DOMICILIO',
         costo: snapshot.shipping.amount,

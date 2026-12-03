@@ -895,8 +895,8 @@ export class CheckoutService {
     const selectedBenefit = snapshot.selectedBenefit;
     if (selectedBenefit !== undefined && selectedBenefit !== null &&
         (typeof selectedBenefit !== 'object' || Array.isArray(selectedBenefit) ||
-          !('type' in selectedBenefit) || selectedBenefit.type !== 'COUPON' ||
-          !('id' in selectedBenefit) || typeof selectedBenefit.id !== 'string' ||
+          !('type' in selectedBenefit) || !['COUPON', 'PROMOTION'].includes(String(selectedBenefit.type)) ||
+          !('id' in selectedBenefit) || typeof selectedBenefit.id !== 'string' || !selectedBenefit.id.trim() ||
           !('discount' in selectedBenefit) || !money(selectedBenefit.discount))) return {};
     if (selectedBenefit && 'code' in selectedBenefit && typeof selectedBenefit.code !== 'string') return {};
     return {
@@ -933,7 +933,8 @@ export class CheckoutService {
       (!hasCatalogSnapshot || itemSubtotalCents === Math.round(snapshot.subtotal.amount * 100)) &&
       Math.round(context.total.amount * 100) === expectedTotalCents &&
       context.total.currency === snapshot.subtotal.currency && snapshot.subtotal.currency === snapshot.shipping.currency &&
-      (snapshot.discount.amount === 0 || (snapshot.selectedBenefit?.code?.trim() &&
+      (snapshot.discount.amount === 0 || (snapshot.selectedBenefit &&
+        (snapshot.selectedBenefit.type === 'COUPON' ? snapshot.selectedBenefit.code?.trim() : snapshot.selectedBenefit.id.trim()) &&
         snapshot.selectedBenefit.discount.amount === snapshot.discount.amount &&
         snapshot.selectedBenefit.discount.currency === snapshot.discount.currency)));
     if (!context || !snapshot || (!hasCatalogSnapshot && !hasContractFallback) || !financialsConsistent ||

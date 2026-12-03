@@ -36,7 +36,7 @@ describe('G6 promotion evaluation adapter (synthetic only)', () => {
       selectedBenefit: { type: 'COUPON', id: 'ENTRENA5-PROMO', code: 'ENTRENA5' } });
   });
 
-  it('retries without the coupon when G6 returns no promotion id', async () => {
+  it('retries an invalid coupon without code and returns an explicit validation result', async () => {
     const bodies: Record<string, unknown>[] = [];
     const responses = [result(null, 0, 79.9), result(null, 0, 79.9)];
     const fetchImpl = jest.fn(async (_url: URL, options: RequestInit) => {
@@ -49,6 +49,26 @@ describe('G6 promotion evaluation adapter (synthetic only)', () => {
     expect(bodies[1]).not.toHaveProperty('coupon_code');
     expect(evaluated.total).toEqual({ amount: 92.4, currency: 'PEN' });
     expect(evaluated.selectedBenefit).toBeUndefined();
+    expect(evaluated.couponValidation).toEqual({ valid: false, reason: 'COUPON_NOT_APPLICABLE' });
+  });
+
+  it('keeps automatic G6 promotions on a base quote without treating their id as a coupon code', async () => {
+    const fetchImpl = jest.fn(async () => Response.json(result('AUTO-PROMO-1', 5, 74.9)));
+    const evaluated = await createG6PromotionsAdapter(env, fetchImpl).evaluateQuote(quote, undefined, customerRef);
+    expect(evaluated).toMatchObject({ discount: { amount: 5 }, total: { amount: 87.4 },
+      selectedBenefit: { type: 'PROMOTION', id: 'AUTO-PROMO-1', discount: { amount: 5 } } });
+    expect(evaluated.selectedBenefit).not.toHaveProperty('code');
+    expect(evaluated.couponValidation).toBeUndefined();
+  });
+
+  it('preserves an automatic promotion while reporting that a submitted coupon was rejected', async () => {
+    const responses = [result(null, 0, 79.9), result('AUTO-PROMO-1', 5, 74.9)];
+    const fetchImpl = jest.fn(async () => Response.json(responses.shift()));
+    const evaluated = await createG6PromotionsAdapter(env, fetchImpl).evaluateQuote(quote, 'BADCODE', customerRef);
+    expect(evaluated).toMatchObject({ discount: { amount: 5 }, total: { amount: 87.4 },
+      selectedBenefit: { type: 'PROMOTION', id: 'AUTO-PROMO-1' },
+      couponValidation: { valid: false, reason: 'COUPON_NOT_APPLICABLE' } });
+    expect(evaluated.selectedBenefit).not.toHaveProperty('code');
   });
 
   it('fails closed on inconsistent totals, missing approval or a missing human customer ref', async () => {

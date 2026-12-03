@@ -15,6 +15,7 @@ type Evaluation = {
   discount_amount: number;
   result_amount: number;
   currency: string;
+  reason?: string | null;
 };
 
 function unavailable(): ProviderError {
@@ -26,7 +27,8 @@ function parseEvaluation(value: unknown): Evaluation {
       !Number.isFinite(value.original_amount) || (value.original_amount as number) < 0 ||
       !Number.isFinite(value.discount_amount) || (value.discount_amount as number) < 0 ||
       !Number.isFinite(value.result_amount) || (value.result_amount as number) < 0 ||
-      typeof value.currency !== 'string' || !value.currency.trim()) throw unavailable();
+      typeof value.currency !== 'string' || !value.currency.trim() ||
+      (value.reason !== undefined && value.reason !== null && typeof value.reason !== 'string')) throw unavailable();
   const original = Math.round((value.original_amount as number) * 100);
   const discount = Math.round((value.discount_amount as number) * 100);
   const result = Math.round((value.result_amount as number) * 100);
@@ -74,22 +76,30 @@ export function createG6PromotionsAdapter(env: CatalogEnvironment, fetchImpl: Ca
   return {
     async evaluateQuote(quote: CheckoutQuote, couponCode: string | undefined, customerRef: string): Promise<CheckoutQuote> {
       let result = await evaluate(quote, couponCode, customerRef);
-      let couponApplied = Boolean(couponCode);
-      if (couponCode && result.promotion_id === null) {
+      const couponRejected = Boolean(couponCode && result.promotion_id === null);
+      if (couponRejected) {
         result = await evaluate(quote, undefined, customerRef);
-        couponApplied = false;
       }
       if (result.currency !== quote.shipping.currency || result.currency !== 'PEN' ||
           Math.round(result.original_amount * 100) !== Math.round(quote.subtotal.amount * 100)) throw unavailable();
-      if (result.discount_amount > 0 && (!couponApplied || !result.promotion_id)) throw unavailable();
+      if (result.discount_amount > 0 && !result.promotion_id) throw unavailable();
+      const hasCouponBenefit = Boolean(couponCode && !couponRejected);
+      const selectedBenefit = result.promotion_id && (result.discount_amount > 0 || hasCouponBenefit)
+        ? { type: hasCouponBenefit ? 'COUPON' as const : 'PROMOTION' as const,
+          id: result.promotion_id,
+          ...(hasCouponBenefit ? { code: couponCode } : {}),
+          discount: { amount: result.discount_amount, currency: result.currency } }
+        : undefined;
       return {
         ...quote,
         subtotal: { amount: result.original_amount, currency: result.currency },
         discount: { amount: result.discount_amount, currency: result.currency },
         total: { amount: Math.round((result.result_amount + quote.shipping.amount) * 100) / 100, currency: result.currency },
-        selectedBenefit: couponApplied && result.promotion_id
-          ? { type: 'COUPON', id: result.promotion_id, code: couponCode,
-            discount: { amount: result.discount_amount, currency: result.currency } }
+        selectedBenefit,
+        couponValidation: couponCode
+          ? couponRejected
+            ? { valid: false, reason: 'COUPON_NOT_APPLICABLE' }
+            : { valid: true }
           : undefined,
       };
     },

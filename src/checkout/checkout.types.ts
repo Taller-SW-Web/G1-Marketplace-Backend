@@ -40,8 +40,9 @@ export interface CheckoutQuote {
     benefits: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
     inventoryRevalidation: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   };
+  couponValidation?: { valid: boolean; reason?: string };
   selectedBenefit?: {
-    type: 'COUPON';
+    type: 'COUPON' | 'PROMOTION';
     id: string;
     discount: Money;
     code?: string;
