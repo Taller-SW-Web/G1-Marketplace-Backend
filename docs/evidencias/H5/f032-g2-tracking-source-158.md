@@ -19,7 +19,7 @@ Se añadieron casos focales para titularidad antes de G2, token/scopes, correlac
 
 - `npm ci --no-audit --no-fund` — **PASS**.
 - `npm run prisma:generate` — **PASS**.
-- `npx jest --runInBand --runTestsByPath src/orders/providers/g2-tracking.provider.spec.ts src/orders/providers/g7-dispatch-token.provider.spec.ts src/orders/orders-tracking.service.spec.ts src/orders/orders.controller.tracking.spec.ts src/config/environment.spec.ts` — **PASS**, 5 suites / 51 pruebas. Jest requirió `SWC_NATIVE_BINDING_CACHE` disponible en la caché local. Ejecución LOCAL/MOCK con fixtures; sin llamadas a G2/G7 reales.
+- `node_modules\.bin\jest.cmd --runInBand --runTestsByPath src/orders/providers/g2-tracking.provider.spec.ts src/orders/providers/g7-dispatch-token.provider.spec.ts src/orders/orders-tracking.service.spec.ts src/orders/orders.controller.tracking.spec.ts src/config/environment.spec.ts` — **PASS**, 5 suites / 51 pruebas. Jest requirió `SWC_NATIVE_BINDING_CACHE` disponible en la caché local. Ejecución LOCAL/MOCK con fixtures; sin llamadas a G2/G7 reales.
 - `npm run typecheck -- --pretty false` — **PASS**.
 - `git diff --check origin/develop...HEAD` — **PASS**.
 - No se llamó a G2 ni G7 reales; no se usaron secretos, Docker ni PostgreSQL.
