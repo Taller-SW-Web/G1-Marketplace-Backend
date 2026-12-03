@@ -241,15 +241,6 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
         config.PRODUCTOS_PROMOTIONS_SCOPE_APPROVED !== 'true') {
       throw new Error('G6 checkout requires explicit promotion integration and scope approvals');
     }
-    let despachoUrl: URL;
-    try { despachoUrl = new URL(String(config.DESPACHO_BASE_URL ?? '')); }
-    catch { throw new Error('DESPACHO_BASE_URL is required for G6 checkout'); }
-    if (despachoUrl.protocol !== 'https:' || despachoUrl.username || despachoUrl.password || despachoUrl.pathname !== '/' ||
-        despachoUrl.search || despachoUrl.hash) throw new Error('DESPACHO_BASE_URL must be an HTTPS origin');
-    const despachoTimeoutMs = Number(config.DESPACHO_TIMEOUT_MS ?? 5000);
-    if (!Number.isInteger(despachoTimeoutMs) || despachoTimeoutMs < 100 || despachoTimeoutMs > 30000) {
-      throw new Error('DESPACHO_TIMEOUT_MS must be between 100 and 30000');
-    }
   }
   if (checkoutG6Source === 'real') {
     if (useMocks === 'true' || Object.values(checkoutG6Flags).some((value) => value !== 'true')) {

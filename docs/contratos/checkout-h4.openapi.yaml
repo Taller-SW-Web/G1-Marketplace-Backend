@@ -12,8 +12,8 @@ info:
       status: implemented-mock-only
       behavior: Las líneas y la versión provienen del carrito vigente; el cliente no puede enviar importes.
     shipping-quote:
-      status: implemented-mock-and-approved-real
-      behavior: El BFF valida addressId contra las direcciones del titular; en g6-checkout cotiza G2 con destino y líneas vigentes y falla cerrado sin cobertura o ante una respuesta inválida.
+      status: implemented-mock-only
+      behavior: El BFF valida addressId contra las direcciones del titular. En g6-checkout usa temporalmente S/ 15.00 como mock académico; G2 no está integrado.
     benefits:
       status: implemented-mock-only
       behavior: El adaptador devuelve elegibilidad y descuento; omitir couponCode solicita una cotización base.
@@ -108,7 +108,7 @@ paths:
         implementation: 'CheckoutController.createQuote -> CheckoutService.createQuote'
         authentication: 'AuthGuard; customerId y carrito se resuelven desde el contexto autenticado.'
         ownership: 'addressId debe pertenecer al titular; cartVersion debe coincidir con el carrito vigente.'
-        downstreamCompatibility: 'Carrito G1 y validación de dirección del titular por la fuente configurada. CHECKOUT_COMMERCE_SOURCE=g6 conserva checkout de solo lectura. CHECKOUT_COMMERCE_SOURCE=g6-checkout integra precio/disponibilidad y promociones G6, cotización de envío G2 y pedido G5.'
+        downstreamCompatibility: 'Carrito G1 y validación de dirección del titular por la fuente configurada. CHECKOUT_COMMERCE_SOURCE=g6 conserva checkout de solo lectura. CHECKOUT_COMMERCE_SOURCE=g6-checkout integra precio/disponibilidad y promociones G6 con pedido G5; usa S/ 15.00 MOCK para envío mientras G2 no responda.'
         errorCodes:
           '400': [REQUEST_VALIDATION_ERROR, CART_VERSION_REQUIRED]
           '401': [UNAUTHENTICATED]
@@ -711,7 +711,7 @@ components:
       required: [pricing, shipping, benefits, inventoryRevalidation]
       properties:
         pricing: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
-        shipping: { type: string, enum: [G2_REAL, G5_FIXTURE, MOCK, NOT_QUOTED] }
+        shipping: { type: string, enum: [G5_FIXTURE, MOCK, NOT_QUOTED] }
         benefits: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK, NOT_QUOTED] }
         inventoryRevalidation: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
     SelectedBenefit:

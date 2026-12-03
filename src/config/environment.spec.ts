@@ -85,8 +85,6 @@ describe('Environment boundaries', () => {
       PRODUCTOS_COMMERCE_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
       CATALOG_INTEGRATION_APPROVED: 'true', PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED: 'true',
       PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'true',
-      DESPACHO_BASE_URL: 'https://taller-api-gateway.onrender.com',
-      DESPACHO_TIMEOUT_MS: '5000',
     };
     expect(validateEnvironment(approved).CHECKOUT_COMMERCE_SOURCE).toBe('g6-checkout');
     expect(validateEnvironment({ ...approved, CHECKOUT_G5_TEST_FIXTURE: 'not-used' }).CHECKOUT_COMMERCE_SOURCE)

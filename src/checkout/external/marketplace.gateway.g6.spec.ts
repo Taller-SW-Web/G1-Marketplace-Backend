@@ -69,30 +69,27 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
     });
   });
 
-  it('keeps full G6 checkout separate from read-only and combines real commerce, shipping and promotion quotes', async () => {
+  it('keeps full G6 checkout separate from read-only and uses the fixed academic shipping amount', async () => {
     values.CHECKOUT_COMMERCE_SOURCE = 'g6-checkout';
     const getPrice = jest.fn().mockResolvedValue({ data: { price: { regularAmount: 79.9, saleAmount: null } } } as ProductPriceResponseDTO);
     const getAvailability = jest.fn().mockResolvedValue({ data: { availability: 'AVAILABLE', checkedAt: new Date().toISOString() } } as ProductAvailabilityResponseDTO);
-    const shipping = { quote: jest.fn().mockResolvedValue({ amount: 12.5, currency: 'PEN', estimatedDays: 2 }) };
     const promotions = { evaluateQuote: jest.fn(async (quote, couponCode) => couponCode
-      ? { ...quote, discount: { amount: 3.99, currency: 'PEN' }, total: { amount: 88.41, currency: 'PEN' },
+      ? { ...quote, discount: { amount: 3.99, currency: 'PEN' }, total: { amount: 90.91, currency: 'PEN' },
         selectedBenefit: { type: 'COUPON', id: 'ENTRENA5-PROMO', code: couponCode, discount: { amount: 3.99, currency: 'PEN' } } }
       : quote) };
     const privateGateway = gateway as unknown as Record<string, jest.Mock>;
     privateGateway.g6CommerceAdapter = jest.fn(() => ({ getPrice, getAvailability }));
-    privateGateway.g2ShippingAdapter = jest.fn(() => shipping);
     privateGateway.g6PromotionsAdapter = jest.fn(() => promotions);
 
     const quote = await gateway.createQuote(input, customerId);
     expect(gateway.isG6ReadOnlyMode()).toBe(false);
-    expect(quote).toMatchObject({ subtotal: { amount: 79.9 }, shipping: { amount: 12.5 }, total: { amount: 92.4 },
-      sources: { pricing: 'G6_REAL', shipping: 'G2_REAL', benefits: 'G6_REAL' } });
-    expect(shipping.quote).toHaveBeenCalledWith(input.address, input.lines[0]);
+    expect(quote).toMatchObject({ subtotal: { amount: 79.9 }, shipping: { amount: 15 }, total: { amount: 94.9 },
+      sources: { pricing: 'G6_REAL', shipping: 'MOCK', benefits: 'G6_REAL' } });
     expect(promotions.evaluateQuote).toHaveBeenCalledWith(expect.objectContaining({ quoteId: quote.quoteId }), undefined, customerId);
     expect(gateway.g5OrderPaymentMethod(customerId, quote.quoteId, 'SIMULADO')).toBe('SIMULADO');
     const discounted = await gateway.applyBenefit(quote, 'ENTRENA5', customerId);
     expect(promotions.evaluateQuote).toHaveBeenLastCalledWith(quote, 'ENTRENA5', customerId);
-    expect(discounted).toMatchObject({ discount: { amount: 3.99 }, total: { amount: 88.41 },
+    expect(discounted).toMatchObject({ discount: { amount: 3.99 }, total: { amount: 90.91 },
       selectedBenefit: { code: 'ENTRENA5', id: 'ENTRENA5-PROMO' } });
   });
 

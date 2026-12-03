@@ -26,11 +26,12 @@ import { ProviderError } from './provider-error';
 import { G5SalesProvider, G5CreateOrderRequest } from './g5-sales.provider';
 import { G6CheckoutProvider } from './g6-checkout.provider';
 import { createG6PromotionsAdapter } from './g6-promotions.adapter';
-import { createG2ShippingAdapter } from './g2-shipping.adapter';
 
 const PRISM_ADDRESS_BASE = 'http://localhost:4010';
 const FIXTURE_ADDRESS_BASE = 'http://security.mock';
 const G5_FIXTURE_QUOTE_PREFIX = 'Q-G5-MOCK-';
+// Academic integration fallback until G2 confirms shipping quotes; based on the F-023 example.
+const INTEGRATION_SHIPPING_PEN = 15;
 
 interface Envelope<T> {
   data: T;
@@ -41,7 +42,6 @@ export class MarketplaceGateway {
   private g6Commerce?: ReturnType<typeof createG6CommerceAdapter>;
   private g6Authorization?: ReturnType<typeof createG6Auth>;
   private g6Promotions?: ReturnType<typeof createG6PromotionsAdapter>;
-  private g2Shipping?: ReturnType<typeof createG2ShippingAdapter>;
 
   constructor(
     private readonly http: HttpService,
@@ -212,10 +212,9 @@ export class MarketplaceGateway {
     }
     const commerce = this.g6CommerceAdapter();
     const requestId = randomUUID();
-    const [price, availability, shipping] = await Promise.all([
+    const [price, availability] = await Promise.all([
       commerce.getPrice({ productId, sku, requestId }),
       commerce.getAvailability({ productId, sku, requestId }),
-      this.g2ShippingAdapter().quote(input.address, input.lines[0]),
     ]);
     if (!['AVAILABLE', 'STOCK_LOW'].includes(availability.data.availability)) {
       throw new ProviderError(409, 'STOCK_NOT_AVAILABLE');
@@ -226,12 +225,12 @@ export class MarketplaceGateway {
       quoteId: `Q-G6-CHECKOUT-${randomUUID()}`,
       expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
       subtotal: { amount: subtotal, currency: 'PEN' }, discount: { amount: 0, currency: 'PEN' },
-      shipping: { amount: shipping.amount, currency: shipping.currency, estimatedDays: shipping.estimatedDays },
-      total: { amount: Math.round((subtotal + shipping.amount) * 100) / 100, currency: 'PEN' },
+      shipping: { amount: INTEGRATION_SHIPPING_PEN, currency: 'PEN', estimatedDays: 2 },
+      total: { amount: Math.round((subtotal + INTEGRATION_SHIPPING_PEN) * 100) / 100, currency: 'PEN' },
       lines: [{ ...input.lines[0], productId, unitPrice: { amount, currency: 'PEN' },
         availability: availability.data.availability }],
       addressId: input.addressId, cartVersion: input.cartVersion,
-      sources: { pricing: 'G6_REAL', shipping: 'G2_REAL', benefits: 'G6_REAL', inventoryRevalidation: 'G6_REAL' },
+      sources: { pricing: 'G6_REAL', shipping: 'MOCK', benefits: 'G6_REAL', inventoryRevalidation: 'G6_REAL' },
     };
     return this.g6PromotionsAdapter().evaluateQuote(quote, undefined, customerId);
   }
@@ -364,18 +363,6 @@ export class MarketplaceGateway {
     const env = Object.fromEntries(keys.map((key) => [key, this.config.get<string>(key)])) as CatalogEnvironment;
     this.g6Promotions = createG6PromotionsAdapter(env);
     return this.g6Promotions;
-  }
-
-  private g2ShippingAdapter() {
-    if (this.g2Shipping) return this.g2Shipping;
-    this.g2Shipping = createG2ShippingAdapter({
-      DESPACHO_BASE_URL: this.config.get<string>('DESPACHO_BASE_URL'),
-      DESPACHO_TIMEOUT_MS: String(this.config.get<number>('DESPACHO_TIMEOUT_MS', 5000)),
-      G7_TOKEN_URL: this.config.get<string>('G7_TOKEN_URL'),
-      G7_SERVICE_CLIENT_ID: this.config.get<string>('G7_SERVICE_CLIENT_ID'),
-      G7_SERVICE_CLIENT_SECRET: this.config.get<string>('G7_SERVICE_CLIENT_SECRET'),
-    });
-    return this.g2Shipping;
   }
 
   g5OrderPaymentMethod(customerId?: string, quoteId?: string, requested?: string): string | undefined {
