@@ -17,10 +17,11 @@
 
 Se añadieron casos focales para titularidad antes de G2, token/scopes, correlación, mapeo sin datos privados, 404/202, errores genéricos, selector por defecto y validación de configuración.
 
-- `npx jest --runInBand --runTestsByPath src/orders/providers/g2-tracking.provider.spec.ts src/orders/providers/g7-dispatch-token.provider.spec.ts src/orders/orders-tracking.service.spec.ts src/orders/orders.controller.tracking.spec.ts src/config/environment.spec.ts` — **NOT RUN**: Jest no estaba disponible en `node_modules`; `npx` quedó esperando y se canceló sin ejecutar suite.
-- `npm run typecheck -- --pretty false` — **NOT RUN**: `tsc` no estaba disponible (`tsc no se reconoce`).
-- `npm ci --offline --ignore-scripts --no-audit --no-fund` — **bloqueado por caché incompleta**: el paquete `yoctocolors-cjs@2.1.3` no está en caché (`ENOTCACHED`). No se intentó descargar desde red.
-- `git diff --check` — **PASS** (sin whitespace errors).
+- `npm ci --no-audit --no-fund` — **PASS**.
+- `npm run prisma:generate` — **PASS**.
+- `npx jest --runInBand --runTestsByPath src/orders/providers/g2-tracking.provider.spec.ts src/orders/providers/g7-dispatch-token.provider.spec.ts src/orders/orders-tracking.service.spec.ts src/orders/orders.controller.tracking.spec.ts src/config/environment.spec.ts` — **PASS**, 5 suites / 51 pruebas. Jest requirió `SWC_NATIVE_BINDING_CACHE` disponible en la caché local. Ejecución LOCAL/MOCK con fixtures; sin llamadas a G2/G7 reales.
+- `npm run typecheck -- --pretty false` — **PASS**.
+- `git diff --check origin/develop...HEAD` — **PASS**.
 - No se llamó a G2 ni G7 reales; no se usaron secretos, Docker ni PostgreSQL.
 
 ## Pendientes fuera de este corte
