@@ -12,7 +12,9 @@
 
 Se inspeccionó y reutilizó el test sintético `test/notification-delivery.integration-spec.ts` de la worktree antigua sin modificarla. El test usa `SANDBOX_CUSTOMERS`, claves de evento únicas por proceso, bytes sintéticos y un identificador de proveedor fixture. Verifica persistencia/consulta por propietario, unicidad, constraints, rollback y concurrencia. En el `package.json` de esta base, `test:integration:ci` no enumeraba este archivo; se añadió al comando. `package-lock.json` no se modificó.
 
-Según la revisión GitHub recibida para este ciclo, #204 y #170 están cerrados; #171 sigue abierto y no se encontró PR abierto asociado. #172 sigue abierto/bloqueado por I-05/G-MAIL. Estos resultados DB locales no prueban integración del evento, envío ni recepción real de correo.
+Según la revisión GitHub recibida para el corte original, #204 y #170 estaban cerrados; #171 seguía abierto y no se encontró PR abierto asociado. #172 seguía abierto/bloqueado por I-05/G-MAIL. Estos resultados DB locales no prueban integración del evento, envío ni recepción real de correo.
+
+**Actualización de estado para BE #174 (2026-12-03):** #171 continúa abierta y la PR [#463](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/463) ya está fusionada en `develop`; incorporó esta prueba de persistencia a `test:integration:ci`. La ejecución PostgreSQL descrita en este informe sigue siendo el corte histórico de la base `e36b0cb978b1f0fa4fc943d03d86960a42e843b1`; no representa una reejecución sobre `develop` actual ni valida el flujo de correo F-035.
 
 ## Comprobaciones
 
