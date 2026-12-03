@@ -65,6 +65,32 @@ describe('Environment boundaries', () => {
     expect(() => validateEnvironment({ ...approvedRenderQa, PRODUCTOS_COMMERCE_CONTRACT_VERSION: '0.6.0' })).toThrow();
     expect(() => validateEnvironment({ ...approvedRenderQa, CHECKOUT_G6_SKU: '' })).toThrow();
   });
+  it('requires explicit G5, G6 commerce, promotions and bounded fixture gates for full checkout', () => {
+    const approved = {
+      ...base,
+      NODE_ENV: 'production', USE_MOCKS: 'false', AUTH_ENABLED: 'true',
+      G7_API_URL: 'https://g7-auth-service.onrender.com/api/v1',
+      G1_WEB_ORIGIN: 'https://g1-marketplace-frontend.vercel.app', AUTH_SESSION_KEY: `${'s'.repeat(43)}=`,
+      CHECKOUT_ADDRESS_SOURCE: 'g7', CHECKOUT_SALES_SOURCE: 'g5', G5_SALES_INTEGRATION_APPROVED: 'true',
+      G7_SERVICE_CLIENT_ID: 'modulo-marketplace', G7_SERVICE_CLIENT_SECRET: 'g'.repeat(43),
+      VENTAS_BASE_URL: 'https://g5-api-gateway.onrender.com',
+      CHECKOUT_COMMERCE_SOURCE: 'g6-checkout', CHECKOUT_G6_INTEGRATION_APPROVED: 'true',
+      CHECKOUT_G6_SOURCE: 'real', CHECKOUT_G6_PRICE_APPROVED: 'true', CHECKOUT_G6_QUANTITY_APPROVED: 'true',
+      PRODUCTOS_PRICE_INTEGRATION_APPROVED: 'true', PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED: 'true',
+      CHECKOUT_G6_SKU: 'ADI-ENT22-AZU-M', CHECKOUT_G6_PRODUCT_ID: '32a4172c-81b2-b643-1d0f-ae66f627f2ef',
+      CHECKOUT_G6_CONTRACT_VERSION: '0.7.0-rc.3', CHECKOUT_G6_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
+      PRODUCTOS_AUTH_MODE: 'client-credentials', PRODUCTOS_BASE_URL: 'https://g6.example',
+      G7_TOKEN_URL: 'https://g7-auth-service.onrender.com/api/v1/auth/token', PRODUCTOS_CLIENT_SECRET: 'p'.repeat(43),
+      PRODUCTOS_TIMEOUT_MS: '5000', PRODUCTOS_COMMERCE_CONTRACT_VERSION: '0.7.0-rc.3',
+      PRODUCTOS_COMMERCE_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
+      CATALOG_INTEGRATION_APPROVED: 'true', PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED: 'true',
+      PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'true',
+    };
+    expect(validateEnvironment(approved).CHECKOUT_COMMERCE_SOURCE).toBe('g6-checkout');
+    expect(validateEnvironment({ ...approved, CHECKOUT_G5_TEST_FIXTURE: 'not-used' }).CHECKOUT_COMMERCE_SOURCE)
+      .toBe('g6-checkout');
+    expect(() => validateEnvironment({ ...approved, PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'false' })).toThrow();
+  });
   it('allows the public catalog cache to be disabled or bounded to five minutes', () => {
     expect(validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: '0' }).CATALOG_CACHE_TTL_MS).toBe(0);
     expect(validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: '300000' }).CATALOG_CACHE_TTL_MS).toBe(300000);

@@ -37,11 +37,12 @@ export interface CheckoutQuote {
   sources?: {
     pricing: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
     shipping: 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
-    benefits: 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+    benefits: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
     inventoryRevalidation: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   };
+  couponValidation?: { valid: boolean; reason?: string };
   selectedBenefit?: {
-    type: 'COUPON';
+    type: 'COUPON' | 'PROMOTION';
     id: string;
     discount: Money;
     code?: string;
