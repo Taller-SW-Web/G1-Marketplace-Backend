@@ -121,7 +121,7 @@ export class CartService {
       cart = await tx.cart.create({
         data: {
           customerId: customerId ?? null,
-          anonymousSessionHash: sessionHash ?? null,
+          anonymousSessionHash: customerId ? null : (sessionHash ?? null),
           state: CartState.ACTIVE,
           currency: 'PEN',
           version: 1,

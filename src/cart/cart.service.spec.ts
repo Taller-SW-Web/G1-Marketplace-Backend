@@ -3,6 +3,26 @@ import { CartService } from './cart.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CartState, Prisma } from '@prisma/client';
 
+describe('CartService - getOrCreateCart', () => {
+  it('creates a customer-owned cart when the browser has a stale anonymous cart cookie', async () => {
+    const service = new CartService({} as PrismaService);
+    const cart = {
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockResolvedValue({ id: 'new-cart', items: [] }),
+    };
+
+    await service.getOrCreateCart({ cart } as unknown as Prisma.TransactionClient, {
+      customerId: 'customer-1',
+      sessionHash: 'stale-anonymous-session',
+    });
+
+    expect(cart.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ customerId: 'customer-1', anonymousSessionHash: null }),
+      include: { items: true },
+    });
+  });
+});
+
 describe('CartService - F-017: updateItemQuantityInTransaction', () => {
   let service: CartService;
   let mockPrisma: any;
