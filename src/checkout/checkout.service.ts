@@ -517,7 +517,7 @@ export class CheckoutService {
         context = this.readPreparedContext(operation);
         if (operation.state === CheckoutOperationState.PREPARED) {
           if (!context) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
-          this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context));
+          this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context, previousShipping.amount));
         }
       } else {
         context = nextContext;
