@@ -797,6 +797,12 @@ const document = {
         required: ['sku', 'quantity'],
         properties: {
           sku: { type: 'string', example: 'AERO-42-BLK' },
+          productId: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 100,
+            description: 'Identificador de producto de catálogo validado en servidor cuando está asociado a la línea.',
+          },
           product: {
             type: 'object',
             additionalProperties: false,
