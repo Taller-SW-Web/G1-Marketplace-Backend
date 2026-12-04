@@ -15,6 +15,7 @@ import { DocsModule } from './docs/docs.module';
 import { WishlistModule } from './wishlist/wishlist.module';
 import { ShipmentWebhookModule } from './webhooks/ventas/shipment-webhook.module';
 import { SecurityEventsModule } from './security-events/security-events.module';
+import { ObservabilityModule } from './observability/observability.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { SecurityEventsModule } from './security-events/security-events.module';
     }),
     PrismaModule,
     HealthModule,
+    ObservabilityModule,
     WishlistModule,
     CsatModule,
     AuthModule,

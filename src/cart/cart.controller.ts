@@ -14,6 +14,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { CartService } from './cart.service';
+import { CartPricingService } from './cart-pricing.service';
 import { AddCartItemDto } from './dto/add-cart-item.dto';
 import { UpdateCartItemQuantityDto } from './dto/update-cart-item-quantity.dto';
 import { OptionalAuthGuard } from '../security/optional-auth.guard';
@@ -35,7 +36,10 @@ function parseSessionCookie(cookieHeader?: string | string[]): string | null {
 @Controller(['api/v1/carts', 'api/cart'])
 @UseGuards(OptionalAuthGuard)
 export class CartController {
-  constructor(private readonly cartService: CartService) {}
+  constructor(
+    private readonly cartService: CartService,
+    private readonly pricing: CartPricingService,
+  ) {}
 
   private resolveSession(
     req: AuthenticatedRequest,
@@ -71,12 +75,14 @@ export class CartController {
         error: { code: 'PRODUCT_OR_SKU_REQUIRED' },
       });
     }
+    // El precio se confirma ANTES de abrir la transacción: sin precio vigente el producto no se agrega.
+    const commercial = await this.pricing.quote(sku, body.productId);
     const result = await this.cartService.addItemToCart({
       sessionHash,
       customerId,
       sku,
       quantity: body.quantity,
-    });
+    }, async () => commercial);
 
     res.status(result.status);
     return {
@@ -95,13 +101,15 @@ export class CartController {
   ) {
     const { sessionHash, customerId } = this.resolveSession(req, res);
     const expectedVersion = ifMatch ? parseInt(ifMatch, 10) : undefined;
+    // Al cambiar la cantidad se refresca el precio vigente; si G6 no responde se conserva el último confirmado.
+    const commercial = await this.pricing.tryQuote(sku);
     const snapshot = await this.cartService.updateItemQuantity({
       sessionHash,
       customerId,
       sku,
       quantity: body.quantity,
       expectedVersion: Number.isInteger(expectedVersion) ? expectedVersion : undefined,
-    });
+    }, commercial ? async () => commercial : undefined);
 
     return {
       status: 'OK',

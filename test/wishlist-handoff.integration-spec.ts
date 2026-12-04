@@ -140,7 +140,9 @@ describe('Wishlist read and add-to-cart PostgreSQL integration (sandbox provider
 
   it('validates commercial stock against the total quantity and preserves an existing cart on rejection', async () => {
     await seed();
-    await app.get(CartService).addItemToCart({ customerId: A, sku: 'SKU-SIMPLE', quantity: 10 });
+    // Un producto nuevo solo entra al carrito con un precio confirmado: se entrega la cotización del sandbox.
+    await app.get(CartService).addItemToCart({ customerId: A, sku: 'SKU-SIMPLE', quantity: 10 },
+      async () => ({ amount: 89.9, currency: 'PEN', version: 1 }));
     const before = await app.get(CartService).getCurrentCart({ customerId: A });
     await add().expect(409).expect(({ body }) => expect(body.code).toBe('STOCK_LIMIT_REACHED'));
     expect(await app.get(CartService).getCurrentCart({ customerId: A })).toEqual(before);

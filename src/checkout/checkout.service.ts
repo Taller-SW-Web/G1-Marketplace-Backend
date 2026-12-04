@@ -17,6 +17,7 @@ import {
   CheckoutOperationStatusView,
   CheckoutQuote,
   DeliveryAddress,
+  G2ShippingQuoteSnapshot,
   QuoteLine,
   Money,
   SalesOrder,
@@ -75,7 +76,9 @@ interface PreparedContext {
     subtotal: Money;
     discount: Money;
     shipping: CheckoutQuote['shipping'];
-    shippingSource?: 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+    shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+    g2ShippingQuote?: G2ShippingQuoteSnapshot;
+    shippingConfirmationRequired?: boolean;
     selectedBenefit?: CheckoutQuote['selectedBenefit'];
     revalidationSource?: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   };
@@ -372,7 +375,13 @@ export class CheckoutService {
 
   async createOrder(
     customerId: string,
-    input: { checkoutOperationId: string; contact: CheckoutContactDto; paymentMethod?: string; deliveryRecipient?: string },
+    input: {
+      checkoutOperationId: string;
+      contact: CheckoutContactDto;
+      paymentMethod?: string;
+      deliveryRecipient?: string;
+      shippingQuoteConfirmedAt?: string;
+    },
     idempotencyKey: string | undefined,
     sessionHash?: string,
     accessToken?: string,
@@ -390,7 +399,13 @@ export class CheckoutService {
     if (!await this.findOwnedCart(operation.cartId, customerId, sessionHash)) {
       throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
     }
-    const context = this.readPreparedContext(operation);
+    let context = this.readPreparedContext(operation);
+    if (this.gateway.usesG5Sales?.() &&
+        context?.quoteSnapshot?.shippingSource !== 'G2_REAL' &&
+        (operation.state === CheckoutOperationState.PREPARED ||
+          (operation.state === CheckoutOperationState.SUBMITTED && !operation.externalOrderId))) {
+      this.fail(409, 'SHIPPING_RATE_NOT_AUTHORIZED');
+    }
     let paymentMethod = input.paymentMethod;
 
     if (this.gateway.usesG5Sales?.()) {
@@ -449,6 +464,69 @@ export class CheckoutService {
       }
     }
 
+    if (operation.state === CheckoutOperationState.PREPARED && this.gateway.usesRealG2ShippingQuotes?.()) {
+      const previousQuote = context?.quoteSnapshot?.g2ShippingQuote;
+      if (!context || !previousQuote || !accessToken) this.fail(409, 'SHIPPING_QUOTE_CONTEXT_UNAVAILABLE');
+      let nextShippingQuote: G2ShippingQuoteSnapshot;
+      try {
+        nextShippingQuote = await this.gateway.requoteG2Shipping({
+          customerId,
+          customerAccessToken: accessToken,
+          addressId: context.addressId,
+          lines: context.lines,
+          previousQuote,
+        });
+      } catch (error) {
+        this.throwProviderError(error, 'SHIPPING_RATE_UNAVAILABLE');
+      }
+      const previousShipping = context.quoteSnapshot!.shipping;
+      const changed = Math.round(previousShipping.amount * 100) !== Math.round(nextShippingQuote.amount * 100);
+      const confirmationRequired = context.quoteSnapshot!.shippingConfirmationRequired === true;
+      const confirmedCurrentQuote = input.shippingQuoteConfirmedAt === previousQuote.quotedAt;
+      if (!changed && confirmationRequired && !confirmedCurrentQuote) {
+        this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context, previousShipping.amount));
+      }
+      const shipping = {
+        amount: nextShippingQuote.amount,
+        currency: nextShippingQuote.currency,
+        estimatedDays: nextShippingQuote.estimatedDays,
+      };
+      const nextContext: PreparedContext = {
+        ...context,
+        total: {
+          amount: Math.round((context.quoteSnapshot!.subtotal.amount - context.quoteSnapshot!.discount.amount + shipping.amount) * 100) / 100,
+          currency: 'PEN',
+        },
+        quoteSnapshot: {
+          ...context.quoteSnapshot!, shipping, shippingSource: 'G2_REAL', g2ShippingQuote: nextShippingQuote,
+          ...(changed ? { shippingConfirmationRequired: true } : confirmationRequired ? { shippingConfirmationRequired: false } : {}),
+        },
+      };
+      const saved = await this.prisma.checkoutOperation.updateMany({
+        where: {
+          id: operation.id,
+          customerId,
+          state: CheckoutOperationState.PREPARED,
+          preparedTotalAmount: context.total.amount,
+        },
+        data: this.preparedContextData(nextContext),
+      });
+      if (!saved.count) {
+        operation = await this.prisma.checkoutOperation.findFirst({ where: { id: operation.id, customerId } });
+        if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
+        context = this.readPreparedContext(operation);
+        if (operation.state === CheckoutOperationState.PREPARED) {
+          if (!context) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+          this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context));
+        }
+      } else {
+        context = nextContext;
+        operation = await this.prisma.checkoutOperation.findFirst({ where: { id: operation.id, customerId } });
+        if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
+        if (changed) this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(nextContext, previousShipping.amount));
+      }
+    }
+
     if (operation.state === CheckoutOperationState.FAILED) {
       this.fail(409, operation.failureCode ?? 'ORDER_NOT_COMPLETED');
     }
@@ -497,6 +575,7 @@ export class CheckoutService {
             id: operation.id,
             customerId,
             state: CheckoutOperationState.PREPARED,
+            ...(this.gateway.usesRealG2ShippingQuotes?.() ? { preparedTotalAmount: context!.total.amount } : {}),
           },
           data: {
             state: CheckoutOperationState.SUBMITTED,
@@ -513,6 +592,11 @@ export class CheckoutService {
         where: { id: operation.id, customerId },
       });
       if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
+      if (operation.state === CheckoutOperationState.PREPARED && this.gateway.usesRealG2ShippingQuotes?.()) {
+        const latestContext = this.readPreparedContext(operation);
+        if (!latestContext) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+        this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(latestContext));
+      }
       if (!claimed.count && operation.requestFingerprint !== requestFingerprint) {
         this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
       }
@@ -780,6 +864,7 @@ export class CheckoutService {
         discount: quote.discount,
         shipping: quote.shipping,
         ...(quote.sources?.shipping ? { shippingSource: quote.sources.shipping } : {}),
+        ...(quote.g2ShippingQuote ? { g2ShippingQuote: quote.g2ShippingQuote } : {}),
         ...(quote.selectedBenefit ? { selectedBenefit: quote.selectedBenefit } : {}),
       },
     };
@@ -909,14 +994,38 @@ export class CheckoutService {
           !('id' in selectedBenefit) || typeof selectedBenefit.id !== 'string' || !selectedBenefit.id.trim() ||
           !('discount' in selectedBenefit) || !money(selectedBenefit.discount))) return {};
     if (selectedBenefit && 'code' in selectedBenefit && typeof selectedBenefit.code !== 'string') return {};
+    const g2Quote = snapshot.g2ShippingQuote;
+    if (g2Quote !== undefined && (
+      typeof g2Quote !== 'object' || g2Quote === null || Array.isArray(g2Quote) ||
+      !('destination' in g2Quote) || typeof g2Quote.destination !== 'object' || g2Quote.destination === null ||
+      Array.isArray(g2Quote.destination) || !('street' in g2Quote.destination) ||
+      typeof g2Quote.destination.street !== 'string' || !g2Quote.destination.street.trim() ||
+      !('district' in g2Quote.destination) || typeof g2Quote.destination.district !== 'string' || !g2Quote.destination.district.trim() ||
+      !('lines' in g2Quote) || !Array.isArray(g2Quote.lines) || g2Quote.lines.length === 0 ||
+      !g2Quote.lines.every((line) => typeof line === 'object' && line !== null && !Array.isArray(line) &&
+        'sku' in line && typeof line.sku === 'string' && line.sku.trim() &&
+        'quantity' in line && typeof line.quantity === 'number' && Number.isInteger(line.quantity) && line.quantity > 0) ||
+      !('amount' in g2Quote) || typeof g2Quote.amount !== 'number' || !Number.isFinite(g2Quote.amount) || g2Quote.amount < 0 ||
+      !('currency' in g2Quote) || g2Quote.currency !== 'PEN' ||
+      !('estimatedDays' in g2Quote) || typeof g2Quote.estimatedDays !== 'number' ||
+      !Number.isFinite(g2Quote.estimatedDays) || g2Quote.estimatedDays < 0 ||
+      !('quotedAt' in g2Quote) || typeof g2Quote.quotedAt !== 'string' || !Number.isFinite(Date.parse(g2Quote.quotedAt)) ||
+      ('zoneName' in g2Quote && typeof g2Quote.zoneName !== 'string') ||
+      ('estimatedDeliveryDate' in g2Quote && typeof g2Quote.estimatedDeliveryDate !== 'string')
+    )) return {};
+    if (snapshot.shippingConfirmationRequired !== undefined && typeof snapshot.shippingConfirmationRequired !== 'boolean') return {};
     return {
       quoteSnapshot: {
         subtotal: snapshot.subtotal,
         discount: snapshot.discount,
         shipping: shipping as CheckoutQuote['shipping'],
-        ...(snapshot.shippingSource === 'G5_FIXTURE' || snapshot.shippingSource === 'MOCK' || snapshot.shippingSource === 'NOT_QUOTED'
+        ...(snapshot.shippingSource === 'G2_REAL' || snapshot.shippingSource === 'G5_FIXTURE' ||
+          snapshot.shippingSource === 'MOCK' || snapshot.shippingSource === 'NOT_QUOTED'
           ? { shippingSource: snapshot.shippingSource }
           : {}),
+        ...(g2Quote !== undefined ? { g2ShippingQuote: g2Quote as unknown as G2ShippingQuoteSnapshot } : {}),
+        ...(snapshot.shippingConfirmationRequired !== undefined
+          ? { shippingConfirmationRequired: snapshot.shippingConfirmationRequired } : {}),
         ...(selectedBenefit ? { selectedBenefit: selectedBenefit as CheckoutQuote['selectedBenefit'] } : {}),
         ...(snapshot.revalidationSource === 'G6_REAL' || snapshot.revalidationSource === 'G5_FIXTURE' || snapshot.revalidationSource === 'MOCK'
           ? { revalidationSource: snapshot.revalidationSource }
@@ -976,6 +1085,15 @@ export class CheckoutService {
     const expiresAt = Date.parse(quote.expiresAt);
     const validMoney = (money: { amount: number; currency: string } | undefined) =>
       Boolean(money && Number.isFinite(money.amount) && money.amount >= 0 && money.currency === 'PEN');
+    const g2Quote = quote.g2ShippingQuote;
+    const validG2Snapshot = quote.sources?.shipping !== 'G2_REAL' || Boolean(g2Quote &&
+      g2Quote.currency === 'PEN' && Number.isFinite(g2Quote.amount) && g2Quote.amount >= 0 &&
+      g2Quote.amount === quote.shipping.amount && g2Quote.estimatedDays === quote.shipping.estimatedDays &&
+      typeof g2Quote.destination.street === 'string' && g2Quote.destination.street.trim() &&
+      typeof g2Quote.destination.district === 'string' && g2Quote.destination.district.trim() &&
+      Number.isFinite(Date.parse(g2Quote.quotedAt)) && Array.isArray(g2Quote.lines) &&
+      JSON.stringify(g2Quote.lines.map((line) => [line.sku, line.quantity]).sort()) ===
+        JSON.stringify(quote.lines.map((line) => [line.sku, line.quantity]).sort()));
     if (
       !quote.quoteId ||
       !Number.isFinite(expiresAt) ||
@@ -988,7 +1106,8 @@ export class CheckoutService {
       !validMoney(quote.shipping) ||
       !Number.isFinite(quote.shipping?.estimatedDays) || quote.shipping.estimatedDays < 0 ||
       !Array.isArray(quote.lines) || quote.lines.length === 0 ||
-      !quote.lines.every((line) => Boolean(line.sku?.trim()) && Number.isInteger(line.quantity) && line.quantity > 0)
+      !quote.lines.every((line) => Boolean(line.sku?.trim()) && Number.isInteger(line.quantity) && line.quantity > 0) ||
+      !validG2Snapshot
     ) {
       this.fail(503, code);
     }
@@ -1024,6 +1143,20 @@ export class CheckoutService {
     ) {
       this.fail(503, 'SALES_UNAVAILABLE');
     }
+  }
+
+  private shippingPriceChangeDetails(context: PreparedContext, previousAmount?: number): Record<string, unknown> {
+    const quote = context.quoteSnapshot?.g2ShippingQuote;
+    return {
+      ...(previousAmount === undefined ? {} : { previousShippingAmount: previousAmount }),
+      shippingQuote: {
+        amount: context.quoteSnapshot?.shipping.amount,
+        currency: context.quoteSnapshot?.shipping.currency,
+        estimatedDays: context.quoteSnapshot?.shipping.estimatedDays,
+        quotedAt: quote?.quotedAt,
+      },
+      total: context.total,
+    };
   }
 
   private async invalidatePreparedOperations(customerId: string): Promise<void> {
@@ -1130,6 +1263,8 @@ export class CheckoutService {
       ADDRESS_SERVICE_UNAVAILABLE: { status: 503, code: 'ADDRESS_SERVICE_UNAVAILABLE' },
       ADDRESS_TIMEOUT: { status: 503, code: 'ADDRESS_SERVICE_UNAVAILABLE' },
       NO_SHIPPING_COVERAGE: { status: 409, code: 'NO_SHIPPING_COVERAGE' },
+      SHIPPING_QUOTE_NOT_EXACT: { status: 409, code: 'SHIPPING_QUOTE_NOT_EXACT' },
+      SHIPPING_ADDRESS_CHANGED: { status: 409, code: 'SHIPPING_ADDRESS_CHANGED' },
       LINE_NOT_AVAILABLE: { status: 409, code: 'LINE_NOT_AVAILABLE' },
       QUOTE_UNAVAILABLE: { status: 503, code: 'QUOTE_UNAVAILABLE' },
       QUOTE_TIMEOUT: { status: 503, code: 'QUOTE_UNAVAILABLE' },

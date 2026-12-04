@@ -12,6 +12,7 @@ import {
   CheckoutContact,
   CheckoutQuote,
   DeliveryAddress,
+  G2ShippingQuoteSnapshot,
   Money,
   QuoteLine,
   SalesOrder,
@@ -26,12 +27,13 @@ import { ProviderError } from './provider-error';
 import { G5SalesProvider, G5CreateOrderRequest } from './g5-sales.provider';
 import { G6CheckoutProvider } from './g6-checkout.provider';
 import { createG6PromotionsAdapter } from './g6-promotions.adapter';
+import { G2ShippingQuotesProvider } from './g2-shipping-quotes.provider';
 
 const PRISM_ADDRESS_BASE = 'http://localhost:4010';
 const FIXTURE_ADDRESS_BASE = 'http://security.mock';
 const G5_FIXTURE_QUOTE_PREFIX = 'Q-G5-MOCK-';
-// Academic integration fallback until G2 confirms shipping quotes; based on the F-023 example.
-const INTEGRATION_SHIPPING_PEN = 15;
+// Retained only for explicitly mocked/local checkout runs.
+const MOCK_SHIPPING_PEN = 15;
 
 interface Envelope<T> {
   data: T;
@@ -48,6 +50,7 @@ export class MarketplaceGateway {
     private readonly config: ConfigService,
     @Optional() private readonly g5Sales?: G5SalesProvider,
     @Optional() private readonly g6Checkout?: G6CheckoutProvider,
+    @Optional() private readonly g2ShippingQuotes?: G2ShippingQuotesProvider,
   ) {}
 
   usesG5Sales(): boolean {
@@ -64,6 +67,10 @@ export class MarketplaceGateway {
 
   usesG6PromotionsCheckout(): boolean {
     return this.config.get<string>('CHECKOUT_COMMERCE_SOURCE') === 'g6-checkout';
+  }
+
+  usesRealG2ShippingQuotes(): boolean {
+    return this.usesG6PromotionsCheckout() && !this.config.get<boolean>('USE_MOCKS', false);
   }
 
   /** `deadlineAt` (ms epoch) acota la consulta a G7 hasta terminar de leer el cuerpo; sin él no cambia nada. */
@@ -219,18 +226,46 @@ export class MarketplaceGateway {
     }
     const amount = price.data.price.saleAmount ?? price.data.price.regularAmount;
     const subtotal = Math.round(amount * 100) / 100;
+    const g2ShippingQuote = this.usesRealG2ShippingQuotes()
+      ? await this.requireG2ShippingQuotes().quote({ address: input.address, lines: input.lines })
+      : undefined;
+    const shipping = g2ShippingQuote
+      ? { amount: g2ShippingQuote.amount, currency: g2ShippingQuote.currency, estimatedDays: g2ShippingQuote.estimatedDays }
+      : { amount: MOCK_SHIPPING_PEN, currency: 'PEN', estimatedDays: 2 };
     const quote: CheckoutQuote = {
       quoteId: `Q-G6-CHECKOUT-${randomUUID()}`,
       expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
       subtotal: { amount: subtotal, currency: 'PEN' }, discount: { amount: 0, currency: 'PEN' },
-      shipping: { amount: INTEGRATION_SHIPPING_PEN, currency: 'PEN', estimatedDays: 2 },
-      total: { amount: Math.round((subtotal + INTEGRATION_SHIPPING_PEN) * 100) / 100, currency: 'PEN' },
+      shipping,
+      total: { amount: Math.round((subtotal + shipping.amount) * 100) / 100, currency: 'PEN' },
       lines: [{ ...input.lines[0], productId, unitPrice: { amount, currency: 'PEN' },
         availability: availability.data.availability }],
       addressId: input.addressId, cartVersion: input.cartVersion,
-      sources: { pricing: 'G6_REAL', shipping: 'MOCK', benefits: 'G6_REAL', inventoryRevalidation: 'G6_REAL' },
+      ...(g2ShippingQuote ? { g2ShippingQuote } : {}),
+      sources: { pricing: 'G6_REAL', shipping: g2ShippingQuote ? 'G2_REAL' : 'MOCK', benefits: 'G6_REAL', inventoryRevalidation: 'G6_REAL' },
     };
     return this.g6PromotionsAdapter().evaluateQuote(quote, undefined, customerId);
+  }
+
+  async requoteG2Shipping(input: {
+    customerId: string;
+    customerAccessToken: string;
+    addressId: string;
+    lines: QuoteLine[];
+    previousQuote: G2ShippingQuoteSnapshot;
+  }): Promise<G2ShippingQuoteSnapshot> {
+    const addresses = await this.listAddresses(input.customerId, input.customerAccessToken);
+    const address = addresses.find((candidate) => candidate.addressId === input.addressId);
+    if (!address || address.street !== input.previousQuote.destination.street ||
+        address.district !== input.previousQuote.destination.district) {
+      throw new ProviderError(409, 'SHIPPING_ADDRESS_CHANGED');
+    }
+    return this.requireG2ShippingQuotes().quote({ address, lines: input.lines });
+  }
+
+  private requireG2ShippingQuotes(): G2ShippingQuotesProvider {
+    if (!this.g2ShippingQuotes) throw new ProviderError(503, 'G2_SHIPPING_INTEGRATION_DISABLED');
+    return this.g2ShippingQuotes;
   }
 
   private async createG6ReadOnlyQuote(input: {
@@ -406,7 +441,8 @@ export class MarketplaceGateway {
         subtotal: Money;
         discount: Money;
         shipping: Money & { estimatedDays: number };
-        shippingSource?: 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+        shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+        g2ShippingQuote?: G2ShippingQuoteSnapshot;
         selectedBenefit?: CheckoutQuote['selectedBenefit'];
       };
     };
@@ -456,7 +492,8 @@ export class MarketplaceGateway {
         subtotal: Money;
         discount: Money;
         shipping: Money & { estimatedDays: number };
-        shippingSource?: 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+        shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+        g2ShippingQuote?: G2ShippingQuoteSnapshot;
         selectedBenefit?: CheckoutQuote['selectedBenefit'];
       };
     };
@@ -539,6 +576,9 @@ export class MarketplaceGateway {
     if (snapshot.subtotal.currency !== snapshot.shipping.currency || snapshot.subtotal.currency !== input.total.currency ||
         Math.round(request.pago.total * 100) !== Math.round((snapshot.subtotal.amount - discountAmount + snapshot.shipping.amount) * 100)) {
       throw new ProviderError(409, 'SALES_ORDER_CONTEXT_INCOMPLETE');
+    }
+    if (snapshot.shippingSource !== 'G2_REAL') {
+      throw new ProviderError(409, 'SHIPPING_RATE_NOT_AUTHORIZED');
     }
     return input.deadlineAt === undefined
       ? this.g5Sales.createOrder(request, input.idempotencyKey)

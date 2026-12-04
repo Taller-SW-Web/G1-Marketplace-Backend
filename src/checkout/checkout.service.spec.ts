@@ -895,7 +895,7 @@ describe('CheckoutService', () => {
         subtotal: { amount: 79.9, currency: 'PEN' },
         discount: { amount: 5, currency: 'PEN' },
         shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
-        shippingSource: 'MOCK',
+        shippingSource: 'G2_REAL',
         selectedBenefit: { type: 'PROMOTION', id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
       },
     };
@@ -924,17 +924,15 @@ describe('CheckoutService', () => {
       total: { amount: 89.9, currency: 'PEN' },
       quote: expect.objectContaining({ quoteSnapshot: expect.objectContaining({
         discount: { amount: 5, currency: 'PEN' },
-        shippingSource: 'MOCK',
+        shippingSource: 'G2_REAL',
         selectedBenefit: { type: 'PROMOTION', id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
       }) }),
     }));
   });
 
-  it('submits a prepared G5 order with the existing fixed shipping amount', async () => {
+  it('does not submit a prepared G5 order with fixed MOCK shipping', async () => {
     const operation = {
       ...baseOperation(),
-      preparedTotalAmount: 94.9,
-      preparedLines: [{ sku: 'SKU-1', quantity: 1, productId: 'PROD-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
       preparedQuoteSnapshot: {
         subtotal: { amount: 79.9, currency: 'PEN' },
         discount: { amount: 0, currency: 'PEN' },
@@ -942,33 +940,117 @@ describe('CheckoutService', () => {
         shippingSource: 'MOCK',
       },
     };
-    prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) => where.id ? operation : null);
-    prisma.checkoutOperation.updateMany.mockImplementation(async ({ where, data }) => {
-      if (!where.id) return { count: 0 };
-      Object.assign(operation, data);
-      return { count: 1 };
-    });
-    prisma.checkoutOperation.update.mockImplementation(async ({ data }) => { Object.assign(operation, data); return operation; });
+    prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
     gateway.usesG5Sales.mockReturnValue(true);
-    const order = { pedidoId: 'PED-2026-00012', estado: 'PAGADO' as const,
-      total: { amount: 94.9, currency: 'PEN' as const }, createdAt: new Date().toISOString() };
-    gateway.createOrder.mockResolvedValue(order);
-    gateway.getOrder.mockResolvedValue(order);
 
-    const result = await service.createOrder(customerId, {
+    await expect(service.createOrder(customerId, {
       checkoutOperationId: operationId,
       contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
       paymentMethod: 'SIMULADO',
-    }, '66666666-6666-4666-8666-666666666666');
+    }, '66666666-6666-4666-8666-666666666666')).rejects.toMatchObject({
+      status: 409,
+      response: { error: { code: 'SHIPPING_RATE_NOT_AUTHORIZED' } },
+    });
 
-    expect(result.status).toBe(200);
-    expect(result.data.state).toBe('SUCCEEDED');
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('persists a changed exact G2 tariff and stops before submitting the order to G5', async () => {
+    const oldG2Quote = {
+      destination: { street: 'Av. Lima 123', district: 'Miraflores' },
+      lines: [{ sku: 'SKU-1', quantity: 1 }],
+      amount: 10,
+      currency: 'PEN' as const,
+      estimatedDays: 2,
+      quotedAt: '2026-12-01T15:00:00.000Z',
+    };
+    const nextG2Quote = { ...oldG2Quote, amount: 12.5, quotedAt: '2026-12-01T15:05:00.000Z' };
+    const operation = {
+      ...baseOperation(),
+      preparedTotalAmount: 89.9,
+      preparedLines: [{ sku: 'SKU-1', quantity: 1, productId: 'PROD-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 79.9, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 10, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
+        g2ShippingQuote: oldG2Quote,
+      },
+    };
+    prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ where, data }) => {
+      if (where.state === CheckoutOperationState.PREPARED && where.preparedTotalAmount === operation.preparedTotalAmount) {
+        Object.assign(operation, data);
+        return { count: 1 };
+      }
+      return { count: 0 };
+    });
+    gateway.usesG5Sales.mockReturnValue(true);
+    Object.assign(gateway, {
+      usesRealG2ShippingQuotes: jest.fn().mockReturnValue(true),
+      requoteG2Shipping: jest.fn().mockResolvedValue(nextG2Quote),
+    });
+
+    await expect(service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'SIMULADO',
+    }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token')).rejects.toMatchObject({
+      status: 409,
+      response: { error: {
+        code: 'SHIPPING_PRICE_CHANGED',
+        previousShippingAmount: 10,
+        shippingQuote: { amount: 12.5, currency: 'PEN', estimatedDays: 2, quotedAt: nextG2Quote.quotedAt },
+        total: { amount: 92.4, currency: 'PEN' },
+      } },
+    });
+
+    expect(operation.state).toBe(CheckoutOperationState.PREPARED);
+    expect(operation.preparedTotalAmount).toBe(92.4);
+    expect(operation.preparedQuoteSnapshot).toMatchObject({
+      shipping: { amount: 12.5, currency: 'PEN' },
+      g2ShippingQuote: nextG2Quote,
+      shippingConfirmationRequired: true,
+    });
+    expect((gateway as unknown as { requoteG2Shipping: jest.Mock }).requoteG2Shipping).toHaveBeenCalledWith(expect.objectContaining({
+      addressId: 'ADR-1', lines: operation.preparedLines,
+      previousQuote: oldG2Quote,
+    }));
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+
+    await expect(service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'SIMULADO',
+    }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token')).rejects.toMatchObject({
+      status: 409,
+      response: { error: { code: 'SHIPPING_PRICE_CHANGED' } },
+    });
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+
+    const paidOrder = {
+      pedidoId: 'PED-2026-00019', estado: 'PAGADO' as const,
+      total: { amount: 92.4, currency: 'PEN' as const }, createdAt: new Date().toISOString(),
+    };
+    gateway.createOrder.mockResolvedValue(paidOrder);
+    gateway.getOrder.mockResolvedValue(paidOrder);
+    prisma.checkoutOperation.update.mockImplementation(async ({ data }) => Object.assign(operation, data));
+    const confirmed = await service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'SIMULADO',
+      shippingQuoteConfirmedAt: nextG2Quote.quotedAt,
+    }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token');
+
+    expect(confirmed.data).toMatchObject({ state: 'SUCCEEDED', orderId: 'PED-2026-00019' });
+    expect(operation.preparedQuoteSnapshot).toMatchObject({ shippingConfirmationRequired: false });
+    expect(gateway.createOrder).toHaveBeenCalledTimes(1);
     expect(gateway.createOrder).toHaveBeenCalledWith(expect.objectContaining({
-      total: { amount: 94.9, currency: 'PEN' },
-      quote: expect.objectContaining({ quoteSnapshot: expect.objectContaining({
-        shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
-        shippingSource: 'MOCK',
-      }) }),
+      total: { amount: 92.4, currency: 'PEN' },
+      quote: expect.objectContaining({
+        quoteSnapshot: expect.objectContaining({ shipping: { amount: 12.5, currency: 'PEN', estimatedDays: 2 } }),
+      }),
     }));
   });
 
@@ -1352,7 +1434,7 @@ describe('CheckoutService', () => {
         subtotal: { amount: 340, currency: 'PEN' },
         discount: { amount: 0, currency: 'PEN' },
         shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
-        shippingSource: 'MOCK',
+        shippingSource: 'G2_REAL',
       },
     };
     prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
