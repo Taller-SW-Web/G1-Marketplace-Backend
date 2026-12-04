@@ -166,7 +166,7 @@ async function run() {
       corsAllowed.status === 204 &&
       corsAllowed.acao === allowedOrigin &&
       corsAllowed.acac === 'true',
-    corsEvilOriginRejected: corsBlocked.acao === null,
+    corsEvilOriginRejected: corsBlocked.status === 204 && corsBlocked.acao === null,
     loadThresholdsPassed: loadMetrics.passed,
   };
 

@@ -37,8 +37,11 @@ node scripts/verify-ops-217.mjs
   - Emitido exclusivamente desde el BFF mediante OAuth2 `client_credentials` (`modulo-marketplace` → `G7_TOKEN_URL`), nunca expuesto al navegador ni a respuestas del frontend.
   - Verificado en vivo contra el nuevo APIM de G6 (`https://apim-g6-productos-chile.azure-api.net`) con `HTTP 200 REAL` (`20504a5a-7c9f-4e3d-bce4-a5b14fe2eff7`).
 - **CORS y protección CSRF según transporte:**
-  - `src/http/cors-options.ts` + `azure-apim/policies/api-policy.xml`: lista blanca estricta (`CORS_ORIGINS=https://g1-marketplace-frontend.vercel.app`) con `credentials: true`; orígenes externos (`https://evil-cors-probe.example`) no reciben `Access-Control-Allow-Origin`.
-  - Cookies de sesión configuradas con atributos de seguridad (`HttpOnly`, `SameSite`, `Secure` en producción) y proxy BFF en Next.js (`src/app/api/checkout/[...path]/route.ts`).
+  - **CORS (demostrado en vivo por `scripts/verify-ops-217.mjs`):** `src/http/cors-options.ts` + `azure-apim/policies/api-policy.xml` aplican lista blanca estricta (`CORS_ORIGINS=https://g1-marketplace-frontend.vercel.app`) con `credentials: true`. La corrida en vivo verifica `OPTIONS` autorizado (`HTTP 204`, `ACAO === allowedOrigin`, `ACAC === 'true'`) y `OPTIONS` de origen no autorizado (`https://evil-cors-probe.example` → `HTTP 204`, `ACAO === null`, rechazando también wildcard `*`).
+  - **CSRF (trazado en pruebas E2E negativas de cookie + `Origin`):** la corrida `scripts/verify-ops-217.mjs` solo ejecuta preflights `OPTIONS` (CORS); la protección negativa de **CSRF** sobre mutaciones con cookie de sesión está cubierta y verificada en CI (`npm run test:e2e`, job `auth-session` en `.github/workflows/auth-h4.yml` y `2. Integración (PostgreSQL 16)` en `.github/workflows/cicd.yml`) por `test/auth-g7.e2e-spec.ts`:
+    - `test/auth-g7.e2e-spec.ts:261-274`: `POST /api/v1/wishlist/items` con cookie `g1_session` y `Origin` vacío (`''`) o no autorizado (`https://evil.test`) → rechazado con **`HTTP 403`** sin invocar elegibilidad ni BD.
+    - `test/auth-g7.e2e-spec.ts:295-301` (`enforces CSRF and rejects token injection in bodies`): `POST /api/v1/auth/login` sin `Origin` → `403`; `POST /api/v1/auth/logout` con cookie y `Origin: https://evil.test` → `403`; `DELETE /api/v1/wishlist/items/ONLY-A` con cookie sin `Origin` → `403`.
+    - Cookies de sesión emitidas con `HttpOnly` (verificado en `test/auth-g7.e2e-spec.ts:140`), `SameSite` y `Secure` en producción.
 
 ---
 
