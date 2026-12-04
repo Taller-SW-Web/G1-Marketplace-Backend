@@ -59,7 +59,11 @@ export class ProductRecommendationsController {
       if (error instanceof BffCatalogException) throw error;
       if (error instanceof CatalogError) {
         const status = error.status;
-        const code = status === 400 ? INVALID_PRODUCT_SLUG : 'RECOMMENDATIONS_UNAVAILABLE';
+        const code = status === 400
+          ? INVALID_PRODUCT_SLUG
+          : status === 404
+            ? 'NOT_FOUND'
+            : 'RECOMMENDATIONS_UNAVAILABLE';
         throw new BffCatalogException(status, code, 'No se pudieron obtener las recomendaciones');
       }
       throw new BffCatalogException(503, 'RECOMMENDATIONS_UNAVAILABLE', 'No se pudieron obtener las recomendaciones');

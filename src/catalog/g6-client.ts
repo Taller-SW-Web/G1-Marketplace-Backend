@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { Logger } from '@nestjs/common';
 import { CatalogError } from './errors';
 import { assertPublicCatalogRead } from './public-read-only';
@@ -53,7 +54,7 @@ export function createG6Client(env: CatalogEnvironment, fetchImpl: CatalogFetch 
   const auth = createG6Auth(env, fetchImpl, timeoutMs, options.requestedScopes);
 
   async function request(path: string, requestId?: string,
-    options: { allowProductNotFound?: boolean; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<unknown> {
+    options: { allowProductNotFound?: boolean; notFoundIsError?: boolean; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<unknown> {
     const url = new URL(path, base);
     if (url.origin !== base.origin) throw invalidProvider('PUBLIC_READ_ONLY_ROUTE_NOT_ALLOWED');
     if (authMode === 'public-read-only') {
@@ -76,15 +77,33 @@ export function createG6Client(env: CatalogEnvironment, fetchImpl: CatalogFetch 
       // Public-read-only additionally enforces the route/query allowlist above.
       const authorization = await auth.getAuthorization();
       if (authorization) headers.Authorization = authorization;
+      const startedAt = performance.now();
       const response = await fetchImpl(url, {
         method: 'GET', headers, credentials: 'omit',
         redirect: 'error', cache: 'no-store',
         signal: options.signal ?? AbortSignal.timeout(options.timeoutMs ?? timeoutMs),
       });
+      const upstreamOperation = path.startsWith('/api/v1/recomendaciones')
+        ? 'recommendations'
+        : path.startsWith('/api/v1/productos/por-slug/')
+          ? 'product_by_slug'
+          : path.startsWith('/api/v1/productos/')
+            ? 'product_detail'
+            : 'catalog_read';
+      Logger.log(JSON.stringify({
+        event: 'catalog_provider_response',
+        requestId: providerRequestId,
+        upstreamOperation,
+        status: response.status,
+        elapsedMs: Math.round(performance.now() - startedAt),
+      }), 'CatalogProvider');
       if (!response.ok) {
         if (options.allowProductNotFound && response.status === 404) {
           const problem: unknown = await response.json();
-          if (record(problem) && problem.code === 'PRODUCTO_NO_ENCONTRADO') return null;
+          if (record(problem) && problem.code === 'PRODUCTO_NO_ENCONTRADO') {
+            if (!options.notFoundIsError) return null;
+            throw new CatalogError('NOT_FOUND', 404, 'PRODUCTO_NO_ENCONTRADO');
+          }
         }
         if (response.status === 422) {
           const problem: unknown = await response.json();
