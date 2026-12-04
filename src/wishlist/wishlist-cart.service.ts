@@ -32,7 +32,7 @@ export class WishlistCartService {
             const favorites = await tx.$queryRaw<Array<{ id: string }>>`
               SELECT id FROM wishlist_items WHERE customer_id = ${customerId}::uuid AND product_id = ${productId} FOR SHARE`;
             if (!favorites.length) throw new ApiError(409, 'CART_CONFLICT', 'El favorito ya no está disponible');
-            const addition = await this.cart.addItemInTransaction(tx, { customerId, sku, quantity: 1 },
+            const addition = await this.cart.addItemInTransaction(tx, { customerId, sku, productId, quantity: 1 },
               async () => commercial, expectedTotalQuantity);
             if (!addition.data.cartId) throw new Error('Missing committed cart');
             return { productId, cart: { ...addition.data, cartId: addition.data.cartId } };

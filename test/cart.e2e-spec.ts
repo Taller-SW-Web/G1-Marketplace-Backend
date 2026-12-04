@@ -17,12 +17,20 @@ describe('CartController (e2e)', () => {
     getCurrentCart: jest.fn(),
     updateItemQuantity: jest.fn(),
     removeItemFromCart: jest.fn(),
+    mergeAnonymousCart: jest.fn(),
+    moveItemToWishlist: jest.fn(),
+    getAnonymousCartItems: jest.fn(),
+    getActiveItemForCustomer: jest.fn(),
   };
   // Precio vigente confirmado (el servicio real consulta a G6; aquí se simula su respuesta).
   const confirmedQuote = { amount: 259, currency: 'PEN', version: 7 };
   const mockPricing = {
     quote: jest.fn(),
     tryQuote: jest.fn(),
+    assertAvailableForCart: jest.fn(),
+    checkAvailability: jest.fn(),
+    enrichCartSnapshot: jest.fn(),
+    verifyProductEligibleForWishlist: jest.fn(),
   };
 
   const issuer = 'http://127.0.0.1:4010';
@@ -102,6 +110,12 @@ describe('CartController (e2e)', () => {
     jest.clearAllMocks();
     mockPricing.quote.mockResolvedValue(confirmedQuote);
     mockPricing.tryQuote.mockResolvedValue(confirmedQuote);
+    mockPricing.assertAvailableForCart.mockResolvedValue(undefined);
+    mockPricing.checkAvailability.mockResolvedValue(undefined);
+    mockPricing.enrichCartSnapshot.mockImplementation(async (snapshot) => snapshot);
+    mockPricing.verifyProductEligibleForWishlist.mockResolvedValue(undefined);
+    mockCartService.getAnonymousCartItems.mockResolvedValue([]);
+    mockCartService.getActiveItemForCustomer.mockResolvedValue(null);
     jest.spyOn(global, 'fetch').mockImplementation(async (url) => {
       if (String(url).includes('/jwks')) {
         return {
@@ -446,6 +460,289 @@ describe('CartController (e2e)', () => {
         .expect(400);
 
       expect(mockCartService.updateItemQuantity).not.toHaveBeenCalled();
+    });
+
+    it('rejects quantity update with 404 SKU_NOT_AVAILABLE when G6 reports OUT_OF_STOCK', async () => {
+      mockPricing.checkAvailability.mockResolvedValue('OUT_OF_STOCK');
+
+      const res = await request(app.getHttpServer())
+        .patch('/api/v1/carts/current/items/ADI-IG7760-42')
+        .send({ quantity: 2 })
+        .expect(404);
+
+      expect(JSON.stringify(res.body)).toContain('SKU_NOT_AVAILABLE');
+      expect(mockCartService.updateItemQuantity).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('F-016 / F-018 / F-019: G6 availability, productId persistence, delete version and cache headers', () => {
+    it('rejects adding an OUT_OF_STOCK SKU with 404 SKU_NOT_AVAILABLE before writing to DB', async () => {
+      mockPricing.assertAvailableForCart.mockRejectedValue(
+        new ApiError(404, 'SKU_NOT_AVAILABLE', 'El producto solicitado está agotado y no puede agregarse al carrito.'),
+      );
+
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/carts/current/items')
+        .send({ sku: 'ADI-OUT-42', productId: '32a4172c-81b2-b643-1d0f-ae66f627f2ef', quantity: 1 })
+        .expect(404);
+
+      expect(JSON.stringify(res.body)).toContain('SKU_NOT_AVAILABLE');
+      expect(mockCartService.addItemToCart).not.toHaveBeenCalled();
+    });
+
+    it('persists productId on POST /api/v1/carts/current/items alongside sku', async () => {
+      const productId = '32a4172c-81b2-b643-1d0f-ae66f627f2ef';
+      mockCartService.addItemToCart.mockResolvedValue({
+        status: 201,
+        code: 'ITEM_CREATED',
+        data: { cartId: 'cart-123', version: 1, items: [{ sku: 'ADI-IG7760-42', quantity: 1 }] },
+      });
+
+      await request(app.getHttpServer())
+        .post('/api/v1/carts/current/items')
+        .send({ sku: 'ADI-IG7760-42', productId, quantity: 1 })
+        .expect(201);
+
+      expect(mockPricing.assertAvailableForCart).toHaveBeenCalledWith('ADI-IG7760-42', productId);
+      expect(mockCartService.addItemToCart).toHaveBeenCalledWith(
+        expect.objectContaining({ sku: 'ADI-IG7760-42', productId, quantity: 1 }),
+        expect.any(Function),
+      );
+    });
+
+    it('DELETE /api/v1/carts/current/items/:sku forwards If-Match and returns 204 with X-Cart-Version', async () => {
+      mockCartService.removeItemFromCart.mockResolvedValue({ mutated: true, version: 4 });
+
+      const res = await request(app.getHttpServer())
+        .delete('/api/v1/carts/current/items/ADI-IG7760-42')
+        .set('Cookie', ['cart_session=anon-session-1'])
+        .set('If-Match', '3')
+        .expect(204);
+
+      expect(res.headers['x-cart-version']).toBe('4');
+      expect(res.headers['cache-control']).toBe('no-store, private');
+      expect(mockCartService.removeItemFromCart).toHaveBeenCalledWith({
+        sessionHash: 'anon-session-1',
+        customerId: undefined,
+        sku: 'ADI-IG7760-42',
+        expectedVersion: 3,
+      });
+    });
+
+    it('GET /api/v1/carts/current returns Cache-Control no-store, private and enriched snapshot', async () => {
+      const localSnapshot = {
+        cartId: 'cart-123',
+        version: 2,
+        items: [{ sku: 'ADI-IG7760-42', quantity: 1, availability: 'AVAILABLE', attention: null }],
+        subtotal: { amount: 259, currency: 'PEN' },
+      };
+      const enrichedSnapshot = {
+        ...localSnapshot,
+        items: [{ sku: 'ADI-IG7760-42', quantity: 1, availability: 'OUT_OF_STOCK', attention: 'SIN_STOCK' }],
+      };
+      mockCartService.getCurrentCart.mockResolvedValue(localSnapshot);
+      mockPricing.enrichCartSnapshot.mockResolvedValue(enrichedSnapshot);
+
+      const res = await request(app.getHttpServer())
+        .get('/api/v1/carts/current')
+        .set('Cookie', ['cart_session=anon-session-1'])
+        .expect(200);
+
+      expect(res.headers['cache-control']).toBe('no-store, private');
+      expect(mockPricing.enrichCartSnapshot).toHaveBeenCalledWith(localSnapshot);
+      expect(res.body.data.items[0]).toMatchObject({ availability: 'OUT_OF_STOCK', attention: 'SIN_STOCK' });
+    });
+  });
+
+  describe('TASK-F020-BE-001: POST /api/v1/carts/current/merge-anonymous', () => {
+    const customerId = '11111111-1111-4111-8111-111111111111';
+
+    it('rejects unauthenticated merge with 401 UNAUTHENTICATED', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/carts/current/merge-anonymous')
+        .set('Cookie', ['cart_session=anon-1'])
+        .expect(401);
+
+      expect(mockCartService.mergeAnonymousCart).not.toHaveBeenCalled();
+    });
+
+    it('merges anonymous cart, returns X-Cart-Version and invalidates cart_session cookie', async () => {
+      const token = makeValidToken(customerId);
+      mockCartService.mergeAnonymousCart.mockResolvedValue({
+        cartId: 'auth-cart-1',
+        version: 5,
+        merged: true,
+        adjustments: [{ sku: 'SKU-CAP', requestedQuantity: 105, confirmedQuantity: 99, reason: 'STOCK_LIMIT' }],
+      });
+
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/carts/current/merge-anonymous')
+        .set('Authorization', `Bearer ${token}`)
+        .set('Cookie', ['cart_session=anon-merge-1'])
+        .expect(201);
+
+      expect(res.headers['x-cart-version']).toBe('5');
+      expect(res.headers['set-cookie'][0]).toContain('cart_session=;');
+      expect(res.headers['set-cookie'][0]).toContain('Max-Age=0');
+      expect(res.body.data).toMatchObject({ cartId: 'auth-cart-1', version: 5, merged: true });
+      expect(mockCartService.mergeAnonymousCart).toHaveBeenCalledWith({
+        customerId,
+        sessionHash: 'anon-merge-1',
+      });
+    });
+
+    it('revalidates anonymous SKUs against G6 before opening merge transaction in REAL catalog mode', async () => {
+      const prevSource = process.env.CATALOG_SOURCE;
+      process.env.CATALOG_SOURCE = 'real';
+      try {
+        const token = makeValidToken(customerId);
+        mockCartService.getAnonymousCartItems.mockResolvedValue([
+          { sku: 'ADI-OK', productId: '32a4172c-81b2-b643-1d0f-ae66f627f2ef' },
+          { sku: 'ADI-OUT', productId: '44a4172c-81b2-b643-1d0f-ae66f627f2ef' },
+        ]);
+        mockPricing.tryQuote
+          .mockResolvedValueOnce({ amount: 259, currency: 'PEN', version: 8 })
+          .mockResolvedValueOnce(undefined);
+        mockPricing.checkAvailability
+          .mockResolvedValueOnce('AVAILABLE')
+          .mockResolvedValueOnce('OUT_OF_STOCK');
+        mockCartService.mergeAnonymousCart.mockResolvedValue({
+          cartId: 'auth-cart-real',
+          version: 2,
+          merged: true,
+          adjustments: [{ sku: 'ADI-OUT', requestedQuantity: 1, confirmedQuantity: 0, reason: 'STOCK_LIMIT' }],
+        });
+
+        await request(app.getHttpServer())
+          .post('/api/v1/carts/current/merge-anonymous')
+          .set('Authorization', `Bearer ${token}`)
+          .set('Cookie', ['cart_session=anon-real-1'])
+          .expect(201);
+
+        const callArg = mockCartService.mergeAnonymousCart.mock.calls[0][0];
+        expect(callArg.revalidatedQuotes.get('ADI-OK')).toEqual({ amount: 259, currency: 'PEN', version: 8 });
+        expect(callArg.outOfStockSkus.has('ADI-OUT')).toBe(true);
+      } finally {
+        if (prevSource === undefined) delete process.env.CATALOG_SOURCE;
+        else process.env.CATALOG_SOURCE = prevSource;
+      }
+    });
+  });
+
+  describe('TASK-F021-BE-001: POST /api/v1/carts/current/items/:sku/move-to-wishlist', () => {
+    const customerId = '11111111-1111-4111-8111-111111111111';
+    const productUuid = '32a4172c-81b2-b643-1d0f-ae66f627f2ef';
+
+    it('rejects unauthenticated move-to-wishlist with 401 UNAUTHENTICATED', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/carts/current/items/SKU-001/move-to-wishlist')
+        .expect(401);
+
+      expect(mockCartService.moveItemToWishlist).not.toHaveBeenCalled();
+    });
+
+    it('moves item to wishlist, forwards If-Match and sets X-Cart-Version', async () => {
+      const token = makeValidToken(customerId);
+      mockCartService.moveItemToWishlist.mockResolvedValue({
+        cartId: 'auth-cart-1',
+        version: 6,
+        productId: productUuid,
+        wishlistCreated: true,
+      });
+
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/carts/current/items/ADI-IG7760-42/move-to-wishlist')
+        .set('Authorization', `Bearer ${token}`)
+        .set('If-Match', '"5"')
+        .expect(201);
+
+      expect(res.headers['x-cart-version']).toBe('6');
+      expect(res.body.data).toEqual({
+        cartId: 'auth-cart-1',
+        version: 6,
+        productId: productUuid,
+        wishlistCreated: true,
+      });
+      expect(mockCartService.moveItemToWishlist).toHaveBeenCalledWith({
+        customerId,
+        sku: 'ADI-IG7760-42',
+        expectedVersion: 5,
+        requireStoredProductId: false,
+      });
+    });
+
+    it('verifies product eligibility in G6 before moving to wishlist in REAL catalog mode', async () => {
+      const prevSource = process.env.CATALOG_SOURCE;
+      process.env.CATALOG_SOURCE = 'real';
+      try {
+        const token = makeValidToken(customerId);
+        mockCartService.getActiveItemForCustomer.mockResolvedValue({ productId: productUuid });
+        mockCartService.moveItemToWishlist.mockResolvedValue({
+          cartId: 'auth-cart-1',
+          version: 7,
+          productId: productUuid,
+          wishlistCreated: false,
+        });
+
+        await request(app.getHttpServer())
+          .post('/api/v1/carts/current/items/ADI-IG7760-42/move-to-wishlist')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(201);
+
+        expect(mockPricing.verifyProductEligibleForWishlist).toHaveBeenCalledWith(productUuid);
+        expect(mockCartService.moveItemToWishlist).toHaveBeenCalledWith({
+          customerId,
+          sku: 'ADI-IG7760-42',
+          expectedVersion: undefined,
+          requireStoredProductId: true,
+        });
+      } finally {
+        if (prevSource === undefined) delete process.env.CATALOG_SOURCE;
+        else process.env.CATALOG_SOURCE = prevSource;
+      }
+    });
+
+    it('rejects move-to-wishlist in REAL mode when stored productId is missing (404 PRODUCT_NOT_AVAILABLE)', async () => {
+      const prevSource = process.env.CATALOG_SOURCE;
+      process.env.CATALOG_SOURCE = 'real';
+      try {
+        const token = makeValidToken(customerId);
+        mockCartService.getActiveItemForCustomer.mockResolvedValue({ productId: null });
+
+        const res = await request(app.getHttpServer())
+          .post('/api/v1/carts/current/items/ADI-IG7760-42/move-to-wishlist')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(404);
+
+        expect(JSON.stringify(res.body)).toContain('PRODUCT_NOT_AVAILABLE');
+        expect(mockCartService.moveItemToWishlist).not.toHaveBeenCalled();
+      } finally {
+        if (prevSource === undefined) delete process.env.CATALOG_SOURCE;
+        else process.env.CATALOG_SOURCE = prevSource;
+      }
+    });
+
+    it('propagates 503 CATALOG_UNAVAILABLE in REAL mode when G6 catalog check fails', async () => {
+      const prevSource = process.env.CATALOG_SOURCE;
+      process.env.CATALOG_SOURCE = 'real';
+      try {
+        const token = makeValidToken(customerId);
+        mockCartService.getActiveItemForCustomer.mockResolvedValue({ productId: productUuid });
+        mockPricing.verifyProductEligibleForWishlist.mockRejectedValue(
+          new ApiError(503, 'CATALOG_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.'),
+        );
+
+        const res = await request(app.getHttpServer())
+          .post('/api/v1/carts/current/items/ADI-IG7760-42/move-to-wishlist')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(503);
+
+        expect(JSON.stringify(res.body)).toContain('CATALOG_UNAVAILABLE');
+        expect(mockCartService.moveItemToWishlist).not.toHaveBeenCalled();
+      } finally {
+        if (prevSource === undefined) delete process.env.CATALOG_SOURCE;
+        else process.env.CATALOG_SOURCE = prevSource;
+      }
     });
   });
 });

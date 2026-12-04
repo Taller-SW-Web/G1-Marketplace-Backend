@@ -582,6 +582,7 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
 
   beforeEach(() => {
     mockTx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       cart: {
         findFirst: jest.fn(),
         create: jest.fn(),
@@ -850,6 +851,73 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
     expect(mockTx.cart.update).not.toHaveBeenCalled();
     expect(mockTx.cartItem.update).not.toHaveBeenCalled();
   });
+
+  it('RN-F020-02: revalidates prices and excludes OUT_OF_STOCK anonymous SKUs with STOCK_LIMIT adjustment', async () => {
+    const anonCart = {
+      id: 'anon-cart-real',
+      currency: 'PEN',
+      state: CartState.ACTIVE,
+      items: [
+        {
+          id: 'anon-1',
+          sku: 'SKU-OK',
+          productId: '32a4172c-81b2-b643-1d0f-ae66f627f2ef',
+          variantId: null,
+          quantity: 1,
+          unitPriceSnapshot: new Prisma.Decimal(100),
+          priceVersion: '1',
+          quotedAt: new Date(),
+        },
+        {
+          id: 'anon-2',
+          sku: 'SKU-OUT',
+          productId: '44a4172c-81b2-b643-1d0f-ae66f627f2ef',
+          variantId: null,
+          quantity: 2,
+          unitPriceSnapshot: new Prisma.Decimal(50),
+          priceVersion: '1',
+          quotedAt: new Date(),
+        },
+      ],
+    };
+    const userCart = {
+      id: 'user-cart-real',
+      customerId: 'cust-123',
+      currency: 'PEN',
+      version: 2,
+      state: CartState.ACTIVE,
+      items: [],
+    };
+
+    mockTx.cart.findFirst.mockResolvedValueOnce(anonCart);
+    mockTx.cart.findFirst.mockResolvedValueOnce(userCart);
+    mockTx.cartItem.create.mockResolvedValueOnce({});
+    mockTx.cart.update.mockResolvedValueOnce({ id: 'user-cart-real', version: 3 });
+    mockTx.cart.update.mockResolvedValueOnce({ id: 'anon-cart-real', state: CartState.MERGED });
+
+    const result = await service.mergeAnonymousCart({
+      customerId: 'cust-123',
+      sessionHash: 'hash-real',
+      revalidatedQuotes: new Map([['SKU-OK', { amount: 259, currency: 'PEN', version: 9 }]]),
+      outOfStockSkus: new Set(['SKU-OUT']),
+    });
+
+    expect(mockTx.$queryRaw).toHaveBeenCalled();
+    expect(result.merged).toBe(true);
+    expect(result.adjustments).toEqual([
+      {
+        sku: 'SKU-OUT',
+        requestedQuantity: 2,
+        confirmedQuantity: 0,
+        reason: 'STOCK_LIMIT',
+      },
+    ]);
+    expect(mockTx.cartItem.create).toHaveBeenCalledTimes(1);
+    const created = mockTx.cartItem.create.mock.calls[0][0].data;
+    expect(created.sku).toBe('SKU-OK');
+    expect(Number(created.unitPriceSnapshot)).toBe(259);
+    expect(created.priceVersion).toBe('9');
+  });
 });
 
 describe('CartService - F-021: moveItemToWishlist', () => {
@@ -1033,5 +1101,24 @@ describe('CartService - F-021: moveItemToWishlist', () => {
 
     expect(mockTx.cartItem.delete).not.toHaveBeenCalled();
     expect(mockTx.cart.update).not.toHaveBeenCalled();
+  });
+
+  it('RN-F021-01: in REAL mode rejects moving an item without stored productId instead of saving SKU', async () => {
+    mockTx.cart.findFirst.mockResolvedValueOnce({
+      id: 'cart-123',
+      version: 2,
+      items: [{ id: 'item-no-pid', sku: 'ADI-IG7760-42', productId: null }],
+    });
+
+    await expect(
+      service.moveItemToWishlist({
+        customerId: 'cust-123',
+        sku: 'ADI-IG7760-42',
+        requireStoredProductId: true,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'PRODUCT_NOT_AVAILABLE' } });
+
+    expect(mockTx.wishlistItem.create).not.toHaveBeenCalled();
+    expect(mockTx.cartItem.delete).not.toHaveBeenCalled();
   });
 });

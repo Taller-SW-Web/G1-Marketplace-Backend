@@ -1,10 +1,13 @@
 import { CartPricingService } from './cart-pricing.service';
 import * as realCommerce from '../catalog/real-commerce';
+import * as g6ClientModule from '../catalog/g6-client';
 import { ApiError } from '../http/api-error';
 
 jest.mock('../catalog/real-commerce');
+jest.mock('../catalog/g6-client');
 
 const mocked = jest.mocked(realCommerce);
+const mockedG6Client = jest.mocked(g6ClientModule);
 const ENV_KEYS = ['CATALOG_SOURCE', 'BFF_MODE', 'PRODUCTOS_AUTH_MODE'] as const;
 
 function priceResponse(price: Partial<{
@@ -24,16 +27,32 @@ function priceResponse(price: Partial<{
   };
 }
 
-describe('CartPricingService (precio vigente del carrito)', () => {
+function availabilityResponse(
+  availability: 'AVAILABLE' | 'STOCK_LOW' | 'OUT_OF_STOCK' | 'UNDETERMINED' = 'AVAILABLE',
+) {
+  return {
+    data: {
+      productId: 'prod-1',
+      sku: 'ADI-IG7760-42',
+      availability,
+      checkedAt: new Date().toISOString(),
+    },
+  };
+}
+
+describe('CartPricingService (precio, disponibilidad y elegibilidad del carrito)', () => {
   const saved: Record<string, string | undefined> = {};
   const service = new CartPricingService();
   const getPrice = jest.fn();
+  const getAvailability = jest.fn();
+  const g6Get = jest.fn();
 
   beforeEach(() => {
     ENV_KEYS.forEach((key) => { saved[key] = process.env[key]; delete process.env[key]; });
     jest.resetAllMocks();
     mocked.assertOperationApproved.mockReturnValue(undefined);
-    mocked.getRealCommerceAdapter.mockReturnValue({ getPrice, getAvailability: jest.fn() });
+    mocked.getRealCommerceAdapter.mockReturnValue({ getPrice, getAvailability });
+    mockedG6Client.createG6Client.mockReturnValue({ get: g6Get } as never);
   });
 
   afterEach(() => {
@@ -114,12 +133,134 @@ describe('CartPricingService (precio vigente del carrito)', () => {
 
       await expect(service.tryQuote('ADI-IG7760-42')).resolves.toEqual({ amount: 259, currency: 'PEN', version: 7 });
     });
+
+    describe('disponibilidad comercial real G6 (assertAvailableForCart / checkAvailability / enrichCartSnapshot)', () => {
+      it('permite agregar al carrito cuando G6 responde AVAILABLE o STOCK_LOW', async () => {
+        getAvailability.mockResolvedValueOnce(availabilityResponse('AVAILABLE'));
+        await expect(service.assertAvailableForCart('ADI-IG7760-42', 'prod-1')).resolves.toBeUndefined();
+
+        getAvailability.mockResolvedValueOnce(availabilityResponse('STOCK_LOW'));
+        await expect(service.assertAvailableForCart('ADI-IG7760-42', 'prod-1')).resolves.toBeUndefined();
+      });
+
+      it('rechaza con 404 SKU_NOT_AVAILABLE cuando G6 responde OUT_OF_STOCK', async () => {
+        getAvailability.mockResolvedValue(availabilityResponse('OUT_OF_STOCK'));
+
+        const failure = await service.assertAvailableForCart('ADI-IG7760-42', 'prod-1').catch((e) => e);
+        expect(failure).toBeInstanceOf(ApiError);
+        expect(failure.getStatus()).toBe(404);
+        expect(failure.getResponse()).toMatchObject({ code: 'SKU_NOT_AVAILABLE' });
+      });
+
+      it('falla cerrado con 503 COMMERCE_DATA_UNAVAILABLE cuando G6 responde UNDETERMINED (nunca OUT_OF_STOCK)', async () => {
+        getAvailability.mockResolvedValue(availabilityResponse('UNDETERMINED'));
+
+        const failure = await service.assertAvailableForCart('ADI-IG7760-42').catch((e) => e);
+        expect(failure).toBeInstanceOf(ApiError);
+        expect(failure.getStatus()).toBe(503);
+        expect(failure.getResponse()).toMatchObject({ code: 'COMMERCE_DATA_UNAVAILABLE' });
+      });
+
+      it('falla cerrado sin consultar a G6 si la operación availability no está aprobada', async () => {
+        mocked.assertOperationApproved.mockImplementation(() => { throw new Error('UNAVAILABLE'); });
+
+        await expect(service.assertAvailableForCart('ADI-IG7760-42')).rejects.toMatchObject({ status: 503 });
+        expect(getAvailability).not.toHaveBeenCalled();
+      });
+
+      it('checkAvailability degrada a UNDETERMINED sin lanzar ante fallos de G6', async () => {
+        getAvailability.mockRejectedValue(new Error('timeout'));
+
+        await expect(service.checkAvailability('ADI-IG7760-42')).resolves.toBe('UNDETERMINED');
+      });
+
+      it('enrichCartSnapshot enriquece disponibilidad F-019 sin alterar cantidades (API-CA-F019-02)', async () => {
+        getAvailability
+          .mockResolvedValueOnce(availabilityResponse('STOCK_LOW'))
+          .mockResolvedValueOnce(availabilityResponse('OUT_OF_STOCK'))
+          .mockRejectedValueOnce(new Error('G6 caído'));
+
+        const snapshot = {
+          cartId: 'cart-1',
+          version: 3,
+          items: [
+            { sku: 'SKU-OK', quantity: 2, unitPrice: { amount: 100, currency: 'PEN', version: 1 }, availability: 'AVAILABLE' as const, attention: null },
+            { sku: 'SKU-AGOTADO', quantity: 1, unitPrice: { amount: 80, currency: 'PEN', version: 1 }, availability: 'AVAILABLE' as const, attention: null },
+            { sku: 'SKU-CAIDO', quantity: 4, unitPrice: { amount: 50, currency: 'PEN', version: 1 }, availability: 'AVAILABLE' as const, attention: null },
+          ],
+          subtotal: { amount: 480, currency: 'PEN' },
+        };
+
+        const enriched = await service.enrichCartSnapshot(snapshot);
+
+        expect(enriched.items.map((it) => it.quantity)).toEqual([2, 1, 4]);
+        expect(enriched.items[0]).toMatchObject({ sku: 'SKU-OK', availability: 'AVAILABLE', attention: null });
+        expect(enriched.items[1]).toMatchObject({ sku: 'SKU-AGOTADO', availability: 'OUT_OF_STOCK', attention: 'SIN_STOCK' });
+        expect(enriched.items[2]).toMatchObject({ sku: 'SKU-CAIDO', availability: 'UNAVAILABLE', attention: 'DISPONIBILIDAD_PENDIENTE' });
+      });
+
+      it('enrichCartSnapshot no llama a G6 si el carrito está vacío', async () => {
+        const empty = { cartId: null, version: 0, items: [], subtotal: null };
+        await expect(service.enrichCartSnapshot(empty)).resolves.toEqual(empty);
+        expect(getAvailability).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('elegibilidad de producto en catálogo G6 para F-021 (verifyProductEligibleForWishlist)', () => {
+      const validUuid = '32a4172c-81b2-b643-1d0f-ae66f627f2ef';
+
+      it('permite mover a favoritos un producto ACTIVO en G6', async () => {
+        g6Get.mockResolvedValue({ product_id: validUuid, status: 'ACTIVO' });
+
+        await expect(service.verifyProductEligibleForWishlist(validUuid)).resolves.toBeUndefined();
+        expect(g6Get).toHaveBeenCalledWith(
+          `/api/v1/productos/${validUuid}?canal=MARKETPLACE`,
+          undefined,
+          { allowProductNotFound: true },
+        );
+      });
+
+      it('rechaza con 404 PRODUCT_NOT_AVAILABLE si el productId no es UUID de catálogo', async () => {
+        const failure = await service.verifyProductEligibleForWishlist('ADI-IG7760-42').catch((e) => e);
+        expect(failure).toBeInstanceOf(ApiError);
+        expect(failure.getStatus()).toBe(404);
+        expect(failure.getResponse()).toMatchObject({ code: 'PRODUCT_NOT_AVAILABLE' });
+        expect(g6Get).not.toHaveBeenCalled();
+      });
+
+      it('rechaza con 404 PRODUCT_NOT_AVAILABLE si G6 devuelve 404 o producto inactivo', async () => {
+        g6Get.mockResolvedValueOnce(null);
+        await expect(service.verifyProductEligibleForWishlist(validUuid)).rejects.toMatchObject({
+          status: 404,
+          response: { code: 'PRODUCT_NOT_AVAILABLE' },
+        });
+
+        g6Get.mockResolvedValueOnce({ product_id: validUuid, status: 'INACTIVO' });
+        await expect(service.verifyProductEligibleForWishlist(validUuid)).rejects.toMatchObject({
+          status: 404,
+          response: { code: 'PRODUCT_NOT_AVAILABLE' },
+        });
+      });
+
+      it('rechaza con 503 CATALOG_UNAVAILABLE si G6 no responde', async () => {
+        g6Get.mockRejectedValue(new Error('timeout'));
+
+        const failure = await service.verifyProductEligibleForWishlist(validUuid).catch((e) => e);
+        expect(failure).toBeInstanceOf(ApiError);
+        expect(failure.getStatus()).toBe(503);
+        expect(failure.getResponse()).toMatchObject({ code: 'CATALOG_UNAVAILABLE' });
+      });
+    });
   });
 
   describe('con el catálogo en modo local (solo desarrollo y pruebas)', () => {
-    it('no consulta a G6', async () => {
+    it('no consulta a G6 en quote, disponibilidad ni elegibilidad', async () => {
       await expect(service.quote('SKU-LOCAL')).resolves.toMatchObject({ currency: 'PEN' });
+      await expect(service.assertAvailableForCart('SKU-LOCAL')).resolves.toBeUndefined();
+      await expect(service.checkAvailability('SKU-LOCAL')).resolves.toBeUndefined();
+      await expect(service.verifyProductEligibleForWishlist('PRD-LOCAL')).resolves.toBeUndefined();
       expect(mocked.getRealCommerceAdapter).not.toHaveBeenCalled();
+      expect(mockedG6Client.createG6Client).not.toHaveBeenCalled();
     });
   });
 });
