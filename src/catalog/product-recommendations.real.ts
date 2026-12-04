@@ -1,5 +1,6 @@
 /** G6-owned F-015 candidates enriched with Marketplace catalog cards. */
 
+import { Logger } from '@nestjs/common';
 import { CatalogError } from './errors';
 import { createG6Client } from './g6-client';
 import {
@@ -33,6 +34,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const text = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const logger = new Logger('ProductRecommendations');
 
 function empty(sourceProductId = 'UNKNOWN'): RecommendationsResponseDTO {
   return { data: [], meta: { sourceProductId } };
@@ -116,9 +118,10 @@ export async function realProductRecommendations(
   const client = createClient();
   const sourcePayload = await client.get(
     `/api/v1/productos/por-slug/${encodeURIComponent(slug)}?canal=MARKETPLACE`,
-    requestId, { allowProductNotFound: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS, signal: requestSignal },
+    requestId, { allowProductNotFound: true, notFoundIsError: true, timeoutMs: F015_CATALOG_READ_TIMEOUT_MS, signal: requestSignal },
   );
-  if (sourcePayload === null) return empty();
+  if (sourcePayload === null)
+    throw new CatalogError('NOT_FOUND', 404, 'PRODUCTO_NO_ENCONTRADO');
   if (!record(sourcePayload) || !text(sourcePayload.product_id))
     throw new CatalogError('CATALOG_UNAVAILABLE', 503, 'INVALID_RECOMMENDATION_SOURCE');
 
@@ -127,7 +130,8 @@ export async function realProductRecommendations(
   const candidatePayload = await client.get(`/api/v1/recomendaciones?${params}`, requestId, {
     timeoutMs: RECOMMENDATIONS_READ_TIMEOUT_MS, signal: requestSignal,
   });
-  const candidates = parseCandidates(candidatePayload)
+  const parsedCandidates = parseCandidates(candidatePayload);
+  const eligibleCandidates = parsedCandidates
     .filter(candidate => candidate.availability !== 'AGOTADO' && candidate.productId !== sourceProductId)
     .sort((a, b) => a.rulePriority - b.rulePriority || a.presentationOrder - b.presentationOrder);
 
@@ -135,12 +139,25 @@ export async function realProductRecommendations(
   const seenSlugs = new Set<string>();
   const data: RecommendationCardDTO[] = [];
   const enrichmentCandidates: Candidate[] = [];
-  for (const candidate of candidates) {
+  for (const candidate of eligibleCandidates) {
     if (seenIds.has(candidate.productId)) continue;
     seenIds.add(candidate.productId);
+    if (enrichmentCandidates.length >= MAX_RECOMMENDATIONS) continue;
     enrichmentCandidates.push(candidate);
-    if (enrichmentCandidates.length === MAX_RECOMMENDATIONS) break;
   }
+  const duplicateIdCount = eligibleCandidates.length - seenIds.size + 1;
+  const uniqueEligibleCount = eligibleCandidates.length - duplicateIdCount;
+  logger.log(JSON.stringify({
+    event: 'f015_recommendation_candidates',
+    requestId,
+    receivedCount: parsedCandidates.length,
+    unavailableCount: parsedCandidates.filter(candidate => candidate.availability === 'AGOTADO').length,
+    sourceProductCount: parsedCandidates.filter(candidate => candidate.productId === sourceProductId).length,
+    eligibleCount: eligibleCandidates.length,
+    duplicateIdCount,
+    cappedCount: uniqueEligibleCount - enrichmentCandidates.length,
+    selectedForEnrichmentCount: enrichmentCandidates.length,
+  }));
 
   // Enrich a bounded set concurrently. Promise.all preserves the G6 ranking
   // order while keeping the slowest detail read within one per-request budget.
@@ -154,11 +171,28 @@ export async function realProductRecommendations(
     return card ? { ...card, type: candidate.type } : null;
   }));
 
+  let unenrichedCount = 0;
+  let duplicateSlugCount = 0;
   for (const card of enriched) {
-    if (!card || seenSlugs.has(card.slug)) continue;
+    if (!card) {
+      unenrichedCount += 1;
+      continue;
+    }
+    if (seenSlugs.has(card.slug)) {
+      duplicateSlugCount += 1;
+      continue;
+    }
     seenSlugs.add(card.slug);
     data.push({ ...card, presentationOrder: data.length });
   }
+  logger.log(JSON.stringify({
+    event: 'f015_recommendation_enrichment',
+    requestId,
+    attemptedCount: enrichmentCandidates.length,
+    unenrichedOrRejectedCount: unenrichedCount,
+    duplicateSlugCount,
+    finalCount: data.length,
+  }));
 
   const response: RecommendationsResponseDTO = { data, meta: { sourceProductId } };
   if (!isRecommendationsResponse(response))
