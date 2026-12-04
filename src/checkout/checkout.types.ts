@@ -24,6 +24,17 @@ export interface QuoteLine {
   availability?: 'AVAILABLE' | 'STOCK_LOW' | 'OUT_OF_STOCK' | 'UNDETERMINED';
 }
 
+export interface G2ShippingQuoteSnapshot {
+  destination: { street: string; district: string };
+  lines: Array<{ sku: string; quantity: number }>;
+  amount: number;
+  currency: 'PEN';
+  estimatedDays: number;
+  quotedAt: string;
+  zoneName?: string;
+  estimatedDeliveryDate?: string;
+}
+
 export interface CheckoutQuote {
   quoteId: string;
   expiresAt: string;
@@ -34,6 +45,7 @@ export interface CheckoutQuote {
   lines: QuoteLine[];
   addressId: string;
   cartVersion: number;
+  g2ShippingQuote?: G2ShippingQuoteSnapshot;
   sources?: {
     pricing: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
     shipping: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';

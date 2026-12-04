@@ -155,6 +155,14 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   if (!['mock', 'g6', 'g6-checkout'].includes(checkoutCommerceSource)) {
     throw new Error('CHECKOUT_COMMERCE_SOURCE must be mock, g6 or g6-checkout');
   }
+  const g2ShippingQuotesApproved = String(config.G2_SHIPPING_QUOTES_INTEGRATION_APPROVED ?? 'false');
+  const g2ShippingQuotesTimeoutMs = Number(config.G2_SHIPPING_QUOTES_TIMEOUT_MS ?? 5000);
+  if (!['true', 'false'].includes(g2ShippingQuotesApproved)) {
+    throw new Error('G2_SHIPPING_QUOTES_INTEGRATION_APPROVED must be true or false');
+  }
+  if (!Number.isInteger(g2ShippingQuotesTimeoutMs) || g2ShippingQuotesTimeoutMs < 100 || g2ShippingQuotesTimeoutMs > 30_000) {
+    throw new Error('G2_SHIPPING_QUOTES_TIMEOUT_MS must be an integer between 100 and 30000');
+  }
   const g5Approved = String(config.G5_SALES_INTEGRATION_APPROVED ?? 'false');
   const g5ProductFallback = String(config.G5_CONTRACT_PRODUCT_FALLBACK_ENABLED ?? 'false');
   if (!['true', 'false'].includes(g5Approved) || !['true', 'false'].includes(g5ProductFallback)) {
@@ -240,6 +248,30 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
         config.PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED !== 'true' ||
         config.PRODUCTOS_PROMOTIONS_SCOPE_APPROVED !== 'true') {
       throw new Error('G6 checkout requires explicit promotion integration and scope approvals');
+    }
+  }
+  if (g2ShippingQuotesApproved === 'true' && checkoutCommerceSource !== 'g6-checkout') {
+    throw new Error('G2 shipping quote approval requires CHECKOUT_COMMERCE_SOURCE=g6-checkout');
+  }
+  if (checkoutCommerceSource === 'g6-checkout' && useMocks !== 'true') {
+    if (g2ShippingQuotesApproved !== 'true') {
+      throw new Error('Real G6 checkout requires explicit G2 shipping quote approval');
+    }
+    const g7ServiceClientId = config.G7_SERVICE_CLIENT_ID;
+    const g7ServiceClientSecret = config.G7_SERVICE_CLIENT_SECRET;
+    if (typeof g7ServiceClientId !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/u.test(g7ServiceClientId) ||
+        typeof g7ServiceClientSecret !== 'string' || g7ServiceClientSecret.length < 32 ||
+        g7ServiceClientSecret.length > 1024 || /[\r\n\0]/u.test(g7ServiceClientSecret)) {
+      throw new Error('G2 shipping quotes require the existing G7 service credentials with the approved quote grant');
+    }
+    let dispatchUrl: URL;
+    try { dispatchUrl = new URL(String(config.G2_DISPATCH_API_URL ?? '')); }
+    catch { throw new Error('G2_DISPATCH_API_URL is required for real G6 shipping quotes'); }
+    const localDispatch = nodeEnv !== 'production' && dispatchUrl.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(dispatchUrl.hostname);
+    if ((dispatchUrl.protocol !== 'https:' && !localDispatch) || dispatchUrl.username || dispatchUrl.password ||
+        dispatchUrl.pathname.replace(/\/$/u, '') !== '/api/v1' || dispatchUrl.search || dispatchUrl.hash) {
+      throw new Error('G2_DISPATCH_API_URL must be an HTTPS /api/v1 base URL');
     }
   }
   if (checkoutG6Source === 'real') {
@@ -397,6 +429,8 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     ORDERS_TRACKING_SOURCE: ordersTrackingSource,
     G2_TRACKING_INTEGRATION_APPROVED: g2TrackingApproved,
     G2_TRACKING_TIMEOUT_MS: g2TrackingTimeoutMs,
+    G2_SHIPPING_QUOTES_INTEGRATION_APPROVED: g2ShippingQuotesApproved,
+    G2_SHIPPING_QUOTES_TIMEOUT_MS: g2ShippingQuotesTimeoutMs,
     CATALOG_CACHE_TTL_MS: catalogCacheTtlMs,
     AUTH_ISSUER: config.AUTH_ISSUER ?? (authEnabled === 'true' ? `${String(config.G7_API_URL).replace(/\/$/, '')}/auth` : nodeEnv === 'production' ? '' : 'http://127.0.0.1:4010'),
     AUTH_JWKS_URL: config.AUTH_JWKS_URL ?? (authEnabled === 'true' ? `${String(config.G7_API_URL).replace(/\/$/, '')}/auth/.well-known/jwks.json` : nodeEnv === 'production' ? '' : 'http://127.0.0.1:4010/jwks'),

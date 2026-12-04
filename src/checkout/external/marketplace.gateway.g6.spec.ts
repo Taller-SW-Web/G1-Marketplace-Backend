@@ -3,6 +3,7 @@ import { HttpService } from '@nestjs/axios';
 import { G6CheckoutProvider } from './g6-checkout.provider';
 import { G5SalesProvider } from './g5-sales.provider';
 import { MarketplaceGateway } from './marketplace.gateway';
+import { G2ShippingQuotesProvider } from './g2-shipping-quotes.provider';
 import type { ProductPriceResponseDTO } from '../../catalog/product-price.dto';
 import type { ProductAvailabilityResponseDTO } from '../../catalog/product-availability.dto';
 
@@ -27,6 +28,7 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
       CHECKOUT_SALES_SOURCE: 'g5',
       CHECKOUT_G5_TEST_FIXTURE: JSON.stringify(fixture),
       CHECKOUT_G6_SOURCE: 'real',
+      USE_MOCKS: true,
       CHECKOUT_G6_SKU: fixture.sku,
       CHECKOUT_G6_PRODUCT_ID: fixture.productId,
     });
@@ -70,7 +72,7 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
     });
   });
 
-  it('keeps full G6 checkout separate from read-only and uses the fixed academic shipping amount', async () => {
+  it('keeps the explicit local mock shipping amount isolated from real G2 checkout', async () => {
     values.CHECKOUT_COMMERCE_SOURCE = 'g6-checkout';
     const getPrice = jest.fn().mockResolvedValue({ data: { price: { regularAmount: 79.9, saleAmount: null } } } as ProductPriceResponseDTO);
     const getAvailability = jest.fn().mockResolvedValue({ data: { availability: 'AVAILABLE', checkedAt: new Date().toISOString() } } as ProductAvailabilityResponseDTO);
@@ -92,6 +94,46 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
     expect(promotions.evaluateQuote).toHaveBeenLastCalledWith(quote, 'ENTRENA5', customerId);
     expect(discounted).toMatchObject({ discount: { amount: 3.99 }, total: { amount: 90.91 },
       selectedBenefit: { code: 'ENTRENA5', id: 'ENTRENA5-PROMO' } });
+  });
+
+  it('uses only a synthetic exact G2 response for real integrated checkout shipping', async () => {
+    const shippingSnapshot = {
+      destination: { street: input.address.street, district: input.address.district },
+      lines: input.lines,
+      amount: 10,
+      currency: 'PEN' as const,
+      estimatedDays: 2,
+      quotedAt: new Date().toISOString(),
+      zoneName: 'Lima Centro',
+    };
+    const quoteShipping = jest.fn().mockResolvedValue(shippingSnapshot);
+    const g2 = { quote: quoteShipping } as unknown as G2ShippingQuotesProvider;
+    const config = {
+      get: (key: string, fallback?: unknown) => ({
+        CHECKOUT_SALES_SOURCE: 'g5', CHECKOUT_COMMERCE_SOURCE: 'g6-checkout',
+        CHECKOUT_G6_SKU: fixture.sku, CHECKOUT_G6_PRODUCT_ID: fixture.productId,
+        USE_MOCKS: false,
+      } as Record<string, unknown>)[key] ?? fallback,
+      getOrThrow: (key: string) => ({ CHECKOUT_G6_SKU: fixture.sku, CHECKOUT_G6_PRODUCT_ID: fixture.productId } as Record<string, string>)[key]
+        ?? (() => { throw new Error(`${key} is not configured in this test`); })(),
+    } as unknown as ConfigService;
+    const realGateway = new MarketplaceGateway({} as HttpService, config, undefined, undefined, g2);
+    const privateGateway = realGateway as unknown as Record<string, jest.Mock>;
+    privateGateway.g6CommerceAdapter = jest.fn(() => ({
+      getPrice: jest.fn().mockResolvedValue({ data: { price: { regularAmount: 79.9, saleAmount: null } } }),
+      getAvailability: jest.fn().mockResolvedValue({ data: { availability: 'AVAILABLE' } }),
+    }));
+    privateGateway.g6PromotionsAdapter = jest.fn(() => ({ evaluateQuote: jest.fn(async (quote) => quote) }));
+
+    const quote = await realGateway.createQuote(input, customerId);
+
+    expect(quote).toMatchObject({
+      shipping: { amount: 10, currency: 'PEN', estimatedDays: 2 },
+      total: { amount: 89.9, currency: 'PEN' },
+      g2ShippingQuote: shippingSnapshot,
+      sources: { pricing: 'G6_REAL', shipping: 'G2_REAL' },
+    });
+    expect(quoteShipping).toHaveBeenCalledWith({ address: input.address, lines: input.lines });
   });
 
   it('sends an automatic promotion as a G5 discount without fabricating a coupon', async () => {
@@ -120,11 +162,17 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
       ], quoteSnapshot: { subtotal: { amount: 79.9, currency: 'PEN' }, discount: { amount: 5, currency: 'PEN' },
         shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
         shippingSource: 'G2_REAL',
+        g2ShippingQuote: {
+          destination: { street: input.address.street, district: input.address.district },
+          lines: [{ sku: fixture.sku, quantity: 1 }], amount: 15, currency: 'PEN', estimatedDays: 2,
+          quotedAt: '2026-12-01T15:00:00.000Z', estimatedDeliveryDate: '2026-12-03',
+        },
         selectedBenefit: { type: 'PROMOTION', id: 'AUTO-PROMO-1', discount: { amount: 5, currency: 'PEN' } } } },
     });
 
     const request = createSalesOrder.mock.calls[0][0];
     expect(request).not.toHaveProperty('cupon');
+    expect(request.envio).not.toHaveProperty('fechaEstimadaEntrega');
     expect(request.pago).toMatchObject({ subtotal: 79.9, descuentoCupon: 5, costoEnvio: 15, total: 89.9 });
   });
 

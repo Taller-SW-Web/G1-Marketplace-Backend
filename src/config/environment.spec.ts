@@ -5,7 +5,8 @@ describe('Environment boundaries', () => {
   const base = { DATABASE_URL: 'postgresql://localhost/development', NODE_ENV: 'test' };
   it('rejects invalid integration flags and mixed real providers/sandbox identity', () => {
     for (const key of ['WISHLIST_G6_APPROVED', 'WISHLIST_G6_QUANTITY_APPROVED', 'CHECKOUT_G6_INTEGRATION_APPROVED',
-      'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED', 'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED']) {
+      'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED', 'G2_SHIPPING_QUOTES_INTEGRATION_APPROVED',
+      'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED']) {
       expect(() => validateEnvironment({ ...base, [key]: 'yes' })).toThrow();
     }
     expect(() => validateEnvironment({ ...base, WISHLIST_SOURCE: 'other' })).toThrow();
@@ -112,6 +113,8 @@ describe('Environment boundaries', () => {
       G7_SERVICE_CLIENT_ID: 'modulo-marketplace', G7_SERVICE_CLIENT_SECRET: 'g'.repeat(43),
       VENTAS_BASE_URL: 'https://g5-api-gateway.onrender.com',
       CHECKOUT_COMMERCE_SOURCE: 'g6-checkout', CHECKOUT_G6_INTEGRATION_APPROVED: 'true',
+      G2_SHIPPING_QUOTES_INTEGRATION_APPROVED: 'true',
+      G2_DISPATCH_API_URL: 'https://g2.example.test/api/v1',
       CHECKOUT_G6_SOURCE: 'real', CHECKOUT_G6_PRICE_APPROVED: 'true', CHECKOUT_G6_QUANTITY_APPROVED: 'true',
       PRODUCTOS_PRICE_INTEGRATION_APPROVED: 'true', PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED: 'true',
       CHECKOUT_G6_SKU: 'ADI-ENT22-AZU-M', CHECKOUT_G6_PRODUCT_ID: '32a4172c-81b2-b643-1d0f-ae66f627f2ef',
@@ -124,9 +127,23 @@ describe('Environment boundaries', () => {
       PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'true',
     };
     expect(validateEnvironment(approved).CHECKOUT_COMMERCE_SOURCE).toBe('g6-checkout');
+    expect(() => validateEnvironment({
+      ...approved, G7_SERVICE_CLIENT_ID: undefined, G7_SERVICE_CLIENT_SECRET: undefined,
+      G7_DISPATCH_CLIENT_ID: 'legacy-alias', G7_DISPATCH_CLIENT_SECRET: 'd'.repeat(43),
+    })).toThrow(/G7 service credentials/u);
     expect(validateEnvironment({ ...approved, CHECKOUT_G5_TEST_FIXTURE: 'not-used' }).CHECKOUT_COMMERCE_SOURCE)
       .toBe('g6-checkout');
     expect(() => validateEnvironment({ ...approved, PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'false' })).toThrow();
+  });
+  it('keeps G2 shipping approval specific to full G6 checkout and bounds its timeout', () => {
+    expect(() => validateEnvironment({
+      ...base, USE_MOCKS: 'true', CHECKOUT_COMMERCE_SOURCE: 'g6',
+      G2_SHIPPING_QUOTES_INTEGRATION_APPROVED: 'true',
+    })).toThrow('G2 shipping quote approval requires CHECKOUT_COMMERCE_SOURCE=g6-checkout');
+    expect(() => validateEnvironment({ ...base, G2_SHIPPING_QUOTES_TIMEOUT_MS: '99' }))
+      .toThrow('G2_SHIPPING_QUOTES_TIMEOUT_MS must be an integer between 100 and 30000');
+    expect(validateEnvironment(base))
+      .toMatchObject({ G2_SHIPPING_QUOTES_INTEGRATION_APPROVED: 'false', G2_SHIPPING_QUOTES_TIMEOUT_MS: 5000 });
   });
   it('allows the public catalog cache to be disabled or bounded to five minutes', () => {
     expect(validateEnvironment({ ...base, CATALOG_CACHE_TTL_MS: '0' }).CATALOG_CACHE_TTL_MS).toBe(0);
