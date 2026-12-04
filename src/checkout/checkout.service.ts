@@ -1,6 +1,7 @@
 import {
   HttpException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
   ServiceUnavailableException,
@@ -88,6 +89,7 @@ interface PreparedContext {
 @Injectable()
 export class CheckoutService {
   private readonly customerContextLocks = new Map<string, Promise<void>>();
+  private readonly logger = new Logger(CheckoutService.name);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -484,6 +486,14 @@ export class CheckoutService {
       const confirmationRequired = context.quoteSnapshot!.shippingConfirmationRequired === true;
       const confirmedCurrentQuote = input.shippingQuoteConfirmedAt === previousQuote.quotedAt;
       if (!changed && confirmationRequired && !confirmedCurrentQuote) {
+        this.logShippingPriceConflict('confirmation_pending_same_amount', {
+          operationState: operation.state,
+          preparedShippingAmount: previousShipping.amount,
+          requotedShippingAmount: nextShippingQuote.amount,
+          confirmationRequired,
+          confirmationTimestampProvided: Boolean(input.shippingQuoteConfirmedAt),
+          confirmationTimestampMatched: confirmedCurrentQuote,
+        });
         this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context, previousShipping.amount));
       }
       const shipping = {
@@ -517,13 +527,27 @@ export class CheckoutService {
         context = this.readPreparedContext(operation);
         if (operation.state === CheckoutOperationState.PREPARED) {
           if (!context) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+          this.logShippingPriceConflict('requote_compare_and_set_lost', {
+            operationState: operation.state,
+            previousShippingAmount: previousShipping.amount,
+            latestShippingAmount: context.quoteSnapshot?.shipping.amount,
+            latestTotalAmount: context.total.amount,
+          });
           this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context, previousShipping.amount));
         }
       } else {
         context = nextContext;
         operation = await this.prisma.checkoutOperation.findFirst({ where: { id: operation.id, customerId } });
         if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
-        if (changed) this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(nextContext, previousShipping.amount));
+        if (changed) {
+          this.logShippingPriceConflict('requote_amount_changed', {
+            operationState: operation.state,
+            previousShippingAmount: previousShipping.amount,
+            requotedShippingAmount: nextShippingQuote.amount,
+            preparedTotalAmount: nextContext.total.amount,
+          });
+          this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(nextContext, previousShipping.amount));
+        }
       }
     }
 
@@ -595,6 +619,12 @@ export class CheckoutService {
       if (operation.state === CheckoutOperationState.PREPARED && this.gateway.usesRealG2ShippingQuotes?.()) {
         const latestContext = this.readPreparedContext(operation);
         if (!latestContext) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+        this.logShippingPriceConflict('order_claim_compare_and_set_lost', {
+          operationState: operation.state,
+          expectedPreparedTotalAmount: context?.total.amount,
+          persistedPreparedTotalAmount: latestContext.total.amount,
+          persistedShippingAmount: latestContext.quoteSnapshot?.shipping.amount,
+        });
         this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(latestContext));
       }
       if (!claimed.count && operation.requestFingerprint !== requestFingerprint) {
@@ -1157,6 +1187,16 @@ export class CheckoutService {
       },
       total: context.total,
     };
+  }
+
+  private logShippingPriceConflict(reason: string, details: Record<string, unknown>): void {
+    this.logger.warn(JSON.stringify({
+      event: 'checkout_shipping_price_conflict',
+      code: 'SHIPPING_PRICE_CHANGED',
+      status: 409,
+      reason,
+      ...details,
+    }));
   }
 
   private async invalidatePreparedOperations(customerId: string): Promise<void> {

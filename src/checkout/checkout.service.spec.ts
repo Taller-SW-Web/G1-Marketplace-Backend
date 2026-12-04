@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { CheckoutOperationState } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { C001EmailService } from '../notifications/c001-email.service';
@@ -138,6 +138,8 @@ describe('CheckoutService', () => {
       quotes,
     );
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   it('keeps an existing PREPARED operation unchanged if read-only mode is enabled before order creation', async () => {
     const prepared = baseOperation();
@@ -1055,6 +1057,7 @@ describe('CheckoutService', () => {
   });
 
   it('includes the previous shipping amount when a concurrent G2 re-quote wins the update race', async () => {
+    const warningSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const oldG2Quote = {
       destination: { street: 'Av. Lima 123', district: 'Miraflores' },
       lines: [{ sku: 'SKU-1', quantity: 1 }],
@@ -1126,6 +1129,12 @@ describe('CheckoutService', () => {
     expect(errors.every((error) => error.response.error.previousShippingAmount === 15)).toBe(true);
     expect(gateway.createOrder).not.toHaveBeenCalled();
     expect(requoteG2Shipping).toHaveBeenCalledTimes(2);
+    expect(warningSpy.mock.calls.some(([message]) => {
+      const diagnostic = JSON.parse(String(message)) as Record<string, unknown>;
+      return diagnostic.event === 'checkout_shipping_price_conflict' &&
+        diagnostic.code === 'SHIPPING_PRICE_CHANGED' &&
+        diagnostic.reason === 'requote_compare_and_set_lost';
+    })).toBe(true);
   });
 
   it('passes the remaining total budget to Sales creation and keeps the old call shape when no budget is set', async () => {
