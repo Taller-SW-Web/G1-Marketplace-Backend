@@ -54,8 +54,8 @@ export class G7ShippingQuoteTokenProvider {
 
   private async requestToken(): Promise<string> {
     const fail = () => new ProviderError(503, 'G2_SHIPPING_AUTH_UNAVAILABLE');
-    const clientId = this.config.get<string>('G7_DISPATCH_CLIENT_ID');
-    const clientSecret = this.config.get<string>('G7_DISPATCH_CLIENT_SECRET');
+    const clientId = this.config.get<string>('G7_SERVICE_CLIENT_ID');
+    const clientSecret = this.config.get<string>('G7_SERVICE_CLIENT_SECRET');
     const apiUrl = this.config.get<string>('G7_API_URL');
     const timeoutMs = this.config.get<number>('G7_SERVICE_TOKEN_TIMEOUT_MS', 15_000);
     let tokenUrl: URL;

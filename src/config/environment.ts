@@ -257,12 +257,12 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     if (g2ShippingQuotesApproved !== 'true') {
       throw new Error('Real G6 checkout requires explicit G2 shipping quote approval');
     }
-    const dispatchClientId = config.G7_DISPATCH_CLIENT_ID;
-    const dispatchClientSecret = config.G7_DISPATCH_CLIENT_SECRET;
-    if (typeof dispatchClientId !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/u.test(dispatchClientId) ||
-        typeof dispatchClientSecret !== 'string' || dispatchClientSecret.length < 32 ||
-        dispatchClientSecret.length > 1024 || /[\r\n\0]/u.test(dispatchClientSecret)) {
-      throw new Error('G2 shipping quotes require the approved G7 dispatch client credentials');
+    const g7ServiceClientId = config.G7_SERVICE_CLIENT_ID;
+    const g7ServiceClientSecret = config.G7_SERVICE_CLIENT_SECRET;
+    if (typeof g7ServiceClientId !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/u.test(g7ServiceClientId) ||
+        typeof g7ServiceClientSecret !== 'string' || g7ServiceClientSecret.length < 32 ||
+        g7ServiceClientSecret.length > 1024 || /[\r\n\0]/u.test(g7ServiceClientSecret)) {
+      throw new Error('G2 shipping quotes require the existing G7 service credentials with the approved quote grant');
     }
     let dispatchUrl: URL;
     try { dispatchUrl = new URL(String(config.G2_DISPATCH_API_URL ?? '')); }

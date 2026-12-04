@@ -115,7 +115,6 @@ describe('Environment boundaries', () => {
       CHECKOUT_COMMERCE_SOURCE: 'g6-checkout', CHECKOUT_G6_INTEGRATION_APPROVED: 'true',
       G2_SHIPPING_QUOTES_INTEGRATION_APPROVED: 'true',
       G2_DISPATCH_API_URL: 'https://g2.example.test/api/v1',
-      G7_DISPATCH_CLIENT_ID: 'modulo-marketplace', G7_DISPATCH_CLIENT_SECRET: 'g'.repeat(43),
       CHECKOUT_G6_SOURCE: 'real', CHECKOUT_G6_PRICE_APPROVED: 'true', CHECKOUT_G6_QUANTITY_APPROVED: 'true',
       PRODUCTOS_PRICE_INTEGRATION_APPROVED: 'true', PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED: 'true',
       CHECKOUT_G6_SKU: 'ADI-ENT22-AZU-M', CHECKOUT_G6_PRODUCT_ID: '32a4172c-81b2-b643-1d0f-ae66f627f2ef',
@@ -128,6 +127,10 @@ describe('Environment boundaries', () => {
       PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'true',
     };
     expect(validateEnvironment(approved).CHECKOUT_COMMERCE_SOURCE).toBe('g6-checkout');
+    expect(() => validateEnvironment({
+      ...approved, G7_SERVICE_CLIENT_ID: undefined, G7_SERVICE_CLIENT_SECRET: undefined,
+      G7_DISPATCH_CLIENT_ID: 'legacy-alias', G7_DISPATCH_CLIENT_SECRET: 'd'.repeat(43),
+    })).toThrow(/G7 service credentials/u);
     expect(validateEnvironment({ ...approved, CHECKOUT_G5_TEST_FIXTURE: 'not-used' }).CHECKOUT_COMMERCE_SOURCE)
       .toBe('g6-checkout');
     expect(() => validateEnvironment({ ...approved, PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'false' })).toThrow();
