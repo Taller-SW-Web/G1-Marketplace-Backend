@@ -1054,6 +1054,80 @@ describe('CheckoutService', () => {
     }));
   });
 
+  it('includes the previous shipping amount when a concurrent G2 re-quote wins the update race', async () => {
+    const oldG2Quote = {
+      destination: { street: 'Av. Lima 123', district: 'Miraflores' },
+      lines: [{ sku: 'SKU-1', quantity: 1 }],
+      amount: 15,
+      currency: 'PEN' as const,
+      estimatedDays: 2,
+      quotedAt: '2026-12-01T15:00:00.000Z',
+    };
+    const nextG2Quote = { ...oldG2Quote, amount: 8, quotedAt: '2026-12-01T15:05:00.000Z' };
+    const operation = {
+      ...baseOperation(),
+      preparedTotalAmount: 94.9,
+      preparedLines: [{ sku: 'SKU-1', quantity: 1, productId: 'PROD-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 79.9, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
+        g2ShippingQuote: oldG2Quote,
+      },
+    };
+    prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ where, data }) => {
+      if (where.state !== CheckoutOperationState.PREPARED || where.preparedTotalAmount !== operation.preparedTotalAmount) {
+        return { count: 0 };
+      }
+      Object.assign(operation, data);
+      return { count: 1 };
+    });
+    gateway.usesG5Sales.mockReturnValue(true);
+
+    let requoteCalls = 0;
+    let releaseRequotes!: () => void;
+    const bothRequotesStarted = new Promise<void>((resolve) => { releaseRequotes = resolve; });
+    const requoteG2Shipping = jest.fn(async () => {
+      requoteCalls += 1;
+      if (requoteCalls === 2) releaseRequotes();
+      await bothRequotesStarted;
+      return nextG2Quote;
+    });
+    Object.assign(gateway, {
+      usesRealG2ShippingQuotes: jest.fn().mockReturnValue(true),
+      requoteG2Shipping,
+    });
+
+    const createOrder = async () => {
+      try {
+        await service.createOrder(customerId, {
+          checkoutOperationId: operationId,
+          contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+          paymentMethod: 'TARJETA_CREDITO',
+        }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token');
+        return undefined;
+      } catch (error: unknown) {
+        return error;
+      }
+    };
+
+    const errors = (await Promise.all([createOrder(), createOrder()]))
+      .filter((error): error is { status: number; response: { error: Record<string, unknown> } } => error !== undefined);
+    expect(errors).toHaveLength(2);
+    expect(errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 409, response: { error: expect.objectContaining({
+        code: 'SHIPPING_PRICE_CHANGED', previousShippingAmount: 15,
+        shippingQuote: { amount: 8, currency: 'PEN', estimatedDays: 2, quotedAt: nextG2Quote.quotedAt },
+        total: { amount: 87.9, currency: 'PEN' },
+      }) } }),
+    ]));
+    expect(errors.every((error) => error.response.error.previousShippingAmount === 15)).toBe(true);
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+    expect(requoteG2Shipping).toHaveBeenCalledTimes(2);
+  });
+
   it('passes the remaining total budget to Sales creation and keeps the old call shape when no budget is set', async () => {
     const run = async () => {
       const operation = baseOperation();
