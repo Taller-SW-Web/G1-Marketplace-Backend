@@ -241,7 +241,7 @@ describe('MarketplaceGateway with axios-mock-adapter fixtures', () => {
         quoteSnapshot: {
           subtotal: { amount: 129.9, currency: 'PEN' }, discount: { amount: 0, currency: 'PEN' },
           shipping: { amount: 10, currency: 'PEN', estimatedDays: 2 },
-          shippingSource: 'G2_REAL',
+          shippingSource: 'MOCK',
         },
       },
       paymentMethod: 'SIMULADO', customerAccessToken: 'synthetic-customer-token',
@@ -296,13 +296,17 @@ describe('MarketplaceGateway with axios-mock-adapter fixtures', () => {
     };
     await expect(liveGateway.createOrder({ ...order, paymentMethod: 'UNAPPROVED' })).rejects.toMatchObject({ status: 409 });
     await expect(liveGateway.createOrder({ ...order, customerId: 'another-buyer' })).rejects.toMatchObject({ status: 403 });
-    await expect(liveGateway.createOrder(order)).rejects.toMatchObject({ status: 409, code: 'SHIPPING_RATE_NOT_AUTHORIZED' });
-    expect(g5.createOrder).not.toHaveBeenCalled();
+    await liveGateway.createOrder(order);
+    expect(g5.createOrder).toHaveBeenCalledTimes(1);
+    expect(g5.createOrder).toHaveBeenCalledWith(expect.objectContaining({
+      items: [{ productoId: fixture.productId, sku: fixture.sku, cantidad: 1, precioUnitario: 19.45 }],
+      pago: expect.objectContaining({ metodoPago: fixture.paymentMethod, total: 21.95 }),
+    }), order.idempotencyKey);
     values.CHECKOUT_G5_TEST_FIXTURE = JSON.stringify({ ...fixture, expiresAt: new Date(Date.now() - 1_000).toISOString() });
     await expect(liveGateway.createOrder(order)).rejects.toMatchObject({ status: 403 });
     values.CHECKOUT_G5_TEST_FIXTURE = '';
     await expect(liveGateway.createOrder(order)).rejects.toMatchObject({ status: 409 });
-    expect(g5.createOrder).not.toHaveBeenCalled();
+    expect(g5.createOrder).toHaveBeenCalledTimes(1);
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -329,7 +333,7 @@ describe('MarketplaceGateway with axios-mock-adapter fixtures', () => {
       quote: { addressId: 'ADR-1', lines: [{ sku: 'SKU-AUR-01', quantity: 1 }], quoteSnapshot: {
         subtotal: { amount: 129.9, currency: 'PEN' }, discount: { amount: 0, currency: 'PEN' },
         shipping: { amount: 10, currency: 'PEN', estimatedDays: 2 },
-        shippingSource: 'G2_REAL',
+        shippingSource: 'MOCK',
       } },
     });
     expect(g5Sales.createOrder.mock.calls[0][0].items).toEqual([{

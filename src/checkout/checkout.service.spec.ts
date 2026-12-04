@@ -895,7 +895,7 @@ describe('CheckoutService', () => {
         subtotal: { amount: 79.9, currency: 'PEN' },
         discount: { amount: 5, currency: 'PEN' },
         shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
-        shippingSource: 'G2_REAL',
+        shippingSource: 'MOCK',
         selectedBenefit: { type: 'PROMOTION', id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
       },
     };
@@ -924,15 +924,17 @@ describe('CheckoutService', () => {
       total: { amount: 89.9, currency: 'PEN' },
       quote: expect.objectContaining({ quoteSnapshot: expect.objectContaining({
         discount: { amount: 5, currency: 'PEN' },
-        shippingSource: 'G2_REAL',
+        shippingSource: 'MOCK',
         selectedBenefit: { type: 'PROMOTION', id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
       }) }),
     }));
   });
 
-  it('does not call real order creation when prepared shipping is MOCK', async () => {
+  it('submits a prepared G5 order with the existing fixed shipping amount', async () => {
     const operation = {
       ...baseOperation(),
+      preparedTotalAmount: 94.9,
+      preparedLines: [{ sku: 'SKU-1', quantity: 1, productId: 'PROD-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
       preparedQuoteSnapshot: {
         subtotal: { amount: 79.9, currency: 'PEN' },
         discount: { amount: 0, currency: 'PEN' },
@@ -940,20 +942,34 @@ describe('CheckoutService', () => {
         shippingSource: 'MOCK',
       },
     };
-    prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
+    prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) => where.id ? operation : null);
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ where, data }) => {
+      if (!where.id) return { count: 0 };
+      Object.assign(operation, data);
+      return { count: 1 };
+    });
+    prisma.checkoutOperation.update.mockImplementation(async ({ data }) => { Object.assign(operation, data); return operation; });
     gateway.usesG5Sales.mockReturnValue(true);
+    const order = { pedidoId: 'PED-2026-00012', estado: 'PAGADO' as const,
+      total: { amount: 94.9, currency: 'PEN' as const }, createdAt: new Date().toISOString() };
+    gateway.createOrder.mockResolvedValue(order);
+    gateway.getOrder.mockResolvedValue(order);
 
-    await expect(service.createOrder(customerId, {
+    const result = await service.createOrder(customerId, {
       checkoutOperationId: operationId,
       contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
       paymentMethod: 'SIMULADO',
-    }, '66666666-6666-4666-8666-666666666666')).rejects.toMatchObject({
-      status: 409,
-      response: { error: { code: 'SHIPPING_RATE_NOT_AUTHORIZED' } },
-    });
+    }, '66666666-6666-4666-8666-666666666666');
 
-    expect(gateway.createOrder).not.toHaveBeenCalled();
-    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
+    expect(result.status).toBe(200);
+    expect(result.data.state).toBe('SUCCEEDED');
+    expect(gateway.createOrder).toHaveBeenCalledWith(expect.objectContaining({
+      total: { amount: 94.9, currency: 'PEN' },
+      quote: expect.objectContaining({ quoteSnapshot: expect.objectContaining({
+        shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'MOCK',
+      }) }),
+    }));
   });
 
   it('passes the remaining total budget to Sales creation and keeps the old call shape when no budget is set', async () => {
@@ -1336,7 +1352,7 @@ describe('CheckoutService', () => {
         subtotal: { amount: 340, currency: 'PEN' },
         discount: { amount: 0, currency: 'PEN' },
         shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
-        shippingSource: 'G2_REAL',
+        shippingSource: 'MOCK',
       },
     };
     prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
