@@ -79,6 +79,7 @@ interface PreparedContext {
     shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
     g2ShippingQuote?: G2ShippingQuoteSnapshot;
     shippingConfirmationRequired?: boolean;
+    shippingConfirmationPreviousAmount?: number;
     selectedBenefit?: CheckoutQuote['selectedBenefit'];
     revalidationSource?: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   };
@@ -484,13 +485,15 @@ export class CheckoutService {
       const confirmationRequired = context.quoteSnapshot!.shippingConfirmationRequired === true;
       const confirmedCurrentQuote = input.shippingQuoteConfirmedAt === previousQuote.quotedAt;
       if (!changed && confirmationRequired && !confirmedCurrentQuote) {
-        this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context, previousShipping.amount));
+        this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context));
       }
       const shipping = {
         amount: nextShippingQuote.amount,
         currency: nextShippingQuote.currency,
         estimatedDays: nextShippingQuote.estimatedDays,
       };
+      const quoteSnapshot = { ...context.quoteSnapshot! };
+      delete quoteSnapshot.shippingConfirmationPreviousAmount;
       const nextContext: PreparedContext = {
         ...context,
         total: {
@@ -498,8 +501,10 @@ export class CheckoutService {
           currency: 'PEN',
         },
         quoteSnapshot: {
-          ...context.quoteSnapshot!, shipping, shippingSource: 'G2_REAL', g2ShippingQuote: nextShippingQuote,
-          ...(changed ? { shippingConfirmationRequired: true } : confirmationRequired ? { shippingConfirmationRequired: false } : {}),
+          ...quoteSnapshot, shipping, shippingSource: 'G2_REAL', g2ShippingQuote: nextShippingQuote,
+          ...(changed
+            ? { shippingConfirmationRequired: true, shippingConfirmationPreviousAmount: previousShipping.amount }
+            : confirmationRequired ? { shippingConfirmationRequired: false } : {}),
         },
       };
       const saved = await this.prisma.checkoutOperation.updateMany({
@@ -995,6 +1000,10 @@ export class CheckoutService {
           !('discount' in selectedBenefit) || !money(selectedBenefit.discount))) return {};
     if (selectedBenefit && 'code' in selectedBenefit && typeof selectedBenefit.code !== 'string') return {};
     const g2Quote = snapshot.g2ShippingQuote;
+    const shippingConfirmationPreviousAmount = snapshot.shippingConfirmationPreviousAmount;
+    if (shippingConfirmationPreviousAmount !== undefined &&
+        (typeof shippingConfirmationPreviousAmount !== 'number' || !Number.isFinite(shippingConfirmationPreviousAmount) ||
+          shippingConfirmationPreviousAmount < 0)) return {};
     if (g2Quote !== undefined && (
       typeof g2Quote !== 'object' || g2Quote === null || Array.isArray(g2Quote) ||
       !('destination' in g2Quote) || typeof g2Quote.destination !== 'object' || g2Quote.destination === null ||
@@ -1026,6 +1035,8 @@ export class CheckoutService {
         ...(g2Quote !== undefined ? { g2ShippingQuote: g2Quote as unknown as G2ShippingQuoteSnapshot } : {}),
         ...(snapshot.shippingConfirmationRequired !== undefined
           ? { shippingConfirmationRequired: snapshot.shippingConfirmationRequired } : {}),
+        ...(typeof shippingConfirmationPreviousAmount === 'number'
+          ? { shippingConfirmationPreviousAmount } : {}),
         ...(selectedBenefit ? { selectedBenefit: selectedBenefit as CheckoutQuote['selectedBenefit'] } : {}),
         ...(snapshot.revalidationSource === 'G6_REAL' || snapshot.revalidationSource === 'G5_FIXTURE' || snapshot.revalidationSource === 'MOCK'
           ? { revalidationSource: snapshot.revalidationSource }
@@ -1147,8 +1158,9 @@ export class CheckoutService {
 
   private shippingPriceChangeDetails(context: PreparedContext, previousAmount?: number): Record<string, unknown> {
     const quote = context.quoteSnapshot?.g2ShippingQuote;
+    const resolvedPreviousAmount = previousAmount ?? context.quoteSnapshot?.shippingConfirmationPreviousAmount;
     return {
-      ...(previousAmount === undefined ? {} : { previousShippingAmount: previousAmount }),
+      ...(resolvedPreviousAmount === undefined ? {} : { previousShippingAmount: resolvedPreviousAmount }),
       shippingQuote: {
         amount: context.quoteSnapshot?.shipping.amount,
         currency: context.quoteSnapshot?.shipping.currency,

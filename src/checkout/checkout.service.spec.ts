@@ -1012,6 +1012,7 @@ describe('CheckoutService', () => {
       shipping: { amount: 12.5, currency: 'PEN' },
       g2ShippingQuote: nextG2Quote,
       shippingConfirmationRequired: true,
+      shippingConfirmationPreviousAmount: 10,
     });
     expect((gateway as unknown as { requoteG2Shipping: jest.Mock }).requoteG2Shipping).toHaveBeenCalledWith(expect.objectContaining({
       addressId: 'ADR-1', lines: operation.preparedLines,
@@ -1045,6 +1046,7 @@ describe('CheckoutService', () => {
 
     expect(confirmed.data).toMatchObject({ state: 'SUCCEEDED', orderId: 'PED-2026-00019' });
     expect(operation.preparedQuoteSnapshot).toMatchObject({ shippingConfirmationRequired: false });
+    expect(operation.preparedQuoteSnapshot).not.toHaveProperty('shippingConfirmationPreviousAmount');
     expect(gateway.createOrder).toHaveBeenCalledTimes(1);
     expect(gateway.createOrder).toHaveBeenCalledWith(expect.objectContaining({
       total: { amount: 92.4, currency: 'PEN' },
@@ -1124,8 +1126,48 @@ describe('CheckoutService', () => {
       }) } }),
     ]));
     expect(errors.every((error) => error.response.error.previousShippingAmount === 15)).toBe(true);
+    expect(operation.preparedQuoteSnapshot).toMatchObject({
+      shipping: { amount: 8, currency: 'PEN' },
+      shippingConfirmationRequired: true,
+      shippingConfirmationPreviousAmount: 15,
+    });
     expect(gateway.createOrder).not.toHaveBeenCalled();
     expect(requoteG2Shipping).toHaveBeenCalledTimes(2);
+
+    await expect(service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'TARJETA_CREDITO',
+    }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token')).rejects.toMatchObject({
+      status: 409,
+      response: { error: {
+        code: 'SHIPPING_PRICE_CHANGED',
+        previousShippingAmount: 15,
+        shippingQuote: { amount: 8, currency: 'PEN' },
+        total: { amount: 87.9, currency: 'PEN' },
+      } },
+    });
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+    expect(requoteG2Shipping).toHaveBeenCalledTimes(3);
+
+    delete (operation.preparedQuoteSnapshot as Record<string, unknown>).shippingConfirmationPreviousAmount;
+    let legacyError: unknown;
+    try {
+      await service.createOrder(customerId, {
+        checkoutOperationId: operationId,
+        contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+        paymentMethod: 'TARJETA_CREDITO',
+      }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token');
+    } catch (error: unknown) {
+      legacyError = error;
+    }
+    expect(legacyError).toMatchObject({
+      status: 409,
+      response: { error: { code: 'SHIPPING_PRICE_CHANGED', shippingQuote: { amount: 8, currency: 'PEN' } } },
+    });
+    expect((legacyError as { response: { error: Record<string, unknown> } }).response.error)
+      .not.toHaveProperty('previousShippingAmount');
+    expect(requoteG2Shipping).toHaveBeenCalledTimes(4);
   });
 
   it('passes the remaining total budget to Sales creation and keeps the old call shape when no budget is set', async () => {
