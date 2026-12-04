@@ -930,7 +930,7 @@ describe('CheckoutService', () => {
     }));
   });
 
-  it('does not call real order creation when prepared shipping is MOCK', async () => {
+  it('does not submit a prepared G5 order with fixed MOCK shipping', async () => {
     const operation = {
       ...baseOperation(),
       preparedQuoteSnapshot: {

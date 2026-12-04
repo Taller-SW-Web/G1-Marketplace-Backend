@@ -176,7 +176,7 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
     expect(request.pago).toMatchObject({ subtotal: 79.9, descuentoCupon: 5, costoEnvio: 15, total: 89.9 });
   });
 
-  it('never creates a real order from a quote with mock shipping', async () => {
+  it('does not send a fixed G6 checkout shipping amount to the G5 order', async () => {
     values.CHECKOUT_COMMERCE_SOURCE = 'g6-checkout';
     const createSalesOrder = jest.fn();
     const sales = { createOrder: createSalesOrder } as unknown as G5SalesProvider;
@@ -190,7 +190,7 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
     const g5Gateway = new MarketplaceGateway({} as HttpService, config, sales);
 
     jest.spyOn(g5Gateway, 'listAddresses').mockResolvedValue([input.address]);
-    await expect(Promise.resolve().then(() => g5Gateway.createOrder({
+    await expect(g5Gateway.createOrder({
       customerId, checkoutOperationId: 'op-mock-shipping', idempotencyKey: 'key-mock-shipping',
       contact: { fullName: 'Ana Prueba', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
       total: { amount: 94.9, currency: 'PEN' }, paymentMethod: 'SIMULADO', customerAccessToken: 'customer-token',
@@ -198,7 +198,7 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
         { sku: fixture.sku, quantity: 1, productId: fixture.productId, unitPrice: { amount: 79.9, currency: 'PEN' } },
       ], quoteSnapshot: { subtotal: { amount: 79.9, currency: 'PEN' }, discount: { amount: 0, currency: 'PEN' },
         shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 }, shippingSource: 'MOCK' } },
-    }))).rejects.toMatchObject({ status: 409, code: 'SHIPPING_RATE_NOT_AUTHORIZED' });
+    })).rejects.toMatchObject({ status: 409, code: 'SHIPPING_RATE_NOT_AUTHORIZED' });
 
     expect(createSalesOrder).not.toHaveBeenCalled();
   });
