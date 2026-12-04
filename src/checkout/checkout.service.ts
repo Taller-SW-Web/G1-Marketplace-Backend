@@ -75,6 +75,7 @@ interface PreparedContext {
     subtotal: Money;
     discount: Money;
     shipping: CheckoutQuote['shipping'];
+    shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
     selectedBenefit?: CheckoutQuote['selectedBenefit'];
     revalidationSource?: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   };
@@ -390,6 +391,12 @@ export class CheckoutService {
       throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
     }
     const context = this.readPreparedContext(operation);
+    if (this.gateway.usesG5Sales?.() &&
+        context?.quoteSnapshot?.shippingSource !== 'G2_REAL' &&
+        (operation.state === CheckoutOperationState.PREPARED ||
+          (operation.state === CheckoutOperationState.SUBMITTED && !operation.externalOrderId))) {
+      this.fail(409, 'SHIPPING_RATE_NOT_AUTHORIZED');
+    }
     let paymentMethod = input.paymentMethod;
 
     if (this.gateway.usesG5Sales?.()) {
@@ -770,6 +777,7 @@ export class CheckoutService {
         subtotal: quote.subtotal,
         discount: quote.discount,
         shipping: quote.shipping,
+        ...(quote.sources?.shipping ? { shippingSource: quote.sources.shipping } : {}),
         ...(quote.selectedBenefit ? { selectedBenefit: quote.selectedBenefit } : {}),
       },
     };
@@ -904,6 +912,10 @@ export class CheckoutService {
         subtotal: snapshot.subtotal,
         discount: snapshot.discount,
         shipping: shipping as CheckoutQuote['shipping'],
+        ...(snapshot.shippingSource === 'G2_REAL' || snapshot.shippingSource === 'G5_FIXTURE' ||
+          snapshot.shippingSource === 'MOCK' || snapshot.shippingSource === 'NOT_QUOTED'
+          ? { shippingSource: snapshot.shippingSource }
+          : {}),
         ...(selectedBenefit ? { selectedBenefit: selectedBenefit as CheckoutQuote['selectedBenefit'] } : {}),
         ...(snapshot.revalidationSource === 'G6_REAL' || snapshot.revalidationSource === 'G5_FIXTURE' || snapshot.revalidationSource === 'MOCK'
           ? { revalidationSource: snapshot.revalidationSource }
