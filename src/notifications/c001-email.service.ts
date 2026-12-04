@@ -12,71 +12,101 @@ const ORDER_ID = /^PED-\d{4}-\d{5}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const POLL_MS = 5000;
 
-interface C001QaSettings {
-  operationId: string;
-  to: string;
+export interface C001EmailSettings {
   key: Buffer;
   webOrigin: string;
 }
 
 type Operation = Prisma.CheckoutOperationGetPayload<object>;
 type Queue = PrismaService['notificationDelivery'];
+export const C001_DELIVERY_VERSION = 'C-001/2.0.0';
 
-export function readC001QaSettings(env: NodeJS.ProcessEnv): C001QaSettings | null {
-  if (env.C001_QA_ENABLED !== 'true' || env.BREVO_ENABLED !== 'true') return null;
-  const operationId = env.C001_QA_CHECKOUT_OPERATION_ID?.trim();
-  const to = env.C001_QA_TO?.trim();
-  const key = Buffer.from(env.C001_QA_ENCRYPTION_KEY ?? '', 'base64');
+export function readC001EmailSettings(env: NodeJS.ProcessEnv): C001EmailSettings | null {
+  if (env.C001_EMAIL_ENABLED !== 'true') return null;
+  const encodedKey = env.C001_EMAIL_ENCRYPTION_KEY ?? '';
+  const key = Buffer.from(encodedKey, 'base64');
   const origin = URL.parse(env.G1_WEB_ORIGIN ?? '');
-  if (env.MAIL_PROVIDER !== 'brevo' || !operationId || !UUID.test(operationId) ||
-      !to || !isEmail(to) || key.length !== 32 || key.toString('base64') !== env.C001_QA_ENCRYPTION_KEY ||
+  if (env.BREVO_ENABLED !== 'true' || env.MAIL_PROVIDER !== 'brevo' ||
+      key.length !== 32 || key.toString('base64') !== encodedKey ||
       !origin || origin.protocol !== 'https:' || origin.origin !== env.G1_WEB_ORIGIN) {
-    throw new Error('C001_QA_CONFIG_INVALID');
+    throw new Error('C001_EMAIL_CONFIG_INVALID');
   }
-  return { operationId: operationId.toLowerCase(), to, key, webOrigin: origin.origin };
+  return { key, webOrigin: origin.origin };
 }
 
-function recipientContext(orderId: string, customerId: string): Buffer {
+function operationRecipientContext(operationId: string, customerId: string): Buffer {
+  return Buffer.from(`c001-operation:${operationId}:${customerId}`, 'utf8');
+}
+
+function deliveryRecipientContext(orderId: string, customerId: string): Buffer {
   return Buffer.from(`c001:${orderId}:${customerId}`, 'utf8');
 }
 
-function sealRecipient(settings: C001QaSettings, orderId: string, customerId: string): Buffer {
+function seal(settings: C001EmailSettings, email: string, context: Buffer): Buffer {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', settings.key, iv, { authTagLength: 16 });
-  cipher.setAAD(recipientContext(orderId, customerId));
-  const encrypted = Buffer.concat([cipher.update(settings.to, 'utf8'), cipher.final()]);
+  cipher.setAAD(context);
+  const encrypted = Buffer.concat([cipher.update(email, 'utf8'), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), encrypted]);
 }
 
-function openRecipient(
-  settings: C001QaSettings,
-  row: { recipientEmailEncrypted: Uint8Array; externalOrderId: string; customerId: string },
-): string | null {
+function open(settings: C001EmailSettings, sealedValue: Uint8Array, context: Buffer): string | null {
   try {
-    const sealed = Buffer.from(row.recipientEmailEncrypted);
+    const sealed = Buffer.from(sealedValue);
     const decipher = createDecipheriv('aes-256-gcm', settings.key, sealed.subarray(0, 12), { authTagLength: 16 });
-    decipher.setAAD(recipientContext(row.externalOrderId, row.customerId));
+    decipher.setAAD(context);
     decipher.setAuthTag(sealed.subarray(12, 28));
-    const to = Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString('utf8');
-    return to === settings.to ? to : null;
+    const email = Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString('utf8');
+    return isEmail(email) ? email : null;
   } catch {
     return null;
   }
 }
 
-function unavailable() {
-  return new ServiceUnavailableException({ error: { code: 'C001_QA_CONFIRMATION_UNAVAILABLE' } });
+export function encryptC001OperationRecipient(
+  settings: C001EmailSettings,
+  operationId: string,
+  customerId: string,
+  email: string,
+): Buffer {
+  if (!isEmail(email)) throw new Error('C001_EMAIL_RECIPIENT_INVALID');
+  return seal(settings, email, operationRecipientContext(operationId, customerId));
 }
 
-export async function completeC001QaOperation(
+function decryptOperationRecipient(
+  settings: C001EmailSettings,
+  operation: Pick<Operation, 'id' | 'customerId' | 'confirmationEmailEncrypted'>,
+): string | null {
+  if (!operation.confirmationEmailEncrypted) return null;
+  return open(settings, operation.confirmationEmailEncrypted,
+    operationRecipientContext(operation.id, operation.customerId));
+}
+
+function sealDeliveryRecipient(settings: C001EmailSettings, email: string, orderId: string, customerId: string): Buffer {
+  return seal(settings, email, deliveryRecipientContext(orderId, customerId));
+}
+
+function openDeliveryRecipient(
+  settings: C001EmailSettings,
+  row: { recipientEmailEncrypted: Uint8Array; externalOrderId: string; customerId: string },
+): string | null {
+  return open(settings, row.recipientEmailEncrypted, deliveryRecipientContext(row.externalOrderId, row.customerId));
+}
+
+function unavailable() {
+  return new ServiceUnavailableException({ error: { code: 'C001_CONFIRMATION_UNAVAILABLE' } });
+}
+
+export async function completeC001EmailOperation(
   prisma: Pick<PrismaService, '$transaction'>,
-  settings: C001QaSettings,
-  operation: Pick<Operation, 'id' | 'customerId' | 'externalOrderId'>,
+  settings: C001EmailSettings,
+  operation: Pick<Operation, 'id' | 'customerId' | 'externalOrderId' | 'confirmationEmailEncrypted'>,
   order: SalesOrder,
   completedAt: Date,
 ): Promise<Operation> {
   const totalCents = Math.round(order.total.amount * 100);
-  if (operation.id !== settings.operationId || operation.externalOrderId !== order.pedidoId ||
+  const recipient = decryptOperationRecipient(settings, operation);
+  if (!recipient || operation.externalOrderId !== order.pedidoId ||
       order.estado !== 'PAGADO' || !ORDER_ID.test(order.pedidoId) || order.total.currency !== 'PEN' ||
       !Number.isSafeInteger(totalCents) || totalCents < 0) throw unavailable();
 
@@ -84,7 +114,12 @@ export async function completeC001QaOperation(
     const where = { id: operation.id, customerId: operation.customerId, externalOrderId: order.pedidoId };
     const transition = await tx.checkoutOperation.updateMany({
       where: { ...where, state: CheckoutOperationState.SUBMITTED },
-      data: { state: CheckoutOperationState.SUCCEEDED, failureCode: null, completedAt },
+      data: {
+        state: CheckoutOperationState.SUCCEEDED,
+        failureCode: null,
+        completedAt,
+        confirmationEmailEncrypted: null,
+      },
     });
     const confirmed = await tx.checkoutOperation.findFirst({ where });
     if (confirmed?.state !== CheckoutOperationState.SUCCEEDED || !confirmed.completedAt) throw unavailable();
@@ -97,8 +132,8 @@ export async function completeC001QaOperation(
           eventKey: `c001:${order.pedidoId}`,
           externalOrderId: order.pedidoId,
           customerId: operation.customerId,
-          recipientEmailEncrypted: sealRecipient(settings, order.pedidoId, operation.customerId),
-          payloadVersion: 'v1',
+          recipientEmailEncrypted: sealDeliveryRecipient(settings, recipient, order.pedidoId, operation.customerId),
+          payloadVersion: C001_DELIVERY_VERSION,
           confirmationSnapshot: {
             checkoutOperationId: confirmed.id,
             completedAt: confirmed.completedAt.toISOString(),
@@ -111,24 +146,31 @@ export async function completeC001QaOperation(
   });
 }
 
-export async function processC001QaDelivery(queue: Queue, settings: C001QaSettings, transport: CommercialMailTransport) {
+export async function processC001EmailDelivery(queue: Queue, settings: C001EmailSettings, transport: CommercialMailTransport) {
   const pending = {
     type: ORDER_CONFIRMATION,
     state: NotificationDeliveryState.PENDING,
     attemptCount: 0,
-    confirmationSnapshot: { path: ['checkoutOperationId'], equals: settings.operationId },
+    payloadVersion: C001_DELIVERY_VERSION,
   };
   const row = await queue.findFirst({ where: pending, orderBy: { createdAt: 'asc' } });
   if (!row) return { status: 'idle' } as const;
 
   const snapshot = row.confirmationSnapshot;
-  const to = openRecipient(settings, row);
+  const to = openDeliveryRecipient(settings, row);
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot) ||
+      typeof snapshot.checkoutOperationId !== 'string' || !UUID.test(snapshot.checkoutOperationId) ||
       typeof snapshot.completedAt !== 'string' || Number.isNaN(Date.parse(snapshot.completedAt)) ||
       typeof snapshot.totalCents !== 'number' || !Number.isSafeInteger(snapshot.totalCents) || snapshot.totalCents < 0 ||
       !to || !ORDER_ID.test(row.externalOrderId) || row.eventKey !== `c001:${row.externalOrderId}` ||
-      row.payloadVersion !== 'v1') {
-    return { status: 'invalid_snapshot', deliveryId: row.id } as const;
+      row.payloadVersion !== C001_DELIVERY_VERSION) {
+    const quarantine = await queue.updateMany({
+      where: { id: row.id, ...pending },
+      data: { state: NotificationDeliveryState.SUPPRESSED },
+    });
+    return quarantine.count === 1
+      ? { status: 'invalid_snapshot', deliveryId: row.id } as const
+      : { status: 'contended' } as const;
   }
   const lastAttemptAt = new Date(Math.max(Date.now(), row.createdAt.getTime() + 1));
   // The claim commits before the provider call. An uncertain attempt is never sent again automatically.
@@ -162,9 +204,9 @@ export async function processC001QaDelivery(queue: Queue, settings: C001QaSettin
 }
 
 @Injectable()
-export class C001QaService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(C001QaService.name);
-  private settings?: C001QaSettings;
+export class C001EmailService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(C001EmailService.name);
+  private settings?: C001EmailSettings;
   private timer?: NodeJS.Timeout;
   private pending?: Promise<void>;
 
@@ -172,7 +214,7 @@ export class C001QaService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     try {
-      const settings = readC001QaSettings(process.env);
+      const settings = readC001EmailSettings(process.env);
       if (!settings) return;
       const transport = createConfiguredCommercialMailTransport(process.env);
       this.settings = settings;
@@ -182,7 +224,7 @@ export class C001QaService implements OnModuleInit, OnModuleDestroy {
       }, POLL_MS);
       this.timer.unref();
     } catch {
-      this.logger.error('C001_QA_CONFIG_INVALID');
+      this.logger.error('C001_EMAIL_CONFIG_INVALID');
     }
   }
 
@@ -191,27 +233,34 @@ export class C001QaService implements OnModuleInit, OnModuleDestroy {
     await this.pending;
   }
 
-  isEnabledFor(operationId: string): boolean {
-    return this.settings?.operationId === operationId;
+  encryptRecipient(operationId: string, customerId: string, email: string): Buffer | undefined {
+    if (!this.settings) return undefined;
+    return encryptC001OperationRecipient(this.settings, operationId, customerId, email);
+  }
+
+  isEnabledFor(operation: Pick<Operation, 'id' | 'customerId' | 'confirmationEmailEncrypted'>): boolean {
+    if (!this.settings || !operation.confirmationEmailEncrypted) return false;
+    if (!decryptOperationRecipient(this.settings, operation)) throw unavailable();
+    return true;
   }
 
   async completePaidOperation(operation: Operation, order: SalesOrder, completedAt: Date): Promise<Operation> {
     if (!this.settings) throw unavailable();
     try {
-      return await completeC001QaOperation(this.prisma, this.settings, operation, order, completedAt);
+      return await completeC001EmailOperation(this.prisma, this.settings, operation, order, completedAt);
     } catch {
-      this.logger.warn('C001_QA_CONFIRMATION_UNAVAILABLE');
+      this.logger.warn('C001_EMAIL_CONFIRMATION_UNAVAILABLE');
       throw unavailable();
     }
   }
 
-  private async poll(settings: C001QaSettings, transport: CommercialMailTransport): Promise<void> {
+  private async poll(settings: C001EmailSettings, transport: CommercialMailTransport): Promise<void> {
     try {
-      const result = await processC001QaDelivery(this.prisma.notificationDelivery, settings, transport);
+      const result = await processC001EmailDelivery(this.prisma.notificationDelivery, settings, transport);
       if (result.status === 'sent') this.logger.log(result);
       if (result.status === 'unconfirmed' || result.status === 'invalid_snapshot') this.logger.warn(result);
     } catch {
-      this.logger.error('C001_QA_QUEUE_UNAVAILABLE');
+      this.logger.error('C001_EMAIL_QUEUE_UNAVAILABLE');
     }
   }
 }

@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { CheckoutOperationState } from '@prisma/client';
 import { createHash } from 'node:crypto';
+import { C001EmailService } from '../notifications/c001-email.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CheckoutService } from './checkout.service';
 import { CheckoutContactDto } from './dto/contact.dto';
@@ -21,6 +22,7 @@ describe('CheckoutService', () => {
     lines: [{ sku: 'AERO-42-BLK', quantity: 2 }],
     addressId: 'ADR-1',
     cartVersion: 8,
+    sources: { pricing: 'MOCK' as const, shipping: 'MOCK' as const, benefits: 'MOCK' as const, inventoryRevalidation: 'MOCK' as const },
   };
   const cart = {
     id: '55555555-5555-4555-8555-555555555555',
@@ -30,7 +32,13 @@ describe('CheckoutService', () => {
   };
 
   let prisma: {
-    cart: { findFirst: jest.Mock };
+    cart: {
+      findFirst: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+      delete: jest.Mock;
+    };
     checkoutOperation: {
       create: jest.Mock;
       findFirst: jest.Mock;
@@ -73,6 +81,7 @@ describe('CheckoutService', () => {
     revalidatedAt: new Date(),
     orderIdempotencyKey: null as string | null,
     externalOrderId: null as string | null,
+    confirmationEmailEncrypted: null as Uint8Array | null,
     failureCode: null as string | null,
     createdAt: new Date(),
     completedAt: null as Date | null,
@@ -80,7 +89,13 @@ describe('CheckoutService', () => {
 
   beforeEach(() => {
     prisma = {
-      cart: { findFirst: jest.fn().mockResolvedValue(cart) },
+      cart: {
+        findFirst: jest.fn().mockResolvedValue(cart),
+        create: jest.fn(),
+        update: jest.fn(),
+        updateMany: jest.fn(),
+        delete: jest.fn(),
+      },
       checkoutOperation: {
         create: jest.fn(),
         findFirst: jest.fn(),
@@ -169,6 +184,76 @@ describe('CheckoutService', () => {
     await expect(
       service.createQuote(customerId, 'valid-test-token', { addressId: 'ADR-OTHER', cartVersion: 8 }),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('rejects B using A synthetic address before quoting and preserves A cart and quote context', async () => {
+    const customerA = '11111111-1111-4111-8111-111111111111';
+    const customerB = '22222222-2222-4222-8222-222222222222';
+    const addressA = {
+      addressId: 'ADR-A01-A',
+      street: 'Synthetic A street',
+      district: 'Synthetic district A',
+      province: 'Lima',
+      department: 'Lima',
+      phone: '900000001',
+    };
+    const addressB = {
+      addressId: 'ADR-A01-B',
+      street: 'Synthetic B street',
+      district: 'Synthetic district B',
+      province: 'Lima',
+      department: 'Lima',
+      phone: '900000002',
+    };
+    const quoteA = { ...quote, quoteId: 'Q-A01-A', addressId: addressA.addressId };
+    const quoteABefore = structuredClone(quoteA);
+    const cartA = {
+      ...cart,
+      id: 'cart-a01-a',
+      items: [{ sku: 'SKU-A01-A', quantity: 1 }],
+    };
+    const cartB = {
+      ...cart,
+      id: 'cart-a01-b',
+      items: [{ sku: 'SKU-A01-B', quantity: 2 }],
+    };
+    const cartsByOwner = new Map([[customerA, cartA], [customerB, cartB]]);
+    const cartsReturned: typeof cart[] = [];
+    const cartABefore = structuredClone(cartA);
+    const cartBBefore = structuredClone(cartB);
+    prisma.cart.findFirst.mockImplementation(async ({ where }: { where: { customerId: string } }) => {
+      const found = cartsByOwner.get(where.customerId);
+      if (found) cartsReturned.push(found);
+      return found ?? null;
+    });
+    quotes.replace(customerA, quoteA);
+    gateway.listAddresses.mockImplementation(async (requestedCustomerId) =>
+      requestedCustomerId === customerA ? [addressA] : [addressB]);
+
+    await expect(service.createQuote(
+      customerB,
+      'synthetic-token-B',
+      { addressId: addressA.addressId, cartVersion: 8 },
+    )).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(prisma.cart.findFirst).toHaveBeenCalledWith({
+      where: { customerId: customerB, state: 'ACTIVE' },
+      include: { items: true },
+      orderBy: { updatedAt: 'desc' },
+    });
+    expect(cartsReturned).toEqual([cartB]);
+    expect(gateway.listAddresses).toHaveBeenCalledWith(customerB, 'synthetic-token-B');
+    expect(gateway.createQuote).not.toHaveBeenCalled();
+    expect(prisma.cart.create).not.toHaveBeenCalled();
+    expect(prisma.cart.update).not.toHaveBeenCalled();
+    expect(prisma.cart.updateMany).not.toHaveBeenCalled();
+    expect(prisma.cart.delete).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
+    expect(cartA).toEqual(cartABefore);
+    expect(cartB).toEqual(cartBBefore);
+    expect(quotes.get(customerA, quoteA.quoteId)).toBe(quoteA);
+    expect(quotes.get(customerA, quoteA.quoteId)).toEqual(quoteABefore);
+    expect(quotes.get(customerB, quoteA.quoteId)).toBeUndefined();
   });
 
   it('preserves an existing PREPARED operation when a G6 read-only quote is refreshed', async () => {
@@ -511,6 +596,7 @@ describe('CheckoutService', () => {
       subtotal: quote.subtotal,
       discount: quote.discount,
       shipping: quote.shipping,
+      shippingSource: 'MOCK',
     });
   });
 
@@ -716,7 +802,7 @@ describe('CheckoutService', () => {
     expect(retried.revalidationSource).toBe('MOCK');
   });
 
-  it('keeps an order SUBMITTED while Sales reports CREADO and persists its ID without contact data', async () => {
+  it('keeps an order SUBMITTED while Sales reports CREADO and persists only the encrypted contact email', async () => {
     const operation = baseOperation();
     prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) =>
       where.id ? operation : null,
@@ -755,6 +841,18 @@ describe('CheckoutService', () => {
       phone: '999999999',
       email: 'ana@example.test',
     };
+    const encryptedEmail = Buffer.from('encrypted-recipient-fixture');
+    const c001Email = {
+      encryptRecipient: jest.fn().mockReturnValue(encryptedEmail),
+      isEnabledFor: jest.fn().mockReturnValue(false),
+      completePaidOperation: jest.fn(),
+    };
+    service = new CheckoutService(
+      prisma as unknown as PrismaService,
+      gateway as unknown as MarketplaceGateway,
+      quotes,
+      c001Email as unknown as C001EmailService,
+    );
 
     const result = await service.createOrder(
       customerId,
@@ -769,6 +867,8 @@ describe('CheckoutService', () => {
       orderId: 'PED-2026-00001',
     });
     expect(operation.externalOrderId).toBe('PED-2026-00001');
+    expect(operation.confirmationEmailEncrypted).toEqual(encryptedEmail);
+    expect(c001Email.encryptRecipient).toHaveBeenCalledWith(operationId, customerId, contact.email);
     expect(gateway.getOrder).toHaveBeenCalledWith('PED-2026-00001', undefined);
     expect(gateway.getOrderByIdempotencyKey).not.toHaveBeenCalled();
     expect(gateway.createOrder).toHaveBeenCalledWith(expect.objectContaining({
@@ -782,6 +882,7 @@ describe('CheckoutService', () => {
       'orderIdempotencyKey',
       '66666666-6666-4666-8666-666666666666',
     );
+    expect(persistedOrderRequest).toHaveProperty('confirmationEmailEncrypted', encryptedEmail);
     expect(JSON.stringify(persistedOrderRequest)).not.toContain('ana@example.test');
   });
 
@@ -794,6 +895,7 @@ describe('CheckoutService', () => {
         subtotal: { amount: 79.9, currency: 'PEN' },
         discount: { amount: 5, currency: 'PEN' },
         shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
         selectedBenefit: { type: 'PROMOTION', id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
       },
     };
@@ -822,9 +924,36 @@ describe('CheckoutService', () => {
       total: { amount: 89.9, currency: 'PEN' },
       quote: expect.objectContaining({ quoteSnapshot: expect.objectContaining({
         discount: { amount: 5, currency: 'PEN' },
+        shippingSource: 'G2_REAL',
         selectedBenefit: { type: 'PROMOTION', id: 'AUTO-1', discount: { amount: 5, currency: 'PEN' } },
       }) }),
     }));
+  });
+
+  it('does not call real order creation when prepared shipping is MOCK', async () => {
+    const operation = {
+      ...baseOperation(),
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 79.9, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'MOCK',
+      },
+    };
+    prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
+    gateway.usesG5Sales.mockReturnValue(true);
+
+    await expect(service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'SIMULADO',
+    }, '66666666-6666-4666-8666-666666666666')).rejects.toMatchObject({
+      status: 409,
+      response: { error: { code: 'SHIPPING_RATE_NOT_AUTHORIZED' } },
+    });
+
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+    expect(prisma.checkoutOperation.updateMany).not.toHaveBeenCalled();
   });
 
   it('passes the remaining total budget to Sales creation and keeps the old call shape when no budget is set', async () => {
@@ -1201,7 +1330,15 @@ describe('CheckoutService', () => {
   });
 
   it('blocks G5 creation before claiming an operation when trusted product pricing metadata is missing', async () => {
-    const operation = baseOperation();
+    const operation = {
+      ...baseOperation(),
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 340, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
+      },
+    };
     prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
     gateway.usesG5Sales.mockReturnValue(true);
 

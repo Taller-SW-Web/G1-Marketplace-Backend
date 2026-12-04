@@ -406,6 +406,7 @@ export class MarketplaceGateway {
         subtotal: Money;
         discount: Money;
         shipping: Money & { estimatedDays: number };
+        shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
         selectedBenefit?: CheckoutQuote['selectedBenefit'];
       };
     };
@@ -455,6 +456,7 @@ export class MarketplaceGateway {
         subtotal: Money;
         discount: Money;
         shipping: Money & { estimatedDays: number };
+        shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
         selectedBenefit?: CheckoutQuote['selectedBenefit'];
       };
     };
@@ -537,6 +539,9 @@ export class MarketplaceGateway {
     if (snapshot.subtotal.currency !== snapshot.shipping.currency || snapshot.subtotal.currency !== input.total.currency ||
         Math.round(request.pago.total * 100) !== Math.round((snapshot.subtotal.amount - discountAmount + snapshot.shipping.amount) * 100)) {
       throw new ProviderError(409, 'SALES_ORDER_CONTEXT_INCOMPLETE');
+    }
+    if (snapshot.shippingSource !== 'G2_REAL') {
+      throw new ProviderError(409, 'SHIPPING_RATE_NOT_AUTHORIZED');
     }
     return input.deadlineAt === undefined
       ? this.g5Sales.createOrder(request, input.idempotencyKey)
