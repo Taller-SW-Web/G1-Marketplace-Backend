@@ -21,6 +21,7 @@ export interface AddCartParams {
 
 export interface CartItemDto {
   sku: string;
+  productId?: string;
   quantity: number;
   product?: {
     slug: string;
@@ -159,6 +160,42 @@ export class CartService {
     return item?.quantity ?? 0;
   }
 
+  async getCurrentItemQuantity(params: {
+    sessionHash?: string;
+    customerId?: string;
+    sku: string;
+  }): Promise<number | null> {
+    const trimmedSku = params.sku?.trim();
+    if (!trimmedSku) return null;
+    let cartId: string | null = null;
+    if (params.customerId) {
+      const authCart = await this.prisma.cart.findFirst({
+        where: { customerId: params.customerId, state: CartState.ACTIVE },
+        select: { id: true },
+      });
+      cartId = authCart?.id ?? null;
+      if (!cartId && params.sessionHash) {
+        const anonCart = await this.prisma.cart.findFirst({
+          where: { anonymousSessionHash: params.sessionHash, customerId: null, state: CartState.ACTIVE },
+          select: { id: true },
+        });
+        cartId = anonCart?.id ?? null;
+      }
+    } else if (params.sessionHash) {
+      const anonCart = await this.prisma.cart.findFirst({
+        where: { anonymousSessionHash: params.sessionHash, state: CartState.ACTIVE },
+        select: { id: true },
+      });
+      cartId = anonCart?.id ?? null;
+    }
+    if (!cartId) return null;
+    const item = await this.prisma.cartItem.findUnique({
+      where: { cartId_sku: { cartId, sku: trimmedSku } },
+      select: { quantity: true },
+    });
+    return item?.quantity ?? null;
+  }
+
   async getActiveItemForCustomer(customerId: string, sku: string): Promise<{ productId: string | null } | null> {
     const trimmedSku = sku?.trim();
     if (!customerId || !trimmedSku) return null;
@@ -286,6 +323,7 @@ export class CartService {
         version: updatedCart.version,
         items: updatedCart.items.map((it) => ({
           sku: it.sku,
+          ...(it.productId ? { productId: it.productId } : {}),
           quantity: it.quantity,
           unitPrice: it.unitPriceSnapshot
             ? {
@@ -400,6 +438,7 @@ export class CartService {
       version: updatedCart.version,
       items: updatedCart.items.map((it) => ({
         sku: it.sku,
+        ...(it.productId ? { productId: it.productId } : {}),
         quantity: it.quantity,
         unitPrice: it.unitPriceSnapshot
           ? {
@@ -572,6 +611,7 @@ export class CartService {
       version: cart.version,
       items: cart.items.map((it) => ({
         sku: it.sku,
+        ...(it.productId ? { productId: it.productId } : {}),
         quantity: it.quantity,
         unitPrice: it.unitPriceSnapshot
           ? {

@@ -21,6 +21,7 @@ describe('CartController (e2e)', () => {
     moveItemToWishlist: jest.fn(),
     getAnonymousCartItems: jest.fn(),
     getActiveItemForCustomer: jest.fn(),
+    getCurrentItemQuantity: jest.fn(),
   };
   // Precio vigente confirmado (el servicio real consulta a G6; aquí se simula su respuesta).
   const confirmedQuote = { amount: 259, currency: 'PEN', version: 7 };
@@ -30,6 +31,7 @@ describe('CartController (e2e)', () => {
     assertAvailableForCart: jest.fn(),
     checkAvailability: jest.fn(),
     enrichCartSnapshot: jest.fn(),
+    verifySkuBelongsToProduct: jest.fn(),
     verifyProductEligibleForWishlist: jest.fn(),
   };
 
@@ -113,9 +115,11 @@ describe('CartController (e2e)', () => {
     mockPricing.assertAvailableForCart.mockResolvedValue(undefined);
     mockPricing.checkAvailability.mockResolvedValue(undefined);
     mockPricing.enrichCartSnapshot.mockImplementation(async (snapshot) => snapshot);
+    mockPricing.verifySkuBelongsToProduct.mockResolvedValue(undefined);
     mockPricing.verifyProductEligibleForWishlist.mockResolvedValue(undefined);
     mockCartService.getAnonymousCartItems.mockResolvedValue([]);
     mockCartService.getActiveItemForCustomer.mockResolvedValue(null);
+    mockCartService.getCurrentItemQuantity.mockResolvedValue(1);
     jest.spyOn(global, 'fetch').mockImplementation(async (url) => {
       if (String(url).includes('/jwks')) {
         return {
@@ -462,20 +466,58 @@ describe('CartController (e2e)', () => {
       expect(mockCartService.updateItemQuantity).not.toHaveBeenCalled();
     });
 
-    it('rejects quantity update with 404 SKU_NOT_AVAILABLE when G6 reports OUT_OF_STOCK', async () => {
+    it('rejects increasing quantity with 404 SKU_NOT_AVAILABLE when G6 reports OUT_OF_STOCK', async () => {
+      mockCartService.getCurrentItemQuantity.mockResolvedValue(3);
       mockPricing.checkAvailability.mockResolvedValue('OUT_OF_STOCK');
 
       const res = await request(app.getHttpServer())
         .patch('/api/v1/carts/current/items/ADI-IG7760-42')
-        .send({ quantity: 2 })
+        .send({ quantity: 4 })
         .expect(404);
 
       expect(JSON.stringify(res.body)).toContain('SKU_NOT_AVAILABLE');
       expect(mockCartService.updateItemQuantity).not.toHaveBeenCalled();
     });
+
+    it('allows decreasing quantity (200 OK) even when G6 reports OUT_OF_STOCK', async () => {
+      mockCartService.getCurrentItemQuantity.mockResolvedValue(3);
+      mockPricing.checkAvailability.mockResolvedValue('OUT_OF_STOCK');
+      mockCartService.updateItemQuantity.mockResolvedValue({
+        cartId: 'cart-123',
+        version: 4,
+        items: [{ sku: 'ADI-IG7760-42', quantity: 2 }],
+      });
+
+      const res = await request(app.getHttpServer())
+        .patch('/api/v1/carts/current/items/ADI-IG7760-42')
+        .send({ quantity: 2 })
+        .expect(200);
+
+      expect(res.body.data.items[0].quantity).toBe(2);
+      expect(mockPricing.checkAvailability).not.toHaveBeenCalled();
+      expect(mockCartService.updateItemQuantity).toHaveBeenCalledWith(
+        expect.objectContaining({ sku: 'ADI-IG7760-42', quantity: 2 }),
+        expect.any(Function),
+      );
+    });
   });
 
   describe('F-016 / F-018 / F-019: G6 availability, productId persistence, delete version and cache headers', () => {
+    it('rejects adding a manipulated SKU/productId mismatch with 409 SKU_NOT_BELONG_TO_PRODUCT before writing to DB', async () => {
+      const spoofedProductId = '99999999-9999-4999-8999-999999999999';
+      mockPricing.verifySkuBelongsToProduct.mockRejectedValue(
+        new ApiError(409, 'SKU_NOT_BELONG_TO_PRODUCT', 'El SKU no corresponde al producto indicado.'),
+      );
+
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/carts/current/items')
+        .send({ sku: 'ADI-IG7760-42', productId: spoofedProductId, quantity: 1 })
+        .expect(409);
+
+      expect(JSON.stringify(res.body)).toContain('SKU_NOT_BELONG_TO_PRODUCT');
+      expect(mockPricing.verifySkuBelongsToProduct).toHaveBeenCalledWith('ADI-IG7760-42', spoofedProductId);
+      expect(mockCartService.addItemToCart).not.toHaveBeenCalled();
+    });
     it('rejects adding an OUT_OF_STOCK SKU with 404 SKU_NOT_AVAILABLE before writing to DB', async () => {
       mockPricing.assertAvailableForCart.mockRejectedValue(
         new ApiError(404, 'SKU_NOT_AVAILABLE', 'El producto solicitado está agotado y no puede agregarse al carrito.'),
@@ -689,13 +731,38 @@ describe('CartController (e2e)', () => {
           .set('Authorization', `Bearer ${token}`)
           .expect(201);
 
-        expect(mockPricing.verifyProductEligibleForWishlist).toHaveBeenCalledWith(productUuid);
+        expect(mockPricing.verifyProductEligibleForWishlist).toHaveBeenCalledWith(productUuid, 'ADI-IG7760-42');
         expect(mockCartService.moveItemToWishlist).toHaveBeenCalledWith({
           customerId,
           sku: 'ADI-IG7760-42',
           expectedVersion: undefined,
           requireStoredProductId: true,
         });
+      } finally {
+        if (prevSource === undefined) delete process.env.CATALOG_SOURCE;
+        else process.env.CATALOG_SOURCE = prevSource;
+      }
+    });
+
+    it('rejects move-to-wishlist in REAL mode when stored productId does not match SKU (409 SKU_NOT_BELONG_TO_PRODUCT)', async () => {
+      const prevSource = process.env.CATALOG_SOURCE;
+      process.env.CATALOG_SOURCE = 'real';
+      try {
+        const token = makeValidToken(customerId);
+        const mismatchedProductId = '99999999-9999-4999-8999-999999999999';
+        mockCartService.getActiveItemForCustomer.mockResolvedValue({ productId: mismatchedProductId });
+        mockPricing.verifyProductEligibleForWishlist.mockRejectedValue(
+          new ApiError(409, 'SKU_NOT_BELONG_TO_PRODUCT', 'El SKU del carrito no corresponde al producto del catálogo.'),
+        );
+
+        const res = await request(app.getHttpServer())
+          .post('/api/v1/carts/current/items/ADI-IG7760-42/move-to-wishlist')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(409);
+
+        expect(JSON.stringify(res.body)).toContain('SKU_NOT_BELONG_TO_PRODUCT');
+        expect(mockPricing.verifyProductEligibleForWishlist).toHaveBeenCalledWith(mismatchedProductId, 'ADI-IG7760-42');
+        expect(mockCartService.moveItemToWishlist).not.toHaveBeenCalled();
       } finally {
         if (prevSource === undefined) delete process.env.CATALOG_SOURCE;
         else process.env.CATALOG_SOURCE = prevSource;

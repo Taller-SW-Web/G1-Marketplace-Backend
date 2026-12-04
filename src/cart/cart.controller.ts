@@ -86,10 +86,11 @@ export class CartController {
         error: { code: 'PRODUCT_OR_SKU_REQUIRED' },
       });
     }
-    // Disponibilidad y precio vigentes se confirman en G6 ANTES de abrir la transacción.
+    // Disponibilidad, precio vigente y correspondencia SKU ↔ productId se confirman en G6 ANTES de abrir la transacción.
     const [, commercial] = await Promise.all([
       this.pricing.assertAvailableForCart(sku, normalizedProductId),
       this.pricing.quote(sku, normalizedProductId),
+      ...(normalizedProductId ? [this.pricing.verifySkuBelongsToProduct(sku, normalizedProductId)] : []),
     ]);
     const result = await this.cartService.addItemToCart({
       sessionHash,
@@ -117,13 +118,19 @@ export class CartController {
   ) {
     const { sessionHash, customerId } = this.resolveSession(req, res);
     const expectedVersion = ifMatch ? parseInt(ifMatch, 10) : undefined;
-    // Al cambiar la cantidad se refresca el precio vigente y se comprueba si el SKU está agotado en G6.
+    const currentQuantity = await this.cartService.getCurrentItemQuantity({
+      sessionHash,
+      customerId,
+      sku,
+    });
+    const isIncrease = currentQuantity !== null && body.quantity > currentQuantity;
+    // Al cambiar la cantidad se refresca el precio vigente; si G6 informa OUT_OF_STOCK solo se bloquean aumentos (se permite disminuir).
     const [commercial, availability] = await Promise.all([
       this.pricing.tryQuote(sku),
-      this.pricing.checkAvailability(sku),
+      isIncrease ? this.pricing.checkAvailability(sku) : Promise.resolve(undefined),
     ]);
-    if (availability === 'OUT_OF_STOCK') {
-      throw new ApiError(404, 'SKU_NOT_AVAILABLE', 'El producto está agotado y no puede actualizarse la cantidad.');
+    if (isIncrease && availability === 'OUT_OF_STOCK') {
+      throw new ApiError(404, 'SKU_NOT_AVAILABLE', 'El producto está agotado y no puede aumentarse la cantidad.');
     }
     const snapshot = await this.cartService.updateItemQuantity({
       sessionHash,
@@ -265,7 +272,7 @@ export class CartController {
             'No se puede mover a favoritos sin identificador de producto de catálogo.',
           );
         }
-        await this.pricing.verifyProductEligibleForWishlist(activeItem.productId);
+        await this.pricing.verifyProductEligibleForWishlist(activeItem.productId, sku);
       }
     }
 

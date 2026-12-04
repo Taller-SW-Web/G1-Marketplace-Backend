@@ -14,6 +14,26 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 export type CartAvailabilityStatus = 'AVAILABLE' | 'OUT_OF_STOCK' | 'UNDETERMINED';
 
+function extractActiveSkusFromG6Product(payload: Record<string, unknown>): string[] {
+  const skus = new Set<string>();
+  const hasVariants = payload.tiene_variantes === true;
+  if (!hasVariants && typeof payload.sku_base === 'string' && payload.sku_base.trim().length > 0) {
+    skus.add(payload.sku_base.trim());
+  }
+  if (Array.isArray(payload.variants)) {
+    for (const raw of payload.variants) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const variant = raw as Record<string, unknown>;
+      const state = variant.status ?? variant.estado;
+      if (state !== undefined && !['ACTIVE', 'ACTIVA'].includes(String(state))) continue;
+      if (typeof variant.sku === 'string' && variant.sku.trim().length > 0) {
+        skus.add(variant.sku.trim());
+      }
+    }
+  }
+  return [...skus];
+}
+
 /**
  * Integración comercial REAL del carrito contra G6 (precio, disponibilidad y elegibilidad de catálogo).
  *
@@ -133,10 +153,51 @@ export class CartPricingService {
   }
 
   /**
-   * Verifica elegibilidad del producto en G6 antes de mover una línea del carrito a favoritos (F-021).
+   * Valida en servidor contra el catálogo G6 que el SKU corresponda al productId indicado
+   * antes de persistir esa relación en `cart_items` (evita manipulación cliente SKU ↔ productId).
+   */
+  async verifySkuBelongsToProduct(sku: string, productId: string): Promise<void> {
+    if (!isRealCatalogSource()) return;
+    const trimmedSku = sku.trim();
+    const trimmedProductId = productId.trim();
+    if (!UUID_PATTERN.test(trimmedProductId)) {
+      throw new ApiError(409, 'SKU_NOT_BELONG_TO_PRODUCT', 'El SKU no corresponde al producto indicado.');
+    }
+    try {
+      const client = createG6Client(process.env);
+      const payload = await client.get(`/api/v1/productos/${trimmedProductId}?canal=MARKETPLACE`, undefined, {
+        allowProductNotFound: true,
+      });
+      if (payload === null) {
+        throw new ApiError(404, 'SKU_NOT_AVAILABLE', 'El producto solicitado no está disponible en el catálogo.');
+      }
+      if (typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new ApiError(503, 'COMMERCE_DATA_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
+      }
+      const record = payload as Record<string, unknown>;
+      if (record.product_id !== undefined && record.product_id !== trimmedProductId) {
+        throw new ApiError(503, 'COMMERCE_DATA_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
+      }
+      if (record.status !== undefined && record.status !== 'ACTIVO') {
+        throw new ApiError(404, 'SKU_NOT_AVAILABLE', 'El producto solicitado no está disponible en el catálogo.');
+      }
+      const activeSkus = extractActiveSkusFromG6Product(record);
+      if (!activeSkus.includes(trimmedSku)) {
+        throw new ApiError(409, 'SKU_NOT_BELONG_TO_PRODUCT', 'El SKU no corresponde al producto indicado.');
+      }
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      this.logger.warn(`No se pudo validar relación SKU-producto en G6 (${error instanceof Error ? error.message : 'error'})`);
+      throw new ApiError(503, 'COMMERCE_DATA_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
+    }
+  }
+
+  /**
+   * Verifica elegibilidad del producto en G6 (activo y coincidencia real SKU ↔ productId)
+   * antes de mover una línea del carrito a favoritos (F-021).
    * Se ejecuta fuera de cualquier transacción de PostgreSQL.
    */
-  async verifyProductEligibleForWishlist(productId: string): Promise<void> {
+  async verifyProductEligibleForWishlist(productId: string, sku?: string): Promise<void> {
     if (!isRealCatalogSource()) return;
     const trimmed = productId.trim();
     if (!UUID_PATTERN.test(trimmed)) {
@@ -153,9 +214,18 @@ export class CartPricingService {
       if (typeof payload !== 'object' || Array.isArray(payload)) {
         throw new ApiError(503, 'CATALOG_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
       }
-      const status = (payload as Record<string, unknown>).status;
-      if (status !== undefined && status !== 'ACTIVO') {
+      const record = payload as Record<string, unknown>;
+      if (record.product_id !== undefined && record.product_id !== trimmed) {
+        throw new ApiError(503, 'CATALOG_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
+      }
+      if (record.status !== undefined && record.status !== 'ACTIVO') {
         throw new ApiError(404, 'PRODUCT_NOT_AVAILABLE', 'El producto ya no está disponible en el catálogo.');
+      }
+      if (sku?.trim()) {
+        const activeSkus = extractActiveSkusFromG6Product(record);
+        if (!activeSkus.includes(sku.trim())) {
+          throw new ApiError(409, 'SKU_NOT_BELONG_TO_PRODUCT', 'El SKU del carrito no corresponde al producto del catálogo.');
+        }
       }
     } catch (error) {
       if (error instanceof ApiError) throw error;

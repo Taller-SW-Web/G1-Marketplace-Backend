@@ -573,6 +573,36 @@ describe('CartService - F-019: getCurrentCart', () => {
     expect(result.cartId).toBeNull();
     expect(result.items).toHaveLength(0);
   });
+
+  it('projects stored productId in GET /carts/current snapshot when present on CartItem', async () => {
+    const productUuid = '32a4172c-81b2-b643-1d0f-ae66f627f2ef';
+    mockPrisma.cart.findFirst.mockResolvedValueOnce({
+      id: 'cart-pid',
+      version: 2,
+      currency: 'PEN',
+      state: CartState.ACTIVE,
+      customerId: 'cust-123',
+      items: [
+        {
+          id: 'item-pid',
+          cartId: 'cart-pid',
+          sku: 'ADI-IG7760-42',
+          productId: productUuid,
+          quantity: 1,
+          unitPriceSnapshot: new Prisma.Decimal(259.0),
+          priceVersion: '7',
+        },
+      ],
+    });
+
+    const result = await service.getCurrentCart({ customerId: 'cust-123' });
+
+    expect(result.items[0]).toMatchObject({
+      sku: 'ADI-IG7760-42',
+      productId: productUuid,
+      quantity: 1,
+    });
+  });
 });
 
 describe('CartService - F-020: mergeAnonymousCart', () => {
