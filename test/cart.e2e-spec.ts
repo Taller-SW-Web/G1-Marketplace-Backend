@@ -5,6 +5,8 @@ import request from 'supertest';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { CartController } from '../src/cart/cart.controller';
 import { CartService } from '../src/cart/cart.service';
+import { CartPricingService } from '../src/cart/cart-pricing.service';
+import { ApiError } from '../src/http/api-error';
 import { AuthGuard } from '../src/security/auth.guard';
 import { OptionalAuthGuard } from '../src/security/optional-auth.guard';
 
@@ -15,6 +17,12 @@ describe('CartController (e2e)', () => {
     getCurrentCart: jest.fn(),
     updateItemQuantity: jest.fn(),
     removeItemFromCart: jest.fn(),
+  };
+  // Precio vigente confirmado (el servicio real consulta a G6; aquí se simula su respuesta).
+  const confirmedQuote = { amount: 259, currency: 'PEN', version: 7 };
+  const mockPricing = {
+    quote: jest.fn(),
+    tryQuote: jest.fn(),
   };
 
   const issuer = 'http://127.0.0.1:4010';
@@ -67,6 +75,7 @@ describe('CartController (e2e)', () => {
       controllers: [CartController],
       providers: [
         { provide: CartService, useValue: mockCartService },
+        { provide: CartPricingService, useValue: mockPricing },
         { provide: ConfigService, useValue: mockConfigService },
         AuthGuard,
         OptionalAuthGuard,
@@ -91,6 +100,8 @@ describe('CartController (e2e)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPricing.quote.mockResolvedValue(confirmedQuote);
+    mockPricing.tryQuote.mockResolvedValue(confirmedQuote);
     jest.spyOn(global, 'fetch').mockImplementation(async (url) => {
       if (String(url).includes('/jwks')) {
         return {
@@ -141,6 +152,37 @@ describe('CartController (e2e)', () => {
     });
   });
 
+  it('adds the item with the confirmed price quote, never with a fallback price', async () => {
+    mockCartService.addItemToCart.mockResolvedValue({
+      status: 201,
+      code: 'ITEM_CREATED',
+      data: { cartId: 'cart-123', version: 1, items: [] },
+    });
+
+    await request(app.getHttpServer())
+      .post('/api/v1/carts/current/items')
+      .send({ sku: 'ADI-IG7760-42', productId: 'prod-1', quantity: 1 })
+      .expect(201);
+
+    expect(mockPricing.quote).toHaveBeenCalledWith('ADI-IG7760-42', 'prod-1');
+    const quoteArg = mockCartService.addItemToCart.mock.calls[0][1];
+    await expect(quoteArg('ADI-IG7760-42', 1)).resolves.toEqual(confirmedQuote);
+  });
+
+  it('does not add the item when the price cannot be confirmed (503 COMMERCE_DATA_UNAVAILABLE)', async () => {
+    mockPricing.quote.mockRejectedValue(
+      new ApiError(503, 'COMMERCE_DATA_UNAVAILABLE', 'No pudimos confirmar el precio de este producto'),
+    );
+
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/carts/current/items')
+      .send({ sku: 'ADI-IG7760-42', quantity: 1 })
+      .expect(503);
+
+    expect(JSON.stringify(res.body)).toContain('COMMERCE_DATA_UNAVAILABLE');
+    expect(mockCartService.addItemToCart).not.toHaveBeenCalled();
+  });
+
   it('resolves a MOCK productId to its server-owned SKU before adding it', async () => {
     mockCartService.addItemToCart.mockResolvedValue({
       status: 201,
@@ -156,7 +198,7 @@ describe('CartController (e2e)', () => {
     expect(mockCartService.addItemToCart).toHaveBeenCalledWith(expect.objectContaining({
       sku: 'SKU-MOCK-001',
       quantity: 1,
-    }));
+    }), expect.any(Function));
   });
 
   it('accepts the explicitly selected SKU for a variable catalog product', async () => {
@@ -174,7 +216,7 @@ describe('CartController (e2e)', () => {
     expect(mockCartService.addItemToCart).toHaveBeenCalledWith(expect.objectContaining({
       sku: 'SKU-MOCK-VAR-1',
       quantity: 1,
-    }));
+    }), expect.any(Function));
   });
 
   it('rejects a productId without a server-owned MOCK SKU mapping', async () => {
@@ -287,6 +329,7 @@ describe('CartController (e2e)', () => {
         customerId: mockPrincipal,
         sku: 'INKA-RUNNER-42',
       }),
+      expect.any(Function),
     );
     expect(res.body.status).toBe('ITEM_CREATED');
   });
@@ -333,6 +376,7 @@ describe('CartController (e2e)', () => {
           sku: 'SKU-001',
           quantity: 5,
         }),
+        expect.any(Function),
       );
       expect(res.body.status).toBe('OK');
       expect(res.body.data.version).toBe(3);
@@ -358,7 +402,32 @@ describe('CartController (e2e)', () => {
           quantity: 4,
           expectedVersion: 2,
         }),
+        expect.any(Function),
       );
+    });
+
+    it('refreshes the confirmed price when the quantity changes', async () => {
+      mockCartService.updateItemQuantity.mockResolvedValue({ cartId: 'cart-123', version: 3, items: [] });
+
+      await request(app.getHttpServer())
+        .patch('/api/v1/carts/current/items/SKU-001')
+        .send({ quantity: 2 })
+        .expect(200);
+
+      const quoteArg = mockCartService.updateItemQuantity.mock.calls[0][1];
+      await expect(quoteArg('SKU-001', 2)).resolves.toEqual(confirmedQuote);
+    });
+
+    it('keeps the last confirmed price when G6 cannot confirm a new one (no blocking)', async () => {
+      mockPricing.tryQuote.mockResolvedValue(undefined);
+      mockCartService.updateItemQuantity.mockResolvedValue({ cartId: 'cart-123', version: 3, items: [] });
+
+      await request(app.getHttpServer())
+        .patch('/api/v1/carts/current/items/SKU-001')
+        .send({ quantity: 2 })
+        .expect(200);
+
+      expect(mockCartService.updateItemQuantity.mock.calls[0][1]).toBeUndefined();
     });
 
     it('rejects quantity 0 with 400 Bad Request (API-CA-F017-01: no implicit delete)', async () => {

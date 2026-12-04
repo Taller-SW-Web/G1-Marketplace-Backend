@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -136,8 +137,11 @@ export class CartService {
   /**
    * TASK-F016-BE-001: Agregar ítem al carrito en transacción segura
    */
-  async addItemToCart(params: AddCartParams): Promise<AddItemResult> {
-    return this.prisma.$transaction((tx) => this.addItemInTransaction(tx, params));
+  async addItemToCart(
+    params: AddCartParams,
+    quote?: (sku: string, totalQuantity: number) => Promise<CommerceQuote>,
+  ): Promise<AddItemResult> {
+    return this.prisma.$transaction((tx) => this.addItemInTransaction(tx, params, quote));
   }
 
   async lockOwner(tx: Prisma.TransactionClient, params: { customerId?: string; sessionHash?: string }): Promise<void> {
@@ -213,14 +217,21 @@ export class CartService {
         } : {}) },
       });
     } else {
+      // Un producto nuevo solo entra al carrito con un precio vigente confirmado: no existe precio de respaldo.
+      if (!commercial) {
+        throw new ServiceUnavailableException({
+          code: 'COMMERCE_DATA_UNAVAILABLE',
+          message: 'No pudimos confirmar el precio de este producto',
+        });
+      }
       isCreated = true;
       await tx.cartItem.create({
         data: {
           cartId: cart.id,
           sku: sku.trim(),
           quantity: parsedQty,
-          unitPriceSnapshot: new Prisma.Decimal(commercial?.amount ?? 89.9), // MOCK Hito 3
-          priceVersion: String(commercial?.version ?? 1),
+          unitPriceSnapshot: new Prisma.Decimal(commercial.amount),
+          priceVersion: String(commercial.version),
           quotedAt: new Date(),
         },
       });
