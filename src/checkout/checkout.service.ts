@@ -7,6 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { CheckoutOperationState, Prisma } from '@prisma/client';
+import type { CheckoutOperation } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { C001EmailService } from '../notifications/c001-email.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -572,22 +573,7 @@ export class CheckoutService {
       this.fail(409, operation.failureCode ?? 'ORDER_NOT_COMPLETED');
     }
     if (operation.state === CheckoutOperationState.SUCCEEDED) {
-      if (!operation.externalOrderId) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
-      try {
-        const order = await this.gateway.getOrder(operation.externalOrderId, accessToken);
-        return {
-          status: 200,
-          data: {
-            ...this.operationView(operation),
-            orderId: order.pedidoId,
-            orderState: order.estado,
-            total: order.total,
-            createdAt: order.createdAt,
-          },
-        };
-      } catch (error) {
-        this.throwProviderError(error, 'SALES_UNAVAILABLE');
-      }
+      return this.succeededOrderResult(operation, accessToken);
     }
     if (
       operation.state !== CheckoutOperationState.PREPARED &&
@@ -692,11 +678,17 @@ export class CheckoutService {
           this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(latestContext));
         }
       }
+      if (operation.state === CheckoutOperationState.SUCCEEDED) {
+        return this.succeededOrderResult(operation, accessToken);
+      }
       if (!claimed.count && operation.requestFingerprint !== requestFingerprint) {
         this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
       }
       if (operation.state === CheckoutOperationState.FAILED) {
         this.fail(409, operation.failureCode ?? 'ORDER_NOT_COMPLETED');
+      }
+      if (!claimed.count && operation.state === CheckoutOperationState.SUBMITTED && !operation.externalOrderId) {
+        this.fail(409, 'ORDER_CREATION_PENDING');
       }
       if (operation.state !== CheckoutOperationState.SUBMITTED) {
         this.fail(409, 'OPERATION_NOT_PREPARED');
@@ -1313,6 +1305,28 @@ export class CheckoutService {
   ): asserts value is string {
     if (!value || !(requireV4 ? IDEMPOTENCY_UUID_V4 : IDEMPOTENCY_UUID).test(value)) {
       this.fail(400, 'IDEMPOTENCY_KEY_REQUIRED');
+    }
+  }
+
+  private async succeededOrderResult(
+    operation: CheckoutOperation,
+    accessToken?: string,
+  ): Promise<ApiResult<CheckoutOperationView>> {
+    if (!operation.externalOrderId) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+    try {
+      const order = await this.gateway.getOrder(operation.externalOrderId, accessToken);
+      return {
+        status: 200,
+        data: {
+          ...this.operationView(operation),
+          orderId: order.pedidoId,
+          orderState: order.estado,
+          total: order.total,
+          createdAt: order.createdAt,
+        },
+      };
+    } catch (error) {
+      this.throwProviderError(error, 'SALES_UNAVAILABLE');
     }
   }
 
