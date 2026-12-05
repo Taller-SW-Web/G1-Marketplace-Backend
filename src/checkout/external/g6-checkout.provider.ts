@@ -43,7 +43,8 @@ export class G6CheckoutProvider {
   constructor(private readonly config: ConfigService) {}
 
   private environment(): CatalogEnvironment {
-    const keys = ['NODE_ENV', 'PRODUCTOS_SERVICE_TOKEN', 'G7_TOKEN_URL', 'PRODUCTOS_CLIENT_SECRET'] as const;
+    const keys = ['NODE_ENV', 'PRODUCTOS_SERVICE_TOKEN', 'G7_TOKEN_URL', 'G7_APIM_SUBSCRIPTION_KEY',
+      'PRODUCTOS_CLIENT_SECRET'] as const;
     return Object.fromEntries([
       ['PRODUCTOS_AUTH_MODE', this.config.get<string>('WISHLIST_COMMERCE_AUTH_MODE', 'client-credentials')],
       ...keys.map((key) => [key, this.config.get<string>(key)]),

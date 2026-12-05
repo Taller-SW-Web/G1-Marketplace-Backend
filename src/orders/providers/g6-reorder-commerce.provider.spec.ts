@@ -32,6 +32,7 @@ describe('G6ReorderCommerceProvider (LOCAL/MOCK HTTP fixtures)', () => {
       REORDER_G6_QUANTITY_APPROVED: 'true', REORDER_G6_CONTRACT_VERSION: CHECKOUT_G6_PIN.version,
       REORDER_G6_CONTRACT_BLOB: CHECKOUT_G6_PIN.gitBlob,
       PRODUCTOS_BASE_URL: 'https://g6.example.test', G7_TOKEN_URL: 'https://g7.example.test/api/v1/auth/token',
+      G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
       PRODUCTOS_CLIENT_SECRET: 'synthetic-only-client-secret-for-tests',
       WISHLIST_COMMERCE_AUTH_MODE: 'client-credentials', PRODUCTOS_TIMEOUT_MS: '1000',
     });
@@ -71,6 +72,8 @@ describe('G6ReorderCommerceProvider (LOCAL/MOCK HTTP fixtures)', () => {
     ]);
     const tokenForm = new URLSearchParams(String((fetchMock.mock.calls[0][1] as RequestInit).body));
     expect(tokenForm.get('grant_type')).toBe('client_credentials');
+    expect(new Headers((fetchMock.mock.calls[0][1] as RequestInit).headers).get('Ocp-Apim-Subscription-Key'))
+      .toBe('synthetic-apim-key');
     expect(tokenForm.has('scope')).toBe(true);
     expect(String((fetchMock.mock.calls[0][1] as RequestInit).body)).not.toContain('fixture-user-token');
     const inventoryRequest = fetchMock.mock.calls[2][1] as RequestInit;

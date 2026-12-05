@@ -19,6 +19,7 @@ describe('F-001/F-004/F-005 G7 HTTP contract fixtures (not G7 REAL)', () => {
   let app: INestApplication; let server: Server;
   const calls: { path: string; body: Record<string, unknown> }[] = [];
   const settings: Record<string, unknown> = { NODE_ENV: 'test', AUTH_ENABLED: 'true',
+    G7_APIM_SUBSCRIPTION_KEY: 'synthetic-test-apim-key',
     G7_REGISTRATION_ENABLED: 'false', G7_RECOVERY_ENABLED: 'false', G1_WEB_ORIGIN: origin, HTTP_TIMEOUT_MS: 500 };
   const storage = { create: jest.fn(), remove: jest.fn(), locked: jest.fn() };
   let policyBroken = false; let wrongRegistrationStatus = false;

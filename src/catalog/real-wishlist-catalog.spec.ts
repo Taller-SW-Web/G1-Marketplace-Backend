@@ -110,6 +110,7 @@ describe('G6 wishlist projection and quantity contract (simulated HTTP)', () => 
     config.PRODUCTOS_AUTH_MODE = 'public-read-only';
     config.WISHLIST_COMMERCE_AUTH_MODE = 'client-credentials';
     config.G7_TOKEN_URL = 'http://127.0.0.1/api/v1/auth/token';
+    config.G7_APIM_SUBSCRIPTION_KEY = 'synthetic-apim-key';
     config.PRODUCTOS_CLIENT_SECRET = 'synthetic-secret';
     reply.mockImplementation(async (url: URL, options: RequestInit) => {
       if (url.pathname === '/api/v1/auth/token') return json({ accessToken: issuedCommerceToken, tokenType: 'Bearer',
@@ -123,6 +124,7 @@ describe('G6 wishlist projection and quantity contract (simulated HTTP)', () => 
     await expect(catalog.project(publicId)).resolves.toMatchObject({ availability: 'AVAILABLE' });
     const tokenCalls = reply.mock.calls.filter(([url]: [URL]) => url.pathname === '/api/v1/auth/token');
     expect(tokenCalls).toHaveLength(1);
+    expect(new Headers(tokenCalls[0][1].headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
     expect(new URLSearchParams(String(tokenCalls[0][1].body)).get('scope'))
       .toBe('precios:leer inventario:disponibilidad:leer');
     const detailCall = reply.mock.calls.find(([url]: [URL]) => url.pathname.includes('/productos/'));

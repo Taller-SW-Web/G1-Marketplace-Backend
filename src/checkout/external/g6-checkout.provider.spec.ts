@@ -32,6 +32,7 @@ describe('G6CheckoutProvider (synthetic HTTP only)', () => {
       CHECKOUT_G6_CONTRACT_BLOB: CHECKOUT_G6_PIN.gitBlob,
       PRODUCTOS_BASE_URL: 'https://g6.example.test',
       G7_TOKEN_URL: 'https://g7.example.test/api/v1/auth/token',
+      G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
       PRODUCTOS_CLIENT_SECRET: 'synthetic-client-secret-not-a-credential',
       WISHLIST_COMMERCE_AUTH_MODE: 'client-credentials',
       PRODUCTOS_TIMEOUT_MS: '1000',
@@ -81,6 +82,8 @@ describe('G6CheckoutProvider (synthetic HTTP only)', () => {
     const request = fetchMock.mock.calls[1][1] as RequestInit;
     expect(new Headers(request.headers).get('Authorization')).toBe(`Bearer ${token}`);
     expect(new Headers(request.headers).get('X-Correlation-Id')).toMatch(/^[0-9a-f-]{36}$/i);
+    const tokenRequest = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(tokenRequest.headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
   });
 
   it('rejects scopes present only in the plural JWT claim before calling G6', async () => {

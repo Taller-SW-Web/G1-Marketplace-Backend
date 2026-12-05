@@ -20,6 +20,7 @@ function makeTokenProvider(fetchImpl: CatalogFetch, now?: () => number, scopes?:
   return createClientCredentialsTokenProvider({
     tokenUrl,
     clientSecret: 'synthetic-test-secret',
+    apimSubscriptionKey: 'synthetic-apim-key',
     timeoutMs: 1000,
     fetchImpl,
     now,
@@ -41,6 +42,7 @@ test('requests a catalog token via the implicit grant without scope or audience 
   expect(seenUrl?.href).toBe(tokenUrl.href);
   expect(seenOptions?.method).toBe('POST');
   expect(new Headers(seenOptions?.headers).get('Content-Type')).toBe('application/x-www-form-urlencoded');
+  expect(new Headers(seenOptions?.headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
   const form = new URLSearchParams(String(seenOptions?.body));
   expect(Object.fromEntries(form)).toEqual({
     grant_type: 'client_credentials',
@@ -258,7 +260,7 @@ test('accepts the catalog grant with an audience array and scopes claim', async 
 });
 
 test('sends a real HTTP request to a local fake G7 without logging or persisting credentials', async () => {
-  let requestDetails: { method?: string; path?: string; contentType?: string; form?: URLSearchParams } | undefined;
+  let requestDetails: { method?: string; path?: string; contentType?: string; apimKey?: string; form?: URLSearchParams } | undefined;
   const fakeG7 = http.createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -268,6 +270,9 @@ test('sends a real HTTP request to a local fake G7 without logging or persisting
         method: request.method,
         path: request.url,
         contentType: request.headers['content-type'],
+        apimKey: Array.isArray(request.headers['ocp-apim-subscription-key'])
+          ? request.headers['ocp-apim-subscription-key'][0]
+          : request.headers['ocp-apim-subscription-key'],
         form,
       };
       if (form.has('scope') || form.has('aud') || form.has('audience')) {
@@ -292,6 +297,7 @@ test('sends a real HTTP request to a local fake G7 without logging or persisting
   const provider = createClientCredentialsTokenProvider({
     tokenUrl: new URL(`http://127.0.0.1:${address.port}/api/v1/auth/token`),
     clientSecret: 'local-only-synthetic-secret',
+    apimSubscriptionKey: 'synthetic-local-apim-key',
     timeoutMs: 1000,
     fetchImpl: fetch,
   });
@@ -301,6 +307,7 @@ test('sends a real HTTP request to a local fake G7 without logging or persisting
     expect(requestDetails?.method).toBe('POST');
     expect(requestDetails?.path).toBe('/api/v1/auth/token');
     expect(requestDetails?.contentType).toContain('application/x-www-form-urlencoded');
+    expect(requestDetails?.apimKey).toBe('synthetic-local-apim-key');
     expect(requestDetails?.form?.get('client_id')).toBe(SERVICE_CLIENT_ID);
     expect(requestDetails?.form?.get('client_secret')).toBe('local-only-synthetic-secret');
     expect(requestDetails?.form?.has('scope')).toBe(false);
