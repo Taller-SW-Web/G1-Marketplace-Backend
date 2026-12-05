@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { CheckoutOperationState } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { C001EmailService } from '../notifications/c001-email.service';
@@ -138,6 +138,8 @@ describe('CheckoutService', () => {
       quotes,
     );
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   it('keeps an existing PREPARED operation unchanged if read-only mode is enabled before order creation', async () => {
     const prepared = baseOperation();
@@ -980,7 +982,7 @@ describe('CheckoutService', () => {
     };
     prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
     prisma.checkoutOperation.updateMany.mockImplementation(async ({ where, data }) => {
-      if (where.state === CheckoutOperationState.PREPARED && where.preparedTotalAmount === operation.preparedTotalAmount) {
+      if (where.state === CheckoutOperationState.PREPARED && Number(where.preparedTotalAmount) === operation.preparedTotalAmount) {
         Object.assign(operation, data);
         return { count: 1 };
       }
@@ -1055,6 +1057,7 @@ describe('CheckoutService', () => {
   });
 
   it('includes the previous shipping amount when a concurrent G2 re-quote wins the update race', async () => {
+    const warningSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const oldG2Quote = {
       destination: { street: 'Av. Lima 123', district: 'Miraflores' },
       lines: [{ sku: 'SKU-1', quantity: 1 }],
@@ -1078,7 +1081,7 @@ describe('CheckoutService', () => {
     };
     prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
     prisma.checkoutOperation.updateMany.mockImplementation(async ({ where, data }) => {
-      if (where.state !== CheckoutOperationState.PREPARED || where.preparedTotalAmount !== operation.preparedTotalAmount) {
+      if (where.state !== CheckoutOperationState.PREPARED || Number(where.preparedTotalAmount) !== operation.preparedTotalAmount) {
         return { count: 0 };
       }
       Object.assign(operation, data);
@@ -1126,6 +1129,311 @@ describe('CheckoutService', () => {
     expect(errors.every((error) => error.response.error.previousShippingAmount === 15)).toBe(true);
     expect(gateway.createOrder).not.toHaveBeenCalled();
     expect(requoteG2Shipping).toHaveBeenCalledTimes(2);
+    expect(warningSpy.mock.calls.some(([message]) => {
+      const diagnostic = JSON.parse(String(message)) as Record<string, unknown>;
+      return diagnostic.event === 'checkout_shipping_price_conflict' &&
+        diagnostic.code === 'SHIPPING_PRICE_CHANGED' &&
+        diagnostic.reason === 'requote_compare_and_set_lost';
+    })).toBe(true);
+  });
+
+  it('continues when a concurrent G2 re-quote persists the same shipping amount and total', async () => {
+    const warningSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const previousQuote = {
+      destination: { street: 'Av. Lima 123', district: 'Miraflores' },
+      lines: [{ sku: 'SKU-1', quantity: 1 }],
+      amount: 8,
+      currency: 'PEN' as const,
+      estimatedDays: 2,
+      quotedAt: '2026-12-01T15:00:00.000Z',
+    };
+    const nextQuote = { ...previousQuote, quotedAt: '2026-12-01T15:05:00.000Z' };
+    const operation = {
+      ...baseOperation(),
+      preparedTotalAmount: 87.9,
+      preparedLines: [{ sku: 'SKU-1', quantity: 1, productId: 'PROD-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 79.9, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 8, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
+        g2ShippingQuote: previousQuote,
+      },
+    };
+    const paidOrder = {
+      pedidoId: 'PED-2026-00020', estado: 'PAGADO' as const,
+      total: { amount: 87.9, currency: 'PEN' as const }, createdAt: new Date().toISOString(),
+    };
+    prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) => where.id ? operation : null);
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ data }) => {
+      if (data.state === CheckoutOperationState.SUBMITTED) {
+        Object.assign(operation, data);
+        return { count: 1 };
+      }
+      // Simulate another BFF instance winning the same-price compare-and-set.
+      Object.assign(operation, data);
+      return { count: 0 };
+    });
+    prisma.checkoutOperation.update.mockImplementation(async ({ data }) => Object.assign(operation, data));
+    gateway.createOrder.mockResolvedValue(paidOrder);
+    gateway.getOrder.mockResolvedValue(paidOrder);
+    Object.assign(gateway, {
+      usesRealG2ShippingQuotes: jest.fn().mockReturnValue(true),
+      requoteG2Shipping: jest.fn().mockResolvedValue(nextQuote),
+    });
+
+    const result = await service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'TARJETA_CREDITO',
+    }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token');
+
+    expect(result).toMatchObject({ status: 200, data: { state: 'SUCCEEDED', orderId: paidOrder.pedidoId } });
+    expect(gateway.createOrder).toHaveBeenCalledTimes(1);
+    expect(gateway.createOrder).toHaveBeenCalledWith(expect.objectContaining({
+      total: { amount: 87.9, currency: 'PEN' },
+      quote: expect.objectContaining({
+        quoteSnapshot: expect.objectContaining({ g2ShippingQuote: nextQuote }),
+      }),
+    }));
+    expect(warningSpy.mock.calls.some(([message]) =>
+      String(message).includes('"reason":"requote_compare_and_set_lost"'))).toBe(false);
+  });
+
+  it('retries the order claim when its compare-and-set loses with the same persisted price and total', async () => {
+    const warningSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const g2Quote = {
+      destination: { street: 'Av. Lima 123', district: 'Miraflores' },
+      lines: [{ sku: 'SKU-1', quantity: 1 }],
+      amount: 8,
+      currency: 'PEN' as const,
+      estimatedDays: 2,
+      quotedAt: '2026-12-01T15:00:00.000Z',
+    };
+    const nextQuote = { ...g2Quote, quotedAt: '2026-12-01T15:05:00.000Z' };
+    const operation = {
+      ...baseOperation(),
+      preparedTotalAmount: 87.9,
+      preparedLines: [{ sku: 'SKU-1', quantity: 1, productId: 'PROD-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 79.9, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 8, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
+        g2ShippingQuote: g2Quote,
+      },
+    };
+    const paidOrder = {
+      pedidoId: 'PED-2026-00021', estado: 'PAGADO' as const,
+      total: { amount: 87.9, currency: 'PEN' as const }, createdAt: new Date().toISOString(),
+    };
+    let claimAttempts = 0;
+    prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) => where.id ? operation : null);
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ data }) => {
+      if (data.state === CheckoutOperationState.SUBMITTED && ++claimAttempts === 1) return { count: 0 };
+      Object.assign(operation, data);
+      return { count: 1 };
+    });
+    prisma.checkoutOperation.update.mockImplementation(async ({ data }) => Object.assign(operation, data));
+    gateway.createOrder.mockResolvedValue(paidOrder);
+    gateway.getOrder.mockResolvedValue(paidOrder);
+    Object.assign(gateway, {
+      usesRealG2ShippingQuotes: jest.fn().mockReturnValue(true),
+      requoteG2Shipping: jest.fn().mockResolvedValue(nextQuote),
+    });
+
+    const result = await service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'TARJETA_CREDITO',
+    }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token');
+
+    expect(result).toMatchObject({ status: 200, data: { state: 'SUCCEEDED', orderId: paidOrder.pedidoId } });
+    expect(claimAttempts).toBe(2);
+    expect(gateway.createOrder).toHaveBeenCalledTimes(1);
+    expect(warningSpy.mock.calls.some(([message]) =>
+      String(message).includes('"reason":"order_claim_compare_and_set_lost"'))).toBe(false);
+  });
+
+  it('does not call Sales when the single order-claim retry also loses', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const g2Quote = {
+      destination: { street: 'Av. Lima 123', district: 'Miraflores' },
+      lines: [{ sku: 'SKU-1', quantity: 1 }],
+      amount: 8,
+      currency: 'PEN' as const,
+      estimatedDays: 2,
+      quotedAt: '2026-12-01T15:00:00.000Z',
+    };
+    const operation = {
+      ...baseOperation(),
+      preparedTotalAmount: 87.9,
+      preparedLines: [{ sku: 'SKU-1', quantity: 1, productId: 'PROD-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 79.9, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 8, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
+        g2ShippingQuote: g2Quote,
+      },
+    };
+    let claimAttempts = 0;
+    prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) => where.id ? operation : null);
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ data }) => {
+      if (data.state === CheckoutOperationState.SUBMITTED) {
+        claimAttempts += 1;
+        return { count: 0 };
+      }
+      Object.assign(operation, data);
+      return { count: 1 };
+    });
+    Object.assign(gateway, {
+      usesRealG2ShippingQuotes: jest.fn().mockReturnValue(true),
+      requoteG2Shipping: jest.fn().mockResolvedValue({
+        ...g2Quote,
+        quotedAt: '2026-12-01T15:05:00.000Z',
+      }),
+    });
+
+    await expect(service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'TARJETA_CREDITO',
+    }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token')).rejects.toMatchObject({
+      status: 409,
+      response: { error: { code: 'SHIPPING_PRICE_CHANGED' } },
+    });
+
+    expect(claimAttempts).toBe(2);
+    expect(operation.state).toBe(CheckoutOperationState.PREPARED);
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+  });
+
+  it('does not call Sales when another request claims the operation during the retry', async () => {
+    const g2Quote = {
+      destination: { street: 'Av. Lima 123', district: 'Miraflores' },
+      lines: [{ sku: 'SKU-1', quantity: 1 }],
+      amount: 8,
+      currency: 'PEN' as const,
+      estimatedDays: 2,
+      quotedAt: '2026-12-01T15:00:00.000Z',
+    };
+    const operation = {
+      ...baseOperation(),
+      preparedTotalAmount: 87.9,
+      preparedLines: [{ sku: 'SKU-1', quantity: 1, productId: 'PROD-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 79.9, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 8, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
+        g2ShippingQuote: g2Quote,
+      },
+    };
+    let claimAttempts = 0;
+    prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) => where.id ? operation : null);
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ data }) => {
+      if (data.state === CheckoutOperationState.SUBMITTED) {
+        claimAttempts += 1;
+        if (claimAttempts === 2) {
+          Object.assign(operation, {
+            state: CheckoutOperationState.SUBMITTED,
+            requestFingerprint: data.requestFingerprint,
+            orderIdempotencyKey: data.orderIdempotencyKey,
+          });
+        }
+        return { count: 0 };
+      }
+      Object.assign(operation, data);
+      return { count: 1 };
+    });
+    Object.assign(gateway, {
+      usesRealG2ShippingQuotes: jest.fn().mockReturnValue(true),
+      requoteG2Shipping: jest.fn().mockResolvedValue({
+        ...g2Quote,
+        quotedAt: '2026-12-01T15:05:00.000Z',
+      }),
+    });
+
+    await expect(service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'TARJETA_CREDITO',
+    }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token')).rejects.toMatchObject({
+      status: 409,
+      response: { error: { code: 'ORDER_CREATION_PENDING' } },
+    });
+
+    expect(claimAttempts).toBe(2);
+    expect(operation.state).toBe(CheckoutOperationState.SUBMITTED);
+    expect(operation.externalOrderId).toBeNull();
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+    expect(gateway.getOrder).not.toHaveBeenCalled();
+  });
+
+  it('returns the confirmed order if the retry rereads the operation as SUCCEEDED', async () => {
+    const g2Quote = {
+      destination: { street: 'Av. Lima 123', district: 'Miraflores' },
+      lines: [{ sku: 'SKU-1', quantity: 1 }],
+      amount: 8,
+      currency: 'PEN' as const,
+      estimatedDays: 2,
+      quotedAt: '2026-12-01T15:00:00.000Z',
+    };
+    const operation = {
+      ...baseOperation(),
+      preparedTotalAmount: 87.9,
+      preparedLines: [{ sku: 'SKU-1', quantity: 1, productId: 'PROD-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
+      preparedQuoteSnapshot: {
+        subtotal: { amount: 79.9, currency: 'PEN' },
+        discount: { amount: 0, currency: 'PEN' },
+        shipping: { amount: 8, currency: 'PEN', estimatedDays: 2 },
+        shippingSource: 'G2_REAL',
+        g2ShippingQuote: g2Quote,
+      },
+    };
+    const paidOrder = {
+      pedidoId: 'PED-2026-00022', estado: 'PAGADO' as const,
+      total: { amount: 87.9, currency: 'PEN' as const }, createdAt: new Date().toISOString(),
+    };
+    let claimAttempts = 0;
+    prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) => where.id ? operation : null);
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ data }) => {
+      if (data.state === CheckoutOperationState.SUBMITTED) {
+        claimAttempts += 1;
+        if (claimAttempts === 2) {
+          Object.assign(operation, {
+            state: CheckoutOperationState.SUCCEEDED,
+            externalOrderId: paidOrder.pedidoId,
+          });
+        }
+        return { count: 0 };
+      }
+      Object.assign(operation, data);
+      return { count: 1 };
+    });
+    gateway.getOrder.mockResolvedValue(paidOrder);
+    Object.assign(gateway, {
+      usesRealG2ShippingQuotes: jest.fn().mockReturnValue(true),
+      requoteG2Shipping: jest.fn().mockResolvedValue({
+        ...g2Quote,
+        quotedAt: '2026-12-01T15:05:00.000Z',
+      }),
+    });
+
+    const result = await service.createOrder(customerId, {
+      checkoutOperationId: operationId,
+      contact: { fullName: 'Ana Perez', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
+      paymentMethod: 'TARJETA_CREDITO',
+    }, '66666666-6666-4666-8666-666666666666', undefined, 'synthetic-customer-token');
+
+    expect(result).toMatchObject({ status: 200, data: {
+      state: 'SUCCEEDED', orderId: paidOrder.pedidoId, orderState: 'PAGADO',
+      total: paidOrder.total, createdAt: paidOrder.createdAt,
+    } });
+    expect(claimAttempts).toBe(2);
+    expect(gateway.getOrder).toHaveBeenCalledWith(paidOrder.pedidoId, 'synthetic-customer-token');
+    expect(gateway.createOrder).not.toHaveBeenCalled();
   });
 
   it('passes the remaining total budget to Sales creation and keeps the old call shape when no budget is set', async () => {
