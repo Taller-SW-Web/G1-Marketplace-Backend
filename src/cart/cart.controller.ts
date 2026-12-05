@@ -79,18 +79,30 @@ export class CartController {
     @Res({ passthrough: true }) res: ResponseLike,
   ) {
     const { sessionHash, customerId } = this.resolveSession(req, res);
+    const normalizedSku = body.sku?.trim() || undefined;
     const normalizedProductId = body.productId?.trim() || undefined;
-    const sku = body.sku?.trim() || (normalizedProductId ? mockSkuForProductId(normalizedProductId) : '');
-    if (!sku) {
+    if (!normalizedSku && !normalizedProductId) {
       throw new BadRequestException({
         error: { code: 'PRODUCT_OR_SKU_REQUIRED' },
       });
+    }
+    let sku: string;
+    let resolvedSimpleSku = false;
+    if (normalizedSku) {
+      sku = normalizedSku;
+    } else if (isRealCatalogSource()) {
+      sku = await this.pricing.resolveSimpleProductSku(normalizedProductId!);
+      resolvedSimpleSku = true;
+    } else {
+      sku = mockSkuForProductId(normalizedProductId!);
     }
     // Disponibilidad, precio vigente y correspondencia SKU ↔ productId se confirman en G6 ANTES de abrir la transacción.
     const [, commercial] = await Promise.all([
       this.pricing.assertAvailableForCart(sku, normalizedProductId),
       this.pricing.quote(sku, normalizedProductId),
-      ...(normalizedProductId ? [this.pricing.verifySkuBelongsToProduct(sku, normalizedProductId)] : []),
+      ...(normalizedProductId && !resolvedSimpleSku
+        ? [this.pricing.verifySkuBelongsToProduct(sku, normalizedProductId)]
+        : []),
     ]);
     const result = await this.cartService.addItemToCart({
       sessionHash,

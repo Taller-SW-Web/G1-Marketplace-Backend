@@ -33,6 +33,7 @@ describe('CartController (e2e)', () => {
     enrichCartSnapshot: jest.fn(),
     verifySkuBelongsToProduct: jest.fn(),
     verifyProductEligibleForWishlist: jest.fn(),
+    resolveSimpleProductSku: jest.fn(),
   };
 
   const issuer = 'http://127.0.0.1:4010';
@@ -117,6 +118,7 @@ describe('CartController (e2e)', () => {
     mockPricing.enrichCartSnapshot.mockImplementation(async (snapshot) => snapshot);
     mockPricing.verifySkuBelongsToProduct.mockResolvedValue(undefined);
     mockPricing.verifyProductEligibleForWishlist.mockResolvedValue(undefined);
+    mockPricing.resolveSimpleProductSku.mockResolvedValue('ADI-SIMPLE-01');
     mockCartService.getAnonymousCartItems.mockResolvedValue([]);
     mockCartService.getActiveItemForCustomer.mockResolvedValue(null);
     mockCartService.getCurrentItemQuantity.mockResolvedValue(1);
@@ -503,6 +505,86 @@ describe('CartController (e2e)', () => {
   });
 
   describe('F-016 / F-018 / F-019: G6 availability, productId persistence, delete version and cache headers', () => {
+    it('resolves simple product sku_base from G6 on POST with productId only in REAL mode (no 400 mock error)', async () => {
+      const prevBffMode = process.env.BFF_MODE;
+      const prevCatalogSource = process.env.CATALOG_SOURCE;
+      process.env.BFF_MODE = 'real';
+      process.env.CATALOG_SOURCE = 'real';
+      const simpleProductId = '32a4172c-81b2-b643-1d0f-ae66f627f2ef';
+      mockPricing.resolveSimpleProductSku.mockResolvedValue('ADI-SIMPLE-01');
+      mockCartService.addItemToCart.mockResolvedValue({
+        status: 201,
+        code: 'ITEM_CREATED',
+        data: {
+          cartId: 'cart-123',
+          version: 1,
+          items: [{ sku: 'ADI-SIMPLE-01', productId: simpleProductId, quantity: 1 }],
+        },
+      });
+
+      try {
+        const res = await request(app.getHttpServer())
+          .post('/api/v1/carts/current/items')
+          .send({ productId: simpleProductId, quantity: 1 })
+          .expect(201);
+
+        expect(res.body.data.items[0]).toMatchObject({
+          sku: 'ADI-SIMPLE-01',
+          productId: simpleProductId,
+          quantity: 1,
+        });
+        expect(mockPricing.resolveSimpleProductSku).toHaveBeenCalledWith(simpleProductId);
+        expect(mockPricing.assertAvailableForCart).toHaveBeenCalledWith('ADI-SIMPLE-01', simpleProductId);
+        expect(mockPricing.quote).toHaveBeenCalledWith('ADI-SIMPLE-01', simpleProductId);
+        expect(mockPricing.verifySkuBelongsToProduct).not.toHaveBeenCalled();
+        expect(mockCartService.addItemToCart).toHaveBeenCalledWith(
+          expect.objectContaining({
+            sku: 'ADI-SIMPLE-01',
+            productId: simpleProductId,
+            quantity: 1,
+          }),
+          expect.any(Function),
+        );
+      } finally {
+        if (prevBffMode === undefined) delete process.env.BFF_MODE;
+        else process.env.BFF_MODE = prevBffMode;
+        if (prevCatalogSource === undefined) delete process.env.CATALOG_SOURCE;
+        else process.env.CATALOG_SOURCE = prevCatalogSource;
+      }
+    });
+
+    it('rejects variable product POST with productId only in REAL mode (409 PRODUCT_VARIANT_SELECTION_REQUIRED)', async () => {
+      const prevBffMode = process.env.BFF_MODE;
+      const prevCatalogSource = process.env.CATALOG_SOURCE;
+      process.env.BFF_MODE = 'real';
+      process.env.CATALOG_SOURCE = 'real';
+      const variableProductId = '32a4172c-81b2-b643-1d0f-ae66f627f2ef';
+      mockPricing.resolveSimpleProductSku.mockRejectedValue(
+        new ApiError(
+          409,
+          'PRODUCT_VARIANT_SELECTION_REQUIRED',
+          'Debes seleccionar una variante antes de agregar este producto al carrito.',
+        ),
+      );
+
+      try {
+        const res = await request(app.getHttpServer())
+          .post('/api/v1/carts/current/items')
+          .send({ productId: variableProductId, quantity: 1 })
+          .expect(409);
+
+        expect(JSON.stringify(res.body)).toContain('PRODUCT_VARIANT_SELECTION_REQUIRED');
+        expect(mockPricing.assertAvailableForCart).not.toHaveBeenCalled();
+        expect(mockPricing.quote).not.toHaveBeenCalled();
+        expect(mockCartService.addItemToCart).not.toHaveBeenCalled();
+      } finally {
+        if (prevBffMode === undefined) delete process.env.BFF_MODE;
+        else process.env.BFF_MODE = prevBffMode;
+        if (prevCatalogSource === undefined) delete process.env.CATALOG_SOURCE;
+        else process.env.CATALOG_SOURCE = prevCatalogSource;
+      }
+    });
+
     it('rejects adding a manipulated SKU/productId mismatch with 409 SKU_NOT_BELONG_TO_PRODUCT before writing to DB', async () => {
       const spoofedProductId = '99999999-9999-4999-8999-999999999999';
       mockPricing.verifySkuBelongsToProduct.mockRejectedValue(

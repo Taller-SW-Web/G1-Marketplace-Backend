@@ -81,7 +81,7 @@ function validateG6ProductEligibilityPayload(
   payload: unknown,
   expectedProductId: string,
   errors: G6EligibilityErrorOptions,
-): string[] {
+): { hasVariants: boolean; activeSkus: string[] } {
   if (payload === null) {
     throw new ApiError(404, errors.notAvailableCode, errors.notAvailableMessage);
   }
@@ -101,7 +101,11 @@ function validateG6ProductEligibilityPayload(
   if (record.status !== PRODUCT_ACTIVE_STATUS) {
     throw new ApiError(503, errors.unavailableCode, errors.unavailableMessage);
   }
-  return extractActiveSkusFromG6Product(record);
+  const activeSkus = extractActiveSkusFromG6Product(record);
+  return {
+    hasVariants: record.tiene_variantes === true,
+    activeSkus,
+  };
 }
 
 /**
@@ -199,7 +203,7 @@ export class CartPricingService {
   async enrichCartSnapshot(snapshot: CartSnapshotDto): Promise<CartSnapshotDto> {
     if (!isRealCatalogSource() || snapshot.items.length === 0) return snapshot;
     const items = await mapInBatches(snapshot.items, async (item) => {
-      const state = await this.checkAvailability(item.sku);
+      const state = await this.checkAvailability(item.sku, item.productId);
       if (state === 'OUT_OF_STOCK') {
         return {
           ...item,
@@ -223,6 +227,50 @@ export class CartPricingService {
   }
 
   /**
+   * Resuelve en servidor el `sku_base` real de un producto simple ACTIVO en G6 cuando el cliente
+   * envía únicamente `productId` (sin `sku`, p. ej. ficha simple con `variants.state.kind === 'simple'`).
+   * - Si el producto tiene variantes (`tiene_variantes === true`), rechaza con `409 PRODUCT_VARIANT_SELECTION_REQUIRED`.
+   * - Si no existe, está `INACTIVO`/`BORRADOR` o `productId` no es UUID válido, rechaza con `404 SKU_NOT_AVAILABLE`.
+   * - Si la respuesta es incompleta/malformada o G6 falla, falla cerrado con `503 COMMERCE_DATA_UNAVAILABLE`.
+   */
+  async resolveSimpleProductSku(productId: string): Promise<string> {
+    if (!isRealCatalogSource()) {
+      throw new ApiError(503, 'COMMERCE_DATA_UNAVAILABLE', 'El catálogo real no está habilitado para resolver el producto.');
+    }
+    const trimmedProductId = productId.trim();
+    if (!UUID_PATTERN.test(trimmedProductId)) {
+      throw new ApiError(404, 'SKU_NOT_AVAILABLE', 'El producto solicitado no está disponible en el catálogo.');
+    }
+    try {
+      const client = createG6Client(process.env);
+      const payload = await client.get(`/api/v1/productos/${trimmedProductId}?canal=MARKETPLACE`, undefined, {
+        allowProductNotFound: true,
+      });
+      const validated = validateG6ProductEligibilityPayload(payload, trimmedProductId, {
+        unavailableCode: 'COMMERCE_DATA_UNAVAILABLE',
+        unavailableMessage: 'No pudimos verificar el producto en el catálogo.',
+        notAvailableCode: 'SKU_NOT_AVAILABLE',
+        notAvailableMessage: 'El producto solicitado no está disponible en el catálogo.',
+      });
+      if (validated.hasVariants) {
+        throw new ApiError(
+          409,
+          'PRODUCT_VARIANT_SELECTION_REQUIRED',
+          'Debes seleccionar una variante antes de agregar este producto al carrito.',
+        );
+      }
+      if (validated.activeSkus.length !== 1) {
+        throw new ApiError(503, 'COMMERCE_DATA_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
+      }
+      return validated.activeSkus[0];
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      this.logger.warn(`No se pudo resolver sku_base de producto simple en G6 (${error instanceof Error ? error.message : 'error'})`);
+      throw new ApiError(503, 'COMMERCE_DATA_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
+    }
+  }
+
+  /**
    * Valida en servidor contra el catálogo G6 que el SKU corresponda al productId indicado
    * antes de persistir esa relación en `cart_items` (evita manipulación cliente SKU ↔ productId).
    */
@@ -238,7 +286,7 @@ export class CartPricingService {
       const payload = await client.get(`/api/v1/productos/${trimmedProductId}?canal=MARKETPLACE`, undefined, {
         allowProductNotFound: true,
       });
-      const activeSkus = validateG6ProductEligibilityPayload(payload, trimmedProductId, {
+      const { activeSkus } = validateG6ProductEligibilityPayload(payload, trimmedProductId, {
         unavailableCode: 'COMMERCE_DATA_UNAVAILABLE',
         unavailableMessage: 'No pudimos verificar el producto en el catálogo.',
         notAvailableCode: 'SKU_NOT_AVAILABLE',
@@ -270,7 +318,7 @@ export class CartPricingService {
       const payload = await client.get(`/api/v1/productos/${trimmed}?canal=MARKETPLACE`, undefined, {
         allowProductNotFound: true,
       });
-      const activeSkus = validateG6ProductEligibilityPayload(payload, trimmed, {
+      const { activeSkus } = validateG6ProductEligibilityPayload(payload, trimmed, {
         unavailableCode: 'CATALOG_UNAVAILABLE',
         unavailableMessage: 'No pudimos verificar el producto en el catálogo.',
         notAvailableCode: 'PRODUCT_NOT_AVAILABLE',

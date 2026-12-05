@@ -209,6 +209,94 @@ describe('CartPricingService (precio, disponibilidad y elegibilidad del carrito)
     describe('validación servidor de relación SKU ↔ productId en G6 (verifySkuBelongsToProduct / verifyProductEligibleForWishlist)', () => {
       const validUuid = '32a4172c-81b2-b643-1d0f-ae66f627f2ef';
 
+      it('resolveSimpleProductSku resuelve sku_base real en G6 para productos simples activos', async () => {
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          tiene_variantes: false,
+          sku_base: 'ADI-SIMPLE-01',
+          variants: [],
+        });
+
+        await expect(service.resolveSimpleProductSku(validUuid)).resolves.toBe('ADI-SIMPLE-01');
+        expect(g6Get).toHaveBeenCalledWith(
+          `/api/v1/productos/${validUuid}?canal=MARKETPLACE`,
+          undefined,
+          { allowProductNotFound: true },
+        );
+      });
+
+      it('resolveSimpleProductSku rechaza con 409 PRODUCT_VARIANT_SELECTION_REQUIRED si el producto tiene variantes', async () => {
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          tiene_variantes: true,
+          variants: [{ sku: 'ADI-IG7760-42', status: 'ACTIVA' }],
+        });
+
+        const failure = await service.resolveSimpleProductSku(validUuid).catch((e) => e);
+        expect(failure).toBeInstanceOf(ApiError);
+        expect(failure.getStatus()).toBe(409);
+        expect(failure.getResponse()).toMatchObject({ code: 'PRODUCT_VARIANT_SELECTION_REQUIRED' });
+      });
+
+      it('resolveSimpleProductSku rechaza 404 si no existe/inactivo/no-UUID y falla cerrado 503 si falta status o sku_base', async () => {
+        await expect(service.resolveSimpleProductSku('no-es-uuid')).rejects.toMatchObject({
+          status: 404,
+          response: { code: 'SKU_NOT_AVAILABLE' },
+        });
+        expect(g6Get).not.toHaveBeenCalled();
+
+        g6Get.mockResolvedValueOnce(null);
+        await expect(service.resolveSimpleProductSku(validUuid)).rejects.toMatchObject({
+          status: 404,
+          response: { code: 'SKU_NOT_AVAILABLE' },
+        });
+
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'INACTIVO',
+          tiene_variantes: false,
+          sku_base: 'ADI-SIMPLE-01',
+          variants: [],
+        });
+        await expect(service.resolveSimpleProductSku(validUuid)).rejects.toMatchObject({
+          status: 404,
+          response: { code: 'SKU_NOT_AVAILABLE' },
+        });
+
+        // Falta status de producto -> fail-closed 503
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          tiene_variantes: false,
+          sku_base: 'ADI-SIMPLE-01',
+          variants: [],
+        });
+        await expect(service.resolveSimpleProductSku(validUuid)).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'COMMERCE_DATA_UNAVAILABLE' },
+        });
+
+        // Producto simple sin sku_base -> fail-closed 503
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          tiene_variantes: false,
+          variants: [],
+        });
+        await expect(service.resolveSimpleProductSku(validUuid)).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'COMMERCE_DATA_UNAVAILABLE' },
+        });
+
+        // Fallo de red G6 -> fail-closed 503
+        g6Get.mockRejectedValueOnce(new Error('timeout'));
+        await expect(service.resolveSimpleProductSku(validUuid)).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'COMMERCE_DATA_UNAVAILABLE' },
+        });
+      });
+
       it('verifySkuBelongsToProduct permite producto simple (sku_base) y con variantes activas en G6', async () => {
         g6Get.mockResolvedValueOnce({
           product_id: validUuid,
@@ -486,6 +574,10 @@ describe('CartPricingService (precio, disponibilidad y elegibilidad del carrito)
       await expect(service.checkAvailability('SKU-LOCAL')).resolves.toBeUndefined();
       await expect(service.verifySkuBelongsToProduct('SKU-LOCAL', 'PRD-LOCAL')).resolves.toBeUndefined();
       await expect(service.verifyProductEligibleForWishlist('PRD-LOCAL', 'SKU-LOCAL')).resolves.toBeUndefined();
+      await expect(service.resolveSimpleProductSku('PRD-LOCAL')).rejects.toMatchObject({
+        status: 503,
+        response: { code: 'COMMERCE_DATA_UNAVAILABLE' },
+      });
       expect(mocked.getRealCommerceAdapter).not.toHaveBeenCalled();
       expect(mockedG6Client.createG6Client).not.toHaveBeenCalled();
     });
