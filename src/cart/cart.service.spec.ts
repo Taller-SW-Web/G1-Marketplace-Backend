@@ -1035,3 +1035,48 @@ describe('CartService - F-021: moveItemToWishlist', () => {
     expect(mockTx.cart.update).not.toHaveBeenCalled();
   });
 });
+
+describe('CartService - exclusive cart ownership', () => {
+  let service: CartService;
+  let tx: any;
+
+  beforeEach(() => {
+    tx = {
+      cart: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'cart-1', items: [] }),
+      },
+    };
+    service = new CartService({} as PrismaService);
+  });
+
+  it('drops the anonymous cookie owner when creating a cart for an authenticated customer', async () => {
+    await service.getOrCreateCart(tx, { customerId: 'customer-1', sessionHash: 'anonymous-cookie-hash' });
+
+    expect(tx.cart.create).toHaveBeenCalledWith({
+      data: {
+        customerId: 'customer-1',
+        anonymousSessionHash: null,
+        state: CartState.ACTIVE,
+        currency: 'PEN',
+        version: 1,
+      },
+      include: { items: true },
+    });
+  });
+
+  it('uses the anonymous cookie as the sole owner when no customer is authenticated', async () => {
+    await service.getOrCreateCart(tx, { sessionHash: 'anonymous-cookie-hash' });
+
+    expect(tx.cart.create).toHaveBeenCalledWith({
+      data: {
+        customerId: null,
+        anonymousSessionHash: 'anonymous-cookie-hash',
+        state: CartState.ACTIVE,
+        currency: 'PEN',
+        version: 1,
+      },
+      include: { items: true },
+    });
+  });
+});
