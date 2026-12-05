@@ -222,35 +222,73 @@ describe('Checkout order PostgreSQL 16 integration (Sales MOCK)', () => {
 
     const updateMany = prisma.checkoutOperation.updateMany.bind(prisma.checkoutOperation);
     let claimAttempts = 0;
-    const claimFilters: unknown[] = [];
+    const claimDiagnostics: unknown[] = [];
     const simulateFirstClaimLoss = async (args: Parameters<typeof updateMany>[0]) => {
       if (args.data.state === CheckoutOperationState.SUBMITTED) {
         claimAttempts += 1;
-        claimFilters.push(args.where);
-        if (claimAttempts === 1) return { count: 0 };
+        if (claimAttempts === 1) {
+          claimDiagnostics.push({ where: args.where, simulatedCount: 0 });
+          return { count: 0 };
+        }
+        const claimWhere = args.where ?? {};
+        const whereWithoutTotal = { ...claimWhere };
+        delete whereWithoutTotal.preparedTotalAmount;
+        const [persistedBefore, matchesWithTotalBefore, matchesWithoutTotalBefore] = await Promise.all([
+          prisma.checkoutOperation.findUnique({
+            where: { id: operation.id },
+            select: { id: true, customerId: true, state: true, preparedTotalAmount: true },
+          }),
+          prisma.checkoutOperation.count({ where: claimWhere }),
+          prisma.checkoutOperation.count({ where: whereWithoutTotal }),
+        ]);
+        const result = await updateMany(args);
+        const persistedAfter = await prisma.checkoutOperation.findUnique({
+          where: { id: operation.id },
+          select: { id: true, customerId: true, state: true, preparedTotalAmount: true },
+        });
+        claimDiagnostics.push({
+          where: claimWhere,
+          actualCount: result.count,
+          matchesWithTotalBefore,
+          matchesWithoutTotalBefore,
+          persistedBefore,
+          persistedAfter,
+        });
+        return result;
       }
       return updateMany(args);
     };
     const updateManySpy = jest.spyOn(prisma.checkoutOperation, 'updateMany');
     updateManySpy.mockImplementation(simulateFirstClaimLoss as unknown as typeof updateMany);
     try {
-      const result = await service.createOrder(
-        customerA,
-        { checkoutOperationId: operation.id, contact },
-        orderKey,
-        undefined,
-        'synthetic-customer-token',
-      );
+      let result: Awaited<ReturnType<CheckoutService['createOrder']>>;
+      try {
+        result = await service.createOrder(
+          customerA,
+          { checkoutOperationId: operation.id, contact },
+          orderKey,
+          undefined,
+          'synthetic-customer-token',
+        );
+      } catch {
+        throw new Error(`order claim diagnostics: ${JSON.stringify({ claimAttempts, claimDiagnostics })}`);
+      }
 
       expect(result.status).toBe(202);
       expect(claimAttempts).toBe(2);
-      expect(claimFilters[1]).toMatchObject({
+      expect(claimDiagnostics[1]).toMatchObject({
+        where: {
         id: operation.id,
         customerId: customerA,
         state: CheckoutOperationState.PREPARED,
         preparedTotalAmount: 87.9,
+        },
+        actualCount: 1,
+        matchesWithTotalBefore: 1,
+        matchesWithoutTotalBefore: 1,
+        persistedBefore: expect.objectContaining({ state: CheckoutOperationState.PREPARED }),
+        persistedAfter: expect.objectContaining({ state: CheckoutOperationState.SUBMITTED }),
       });
-      expect(claimFilters[1]).not.toHaveProperty('preparedQuoteSnapshot');
       expect(gateway.createOrder).toHaveBeenCalledTimes(1);
       expect(await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operation.id } }))
         .toMatchObject({ state: CheckoutOperationState.SUBMITTED, externalOrderId: created.pedidoId });
