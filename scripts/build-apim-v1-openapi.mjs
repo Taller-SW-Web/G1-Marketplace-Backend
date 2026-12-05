@@ -7,6 +7,6 @@ const outputFile = outputFilePath();
 mkdirSync(dirname(outputFile), { recursive: true });
 writeFileSync(outputFile, artifact.output, 'utf8');
 
-console.log(`OpenAPI subset generated: ${outputFile}`);
-console.log(`Contracted operations: ${artifact.contractedOperations.length}`);
-console.log(`Excluded source route: ${artifact.sourcePathsOutsideV1.join(', ')}`);
+console.log(`Complete OpenAPI generated: ${outputFile}`);
+console.log(`Business operations: ${artifact.contractedOperations.length}`);
+console.log(`Total backend operations: ${artifact.allOperations.length}`);
