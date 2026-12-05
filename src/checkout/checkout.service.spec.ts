@@ -982,7 +982,7 @@ describe('CheckoutService', () => {
     };
     prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
     prisma.checkoutOperation.updateMany.mockImplementation(async ({ where, data }) => {
-      if (where.state === CheckoutOperationState.PREPARED && where.preparedTotalAmount === operation.preparedTotalAmount) {
+      if (where.state === CheckoutOperationState.PREPARED && Number(where.preparedTotalAmount) === operation.preparedTotalAmount) {
         Object.assign(operation, data);
         return { count: 1 };
       }
@@ -1081,7 +1081,7 @@ describe('CheckoutService', () => {
     };
     prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
     prisma.checkoutOperation.updateMany.mockImplementation(async ({ where, data }) => {
-      if (where.state !== CheckoutOperationState.PREPARED || where.preparedTotalAmount !== operation.preparedTotalAmount) {
+      if (where.state !== CheckoutOperationState.PREPARED || Number(where.preparedTotalAmount) !== operation.preparedTotalAmount) {
         return { count: 0 };
       }
       Object.assign(operation, data);
