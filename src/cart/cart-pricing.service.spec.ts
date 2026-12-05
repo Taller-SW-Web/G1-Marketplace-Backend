@@ -257,6 +257,17 @@ describe('CartPricingService (precio, disponibilidad y elegibilidad del carrito)
           response: { code: 'SKU_NOT_AVAILABLE' },
         });
 
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'BORRADOR',
+          tiene_variantes: true,
+          variants: [{ sku: 'ADI-IG7760-42', status: 'ACTIVA' }],
+        });
+        await expect(service.verifySkuBelongsToProduct('ADI-IG7760-42', validUuid)).rejects.toMatchObject({
+          status: 404,
+          response: { code: 'SKU_NOT_AVAILABLE' },
+        });
+
         g6Get.mockRejectedValueOnce(new Error('timeout'));
         await expect(service.verifySkuBelongsToProduct('ADI-IG7760-42', validUuid)).rejects.toMatchObject({
           status: 503,
@@ -323,6 +334,147 @@ describe('CartPricingService (precio, disponibilidad y elegibilidad del carrito)
         expect(failure).toBeInstanceOf(ApiError);
         expect(failure.getStatus()).toBe(503);
         expect(failure.getResponse()).toMatchObject({ code: 'CATALOG_UNAVAILABLE' });
+      });
+
+      it('falla cerrado (503) en verifySkuBelongsToProduct y verifyProductEligibleForWishlist si falta status del producto', async () => {
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          tiene_variantes: true,
+          variants: [{ sku: 'ADI-IG7760-42', status: 'ACTIVA' }],
+        });
+        await expect(service.verifySkuBelongsToProduct('ADI-IG7760-42', validUuid)).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'COMMERCE_DATA_UNAVAILABLE' },
+        });
+
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          tiene_variantes: false,
+          sku_base: 'ADI-SIMPLE-01',
+          variants: [],
+        });
+        await expect(service.verifyProductEligibleForWishlist(validUuid, 'ADI-SIMPLE-01')).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'CATALOG_UNAVAILABLE' },
+        });
+
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'DESCONOCIDO',
+          tiene_variantes: false,
+          sku_base: 'ADI-SIMPLE-01',
+          variants: [],
+        });
+        await expect(service.verifySkuBelongsToProduct('ADI-SIMPLE-01', validUuid)).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'COMMERCE_DATA_UNAVAILABLE' },
+        });
+      });
+
+      it('falla cerrado (503) si una variante omite status/estado o trae estado inválido/conflictivo', async () => {
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          tiene_variantes: true,
+          variants: [{ sku: 'ADI-IG7760-42' }],
+        });
+        await expect(service.verifySkuBelongsToProduct('ADI-IG7760-42', validUuid)).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'COMMERCE_DATA_UNAVAILABLE' },
+        });
+
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          tiene_variantes: true,
+          variants: [{ sku: 'ADI-IG7760-42' }],
+        });
+        await expect(service.verifyProductEligibleForWishlist(validUuid, 'ADI-IG7760-42')).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'CATALOG_UNAVAILABLE' },
+        });
+
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          tiene_variantes: true,
+          variants: [{ sku: 'ADI-IG7760-42' }],
+        });
+        await expect(service.verifyProductEligibleForWishlist(validUuid)).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'CATALOG_UNAVAILABLE' },
+        });
+
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          tiene_variantes: true,
+          variants: [{ sku: 'ADI-IG7760-42', status: 'ACTIVA', estado: 'INACTIVA' }],
+        });
+        await expect(service.verifySkuBelongsToProduct('ADI-IG7760-42', validUuid)).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'COMMERCE_DATA_UNAVAILABLE' },
+        });
+
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          tiene_variantes: true,
+          variants: [{ sku: 'ADI-IG7760-42', status: 'DESCONOCIDA' }],
+        });
+        await expect(service.verifyProductEligibleForWishlist(validUuid, 'ADI-IG7760-42')).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'CATALOG_UNAVAILABLE' },
+        });
+      });
+
+      it('falla cerrado (503) cuando faltan campos estructurales obligatorios en la respuesta G6', async () => {
+        // Sin product_id
+        g6Get.mockResolvedValueOnce({
+          status: 'ACTIVO',
+          tiene_variantes: false,
+          sku_base: 'ADI-SIMPLE-01',
+          variants: [],
+        });
+        await expect(service.verifySkuBelongsToProduct('ADI-SIMPLE-01', validUuid)).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'COMMERCE_DATA_UNAVAILABLE' },
+        });
+
+        // Sin tiene_variantes
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          sku_base: 'ADI-SIMPLE-01',
+          variants: [],
+        });
+        await expect(service.verifyProductEligibleForWishlist(validUuid, 'ADI-SIMPLE-01')).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'CATALOG_UNAVAILABLE' },
+        });
+
+        // Producto simple sin sku_base
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          tiene_variantes: false,
+          variants: [],
+        });
+        await expect(service.verifySkuBelongsToProduct('ADI-SIMPLE-01', validUuid)).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'COMMERCE_DATA_UNAVAILABLE' },
+        });
+
+        // Producto con variantes sin arreglo variants válido
+        g6Get.mockResolvedValueOnce({
+          product_id: validUuid,
+          status: 'ACTIVO',
+          tiene_variantes: true,
+        });
+        await expect(service.verifyProductEligibleForWishlist(validUuid, 'ADI-IG7760-42')).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'CATALOG_UNAVAILABLE' },
+        });
       });
     });
   });

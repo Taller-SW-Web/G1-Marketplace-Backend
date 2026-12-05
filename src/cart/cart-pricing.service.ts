@@ -12,26 +12,96 @@ import type { CartSnapshotDto } from './cart.service';
 const LOCAL_MOCK_QUOTE: CommerceQuote = { amount: 89.9, currency: 'PEN', version: 1 };
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const PRODUCT_ACTIVE_STATUS = 'ACTIVO';
+const PRODUCT_INACTIVE_STATUSES = new Set(['INACTIVO', 'BORRADOR']);
+const VARIANT_ACTIVE_STATUSES = new Set(['ACTIVE', 'ACTIVA']);
+const VARIANT_INACTIVE_STATUSES = new Set(['INACTIVE', 'INACTIVA', 'DRAFT', 'BORRADOR']);
+
 export type CartAvailabilityStatus = 'AVAILABLE' | 'OUT_OF_STOCK' | 'UNDETERMINED';
 
+interface G6EligibilityErrorOptions {
+  unavailableCode: 'COMMERCE_DATA_UNAVAILABLE' | 'CATALOG_UNAVAILABLE';
+  unavailableMessage: string;
+  notAvailableCode: 'SKU_NOT_AVAILABLE' | 'PRODUCT_NOT_AVAILABLE';
+  notAvailableMessage: string;
+}
+
 function extractActiveSkusFromG6Product(payload: Record<string, unknown>): string[] {
-  const skus = new Set<string>();
-  const hasVariants = payload.tiene_variantes === true;
-  if (!hasVariants && typeof payload.sku_base === 'string' && payload.sku_base.trim().length > 0) {
-    skus.add(payload.sku_base.trim());
+  if (typeof payload.tiene_variantes !== 'boolean' || !Array.isArray(payload.variants)) {
+    throw new Error('INVALID_G6_PRODUCT_SHAPE');
   }
-  if (Array.isArray(payload.variants)) {
-    for (const raw of payload.variants) {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-      const variant = raw as Record<string, unknown>;
-      const state = variant.status ?? variant.estado;
-      if (state !== undefined && !['ACTIVE', 'ACTIVA'].includes(String(state))) continue;
-      if (typeof variant.sku === 'string' && variant.sku.trim().length > 0) {
-        skus.add(variant.sku.trim());
-      }
+  if (!payload.tiene_variantes) {
+    if (payload.variants.length !== 0) {
+      throw new Error('INVALID_G6_SIMPLE_PRODUCT_VARIANTS');
     }
+    if (typeof payload.sku_base !== 'string' || payload.sku_base.trim().length === 0) {
+      throw new Error('MISSING_G6_SKU_BASE');
+    }
+    return [payload.sku_base.trim()];
+  }
+
+  if (payload.variants.length === 0) {
+    throw new Error('EMPTY_G6_VARIANTS');
+  }
+
+  const skus = new Set<string>();
+  for (const raw of payload.variants) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('INVALID_G6_VARIANT_ENTRY');
+    }
+    const variant = raw as Record<string, unknown>;
+    if (typeof variant.sku !== 'string' || variant.sku.trim().length === 0) {
+      throw new Error('MISSING_G6_VARIANT_SKU');
+    }
+    const hasStatus = variant.status !== undefined && variant.status !== null;
+    const hasEstado = variant.estado !== undefined && variant.estado !== null;
+    if (!hasStatus && !hasEstado) {
+      throw new Error('MISSING_G6_VARIANT_STATUS');
+    }
+    if (hasStatus && hasEstado && variant.status !== variant.estado) {
+      throw new Error('CONFLICTING_G6_VARIANT_STATUS');
+    }
+    const state = hasStatus ? variant.status : variant.estado;
+    if (typeof state !== 'string') {
+      throw new Error('INVALID_G6_VARIANT_STATUS');
+    }
+    if (VARIANT_ACTIVE_STATUSES.has(state)) {
+      skus.add(variant.sku.trim());
+      continue;
+    }
+    if (VARIANT_INACTIVE_STATUSES.has(state)) {
+      continue;
+    }
+    throw new Error('UNKNOWN_G6_VARIANT_STATUS');
   }
   return [...skus];
+}
+
+function validateG6ProductEligibilityPayload(
+  payload: unknown,
+  expectedProductId: string,
+  errors: G6EligibilityErrorOptions,
+): string[] {
+  if (payload === null) {
+    throw new ApiError(404, errors.notAvailableCode, errors.notAvailableMessage);
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new ApiError(503, errors.unavailableCode, errors.unavailableMessage);
+  }
+  const record = payload as Record<string, unknown>;
+  if (typeof record.product_id !== 'string' || record.product_id !== expectedProductId) {
+    throw new ApiError(503, errors.unavailableCode, errors.unavailableMessage);
+  }
+  if (typeof record.status !== 'string') {
+    throw new ApiError(503, errors.unavailableCode, errors.unavailableMessage);
+  }
+  if (PRODUCT_INACTIVE_STATUSES.has(record.status)) {
+    throw new ApiError(404, errors.notAvailableCode, errors.notAvailableMessage);
+  }
+  if (record.status !== PRODUCT_ACTIVE_STATUS) {
+    throw new ApiError(503, errors.unavailableCode, errors.unavailableMessage);
+  }
+  return extractActiveSkusFromG6Product(record);
 }
 
 /**
@@ -168,20 +238,12 @@ export class CartPricingService {
       const payload = await client.get(`/api/v1/productos/${trimmedProductId}?canal=MARKETPLACE`, undefined, {
         allowProductNotFound: true,
       });
-      if (payload === null) {
-        throw new ApiError(404, 'SKU_NOT_AVAILABLE', 'El producto solicitado no está disponible en el catálogo.');
-      }
-      if (typeof payload !== 'object' || Array.isArray(payload)) {
-        throw new ApiError(503, 'COMMERCE_DATA_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
-      }
-      const record = payload as Record<string, unknown>;
-      if (record.product_id !== undefined && record.product_id !== trimmedProductId) {
-        throw new ApiError(503, 'COMMERCE_DATA_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
-      }
-      if (record.status !== undefined && record.status !== 'ACTIVO') {
-        throw new ApiError(404, 'SKU_NOT_AVAILABLE', 'El producto solicitado no está disponible en el catálogo.');
-      }
-      const activeSkus = extractActiveSkusFromG6Product(record);
+      const activeSkus = validateG6ProductEligibilityPayload(payload, trimmedProductId, {
+        unavailableCode: 'COMMERCE_DATA_UNAVAILABLE',
+        unavailableMessage: 'No pudimos verificar el producto en el catálogo.',
+        notAvailableCode: 'SKU_NOT_AVAILABLE',
+        notAvailableMessage: 'El producto solicitado no está disponible en el catálogo.',
+      });
       if (!activeSkus.includes(trimmedSku)) {
         throw new ApiError(409, 'SKU_NOT_BELONG_TO_PRODUCT', 'El SKU no corresponde al producto indicado.');
       }
@@ -208,24 +270,18 @@ export class CartPricingService {
       const payload = await client.get(`/api/v1/productos/${trimmed}?canal=MARKETPLACE`, undefined, {
         allowProductNotFound: true,
       });
-      if (payload === null) {
-        throw new ApiError(404, 'PRODUCT_NOT_AVAILABLE', 'El producto ya no está disponible en el catálogo.');
-      }
-      if (typeof payload !== 'object' || Array.isArray(payload)) {
-        throw new ApiError(503, 'CATALOG_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
-      }
-      const record = payload as Record<string, unknown>;
-      if (record.product_id !== undefined && record.product_id !== trimmed) {
-        throw new ApiError(503, 'CATALOG_UNAVAILABLE', 'No pudimos verificar el producto en el catálogo.');
-      }
-      if (record.status !== undefined && record.status !== 'ACTIVO') {
-        throw new ApiError(404, 'PRODUCT_NOT_AVAILABLE', 'El producto ya no está disponible en el catálogo.');
-      }
+      const activeSkus = validateG6ProductEligibilityPayload(payload, trimmed, {
+        unavailableCode: 'CATALOG_UNAVAILABLE',
+        unavailableMessage: 'No pudimos verificar el producto en el catálogo.',
+        notAvailableCode: 'PRODUCT_NOT_AVAILABLE',
+        notAvailableMessage: 'El producto ya no está disponible en el catálogo.',
+      });
       if (sku?.trim()) {
-        const activeSkus = extractActiveSkusFromG6Product(record);
         if (!activeSkus.includes(sku.trim())) {
           throw new ApiError(409, 'SKU_NOT_BELONG_TO_PRODUCT', 'El SKU del carrito no corresponde al producto del catálogo.');
         }
+      } else if (activeSkus.length === 0) {
+        throw new ApiError(404, 'PRODUCT_NOT_AVAILABLE', 'El producto ya no está disponible en el catálogo.');
       }
     } catch (error) {
       if (error instanceof ApiError) throw error;
