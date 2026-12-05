@@ -512,6 +512,7 @@ export class CheckoutService {
           ...(changed ? { shippingConfirmationRequired: true } : confirmationRequired ? { shippingConfirmationRequired: false } : {}),
         },
       };
+      const preparedTotalBeforeRequote = context.total.amount;
       const saved = await this.prisma.checkoutOperation.updateMany({
         where: {
           id: operation.id,
@@ -527,13 +528,29 @@ export class CheckoutService {
         context = this.readPreparedContext(operation);
         if (operation.state === CheckoutOperationState.PREPARED) {
           if (!context) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
-          this.logShippingPriceConflict('requote_compare_and_set_lost', {
-            operationState: operation.state,
-            previousShippingAmount: previousShipping.amount,
-            latestShippingAmount: context.quoteSnapshot?.shipping.amount,
-            latestTotalAmount: context.total.amount,
-          });
-          this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context, previousShipping.amount));
+          const latestShippingAmount = context.quoteSnapshot?.shipping.amount;
+          const sameShippingAmount = latestShippingAmount !== undefined &&
+            Math.round(previousShipping.amount * 100) === Math.round(nextShippingQuote.amount * 100) &&
+            Math.round(latestShippingAmount * 100) === Math.round(nextShippingQuote.amount * 100);
+          const sameTotal = Math.round(preparedTotalBeforeRequote * 100) === Math.round(nextContext.total.amount * 100) &&
+            Math.round(context.total.amount * 100) === Math.round(nextContext.total.amount * 100);
+          const confirmationPending = context.quoteSnapshot?.shippingConfirmationRequired === true;
+          if (sameShippingAmount && sameTotal && !confirmationPending) {
+            // The latest persisted quote has the same price and total, so this race needs no confirmation.
+          } else {
+            this.logShippingPriceConflict('requote_compare_and_set_lost', {
+              operationState: operation.state,
+              previousShippingAmount: previousShipping.amount,
+              requotedShippingAmount: nextShippingQuote.amount,
+              expectedPreparedTotalAmount: preparedTotalBeforeRequote,
+              latestShippingAmount,
+              latestTotalAmount: context.total.amount,
+              sameShippingAmount,
+              sameTotal,
+              confirmationPending,
+            });
+            this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context, previousShipping.amount));
+          }
         }
       } else {
         context = nextContext;
