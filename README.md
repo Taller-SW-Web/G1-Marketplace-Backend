@@ -164,7 +164,7 @@ Se incorpora el carrito del develop actual sin sustituir el catálogo. Se restau
 
 ## Configuración de autenticación en Render
 
-El servicio requiere `AUTH_ISSUER` y `AUTH_JWKS_URL` como variables de entorno. En `render.yaml` quedan marcadas como `sync: false`: deben configurarse con los valores del issuer y el endpoint JWKS entregados por Seguridad/Ops; no usar los valores locales de `.env.example` en producción. El despliegue falla de forma cerrada si faltan o no corresponden al token recibido.
+El servicio requiere `AUTH_ISSUER` y `AUTH_JWKS_URL` como variables de entorno. Para G7 por APIM, configurar `G7_API_URL=https://g7-seguridad-apim.azure-api.net/seguridad/v1` y la clave privada `G7_APIM_SUBSCRIPTION_KEY`; la clave se envía como `Ocp-Apim-Subscription-Key` en las solicitudes a G7, incluido el token, y nunca al frontend. En `render.yaml`, la clave, el issuer y JWKS quedan como `sync: false`: configurar issuer/JWKS con los valores confirmados por Seguridad/Ops o dejar que se deriven de `G7_API_URL`. No usar los valores locales de `.env.example` en producción. El despliegue falla de forma cerrada si falta la clave o si issuer/JWKS no corresponden al token recibido.
 
 ## Conexión parcial G6 — demo H3 (17/10/2026)
 

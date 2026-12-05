@@ -66,7 +66,7 @@ El OpenAPI candidato contiene solo 41 operaciones contratadas; la importación d
 
 La [matriz de #394](../docs/evidencias/H5/apim/README.md) distingue el smoke **REAL histórico** de los casos pendientes: JWT (`401`), rate limit (`429` con `Retry-After`), caché (`MISS/HIT`) y correlación APIM → BFF. Antes de emitir tráfico, confirmar ventana autorizada, suscripción QA por canal privado, revisión activa y acceso a los logs del BFF. Limitarse a las operaciones contratadas y aprobadas; no ejecutar una ráfaga contra `/v1/health`. Sin ruta cacheable aprobada dentro del subset, `MISS/HIT` queda **NOT_RUN**. La policy en Git no acredita su revisión activa; el export de solo lectura sigue pendiente. No guardar detalles de suscripciones ni credenciales en la evidencia.
 
-El header de suscripción confirmado es `api-key`. Para cualquier smoke QA autorizado usar únicamente `APIM_QA_SUBSCRIPTION_KEY` desde GitHub Actions Secrets; no copiar ni imprimir su valor. No utilizar `Ocp-Apim-Subscription-Key`, la suscripción all-access ni `/v1/health` como endpoint de prueba.
+El header de suscripción confirmado es `api-key`. El smoke solo se ejecuta con autorización QA explícita, despachando el workflow `CI-CD` con la opción `RUN_APIM_QA_SMOKE`; usa `APIM_QA_SUBSCRIPTION_KEY` desde GitHub Actions Secrets y no copia ni imprime su valor. No utilizar la suscripción all-access ni `/v1/health` como endpoint de prueba.
 
 ### A. Rate limiting (Issue #309)
 La prueba de más de 60 llamadas requiere autorización expresa y una ventana QA aprobada. Está pendiente; este runbook no contiene ni ejecuta una ráfaga. Debe apuntar a una operación contratada; el status previo al límite depende de la disponibilidad del BFF.
@@ -75,7 +75,7 @@ La prueba de más de 60 llamadas requiere autorización expresa y una ventana QA
 Usar únicamente una operación contratada y el caso QA previamente aprobado. Sin JWT se espera `401 Unauthorized`; no usar `/v1/cart` ni rutas fuera del subset.
 
 ### C. Rewrite y correlación
-El smoke manual [45536575477](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/45536575477) obtuvo `503` en catálogo (esperado `200`) y `401` en wishlist (esperado `401`); ambos headers de correlación coincidieron. El responsable atribuyó el `503` a G6 (`CATALOG_UNAVAILABLE`), sin que el body se registrara en el smoke. Es evidencia de solo dos GET; no certifica las 41 operaciones. No repetir hasta que el responsable de G6 confirme disponibilidad.
+El policy asigna el `X-Correlation-Id` público al `X-Request-Id` del BFF; el smoke compara ambos valores de respuesta con el ID sintético enviado. **Última revalidación:** el workflow [`45536575477`](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/45536575477) obtuvo `503` en catálogo (esperado `200`) y `401` en wishlist (esperado `401`); ambos headers de correlación coincidieron. El responsable atribuyó el `503` a G6 (`CATALOG_UNAVAILABLE`), sin que el body se registrara en el smoke. Es evidencia de solo dos GET; no certifica las 41 operaciones. No repetir hasta que el responsable de G6 confirme disponibilidad.
 
 **Límite de la evidencia:** esta sección registra resultados previos; no autoriza ni ejecuta pruebas, ráfagas, smoke ni cambios en APIM. Cualquier revalidación requiere una ventana QA autorizada.
 

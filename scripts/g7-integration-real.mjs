@@ -38,9 +38,10 @@ function configure() {
   const mock = mode === 'mock';
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   const path = url.pathname.replace(/\/$/, '');
+  const apimBasePath = ['/api/v1', '/seguridad/v1'].includes(path);
   if (url.username || url.password || url.search || url.hash ||
-    (mock ? !loopback || url.protocol !== 'http:' || path !== '' : loopback || url.protocol !== 'https:' || path !== '/api/v1')) {
-    throw new ConfigurationError('Usa HTTP local sin prefijo para Prism o HTTPS /api/v1 del sandbox G7 aprobado.');
+    (mock ? !loopback || url.protocol !== 'http:' || path !== '' : loopback || url.protocol !== 'https:' || !apimBasePath)) {
+    throw new ConfigurationError('Usa HTTP local sin prefijo para Prism o la base HTTPS del APIM G7 aprobado.');
   }
 
   const synthetic = {
@@ -56,9 +57,14 @@ function configure() {
   let environment = 'Prism local';
   let providerSha = null;
   const credentials = {};
+  let apimSubscriptionKey;
   if (mock) {
     Object.assign(credentials, synthetic);
   } else {
+    apimSubscriptionKey = required('G7_APIM_SUBSCRIPTION_KEY');
+    if (/[\u0000-\u001f\u007f]/u.test(apimSubscriptionKey)) {
+      throw new ConfigurationError('G7_APIM_SUBSCRIPTION_KEY no es válida.');
+    }
     if (process.env.G7_REAL_AUTHORIZED !== '1') {
       throw new ConfigurationError('REAL requiere G7_REAL_AUTHORIZED=1 y autorización del sandbox de G7.');
     }
@@ -67,7 +73,7 @@ function configure() {
     }
     environment = required('G7_TEST_ENVIRONMENT');
     if (manualMail) {
-      if (environment !== 'authorized-test' || url.origin !== 'https://g7-auth-service.onrender.com') {
+      if (environment !== 'authorized-test' || url.origin !== 'https://g7-seguridad-apim.azure-api.net') {
         throw new ConfigurationError('La ronda con correo manual requiere authorized-test y el host G7 autorizado.');
       }
       if (!process.stdin.isTTY || !process.stderr.isTTY) {
@@ -111,7 +117,8 @@ function configure() {
     (credentials.MFA_OTP && !/^\d{6}$/.test(credentials.MFA_OTP))) {
     throw new ConfigurationError('Usa fixtures distintos de G7 y revisa los formatos de correo, usuario y OTP.');
   }
-  return { mode: mock ? 'MOCK' : 'REAL', mock, manualMail, base: url.origin + path, environment, providerSha, credentials };
+  return { mode: mock ? 'MOCK' : 'REAL', mock, manualMail, base: url.origin + path, environment, providerSha,
+    apimSubscriptionKey, credentials };
 }
 
 async function readMailSecret(instruction) {
@@ -181,6 +188,7 @@ export async function run(config, { readSecret = readMailSecret, request = fetch
       if (++requests > maxRequests) throw new Error('Límite interno de solicitudes.');
       const trace = randomUUID();
       const headers = { 'X-Request-Id': trace, Accept: 'application/json, application/problem+json' };
+      if (!mock) headers['Ocp-Apim-Subscription-Key'] = config.apimSubscriptionKey;
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       if (token) headers.Authorization = 'Bearer ' + token;
       if (mock) headers.Prefer = ['code=' + status, example && 'example=' + example].filter(Boolean).join(', ');

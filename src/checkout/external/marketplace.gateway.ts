@@ -19,6 +19,7 @@ import {
 } from '../checkout.types';
 import { CreateDeliveryAddressDto } from '../dto/delivery-address.dto';
 import { record } from '../../auth/g7.client';
+import { g7ApimSubscriptionHeaders, isG7ApiBasePath } from '../../auth/g7-apim';
 import { G5CheckoutFixture, G5_FIXTURE_ENV, parseG5CheckoutFixture } from '../../config/checkout-g5-fixture';
 import { createG6CommerceAdapter } from '../../catalog/g6-commerce.adapter';
 import { createG6Auth } from '../../catalog/g6-auth';
@@ -119,8 +120,22 @@ export class MarketplaceGateway {
     const mocks = this.config.get<boolean>('USE_MOCKS', false);
     const production = this.config.get<string>('NODE_ENV') === 'production';
     let base: string;
+    let headers: Record<string, string> = { Authorization: `Bearer ${accessToken}` };
     if (source === 'g7' && this.config.get<string>('AUTH_ENABLED') === 'true' && !mocks) {
-      base = this.config.getOrThrow<string>('G7_API_URL').replace(/\/$/, '');
+      try {
+        const apiBase = new URL(this.config.getOrThrow<string>('G7_API_URL'));
+        const local = ['localhost', '127.0.0.1', '[::1]'].includes(apiBase.hostname);
+        if (apiBase.username || apiBase.password || apiBase.search || apiBase.hash ||
+            !isG7ApiBasePath(apiBase.pathname) ||
+            (apiBase.protocol !== 'https:' && !(apiBase.protocol === 'http:' && local && !production))) {
+          throw new Error('Invalid G7 API URL');
+        }
+        base = `${apiBase.origin}${apiBase.pathname.replace(/\/$/u, '')}`;
+        headers = { ...g7ApimSubscriptionHeaders(this.config.get('G7_APIM_SUBSCRIPTION_KEY')),
+          Authorization: `Bearer ${accessToken}` };
+      } catch {
+        throw new ProviderError(503, 'ADDRESS_SERVICE_UNAVAILABLE');
+      }
     } else if (!production && mocks && source === 'prism') {
       base = PRISM_ADDRESS_BASE;
     } else if (!production && mocks && source === 'fixture') {
@@ -128,7 +143,6 @@ export class MarketplaceGateway {
     } else {
       throw new ProviderError(503, 'ADDRESS_SERVICE_UNAVAILABLE');
     }
-    const headers = { Authorization: `Bearer ${accessToken}` };
     const url = `${base}/usuarios/${encodeURIComponent(owner)}/direcciones`;
     const remainingMs = deadlineAt === undefined ? undefined : deadlineAt - Date.now();
     if (remainingMs !== undefined && remainingMs <= 0) throw new ProviderError(504, 'SALES_TIMEOUT');
@@ -315,7 +329,8 @@ export class MarketplaceGateway {
     if (this.g6Commerce) return this.g6Commerce;
     const keys = [
       'NODE_ENV', 'CATALOG_INTEGRATION_APPROVED', 'PRODUCTOS_BASE_URL', 'PRODUCTOS_AUTH_MODE',
-      'PRODUCTOS_SERVICE_TOKEN', 'PRODUCTOS_TIMEOUT_MS', 'G7_TOKEN_URL', 'PRODUCTOS_CLIENT_SECRET',
+      'PRODUCTOS_SERVICE_TOKEN', 'PRODUCTOS_TIMEOUT_MS', 'G7_TOKEN_URL', 'G7_APIM_SUBSCRIPTION_KEY',
+      'PRODUCTOS_CLIENT_SECRET',
       'PRODUCTOS_COMMERCE_CONTRACT_VERSION', 'PRODUCTOS_COMMERCE_CONTRACT_BLOB',
       'PRODUCTOS_PRICE_INTEGRATION_APPROVED', 'PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED',
     ];
@@ -386,7 +401,8 @@ export class MarketplaceGateway {
     if (this.g6Promotions) return this.g6Promotions;
     const keys = [
       'NODE_ENV', 'CATALOG_INTEGRATION_APPROVED', 'PRODUCTOS_BASE_URL', 'PRODUCTOS_AUTH_MODE',
-      'PRODUCTOS_SERVICE_TOKEN', 'PRODUCTOS_TIMEOUT_MS', 'G7_TOKEN_URL', 'PRODUCTOS_CLIENT_SECRET',
+      'PRODUCTOS_SERVICE_TOKEN', 'PRODUCTOS_TIMEOUT_MS', 'G7_TOKEN_URL', 'G7_APIM_SUBSCRIPTION_KEY',
+      'PRODUCTOS_CLIENT_SECRET',
       'PRODUCTOS_COMMERCE_CONTRACT_VERSION', 'PRODUCTOS_COMMERCE_CONTRACT_BLOB',
       'PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED', 'PRODUCTOS_PROMOTIONS_SCOPE_APPROVED',
     ];
