@@ -185,7 +185,7 @@ describe('Checkout order PostgreSQL 16 integration (Sales MOCK)', () => {
     });
   });
 
-  it('retries the G2-mode order claim using the exact persisted quote snapshot', async () => {
+  it('retries the G2-mode order claim with the persisted total CAS', async () => {
     const operation = await seedPreparedOperation();
     const g2Quote = {
       destination: { street: 'Synthetic test street', district: 'Synthetic district' },
@@ -222,8 +222,13 @@ describe('Checkout order PostgreSQL 16 integration (Sales MOCK)', () => {
 
     const updateMany = prisma.checkoutOperation.updateMany.bind(prisma.checkoutOperation);
     let claimAttempts = 0;
+    const claimFilters: unknown[] = [];
     const simulateFirstClaimLoss = async (args: Parameters<typeof updateMany>[0]) => {
-      if (args.data.state === CheckoutOperationState.SUBMITTED && ++claimAttempts === 1) return { count: 0 };
+      if (args.data.state === CheckoutOperationState.SUBMITTED) {
+        claimAttempts += 1;
+        claimFilters.push(args.where);
+        if (claimAttempts === 1) return { count: 0 };
+      }
       return updateMany(args);
     };
     const updateManySpy = jest.spyOn(prisma.checkoutOperation, 'updateMany');
@@ -239,6 +244,13 @@ describe('Checkout order PostgreSQL 16 integration (Sales MOCK)', () => {
 
       expect(result.status).toBe(202);
       expect(claimAttempts).toBe(2);
+      expect(claimFilters[1]).toMatchObject({
+        id: operation.id,
+        customerId: customerA,
+        state: CheckoutOperationState.PREPARED,
+        preparedTotalAmount: 87.9,
+      });
+      expect(claimFilters[1]).not.toHaveProperty('preparedQuoteSnapshot');
       expect(gateway.createOrder).toHaveBeenCalledTimes(1);
       expect(await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operation.id } }))
         .toMatchObject({ state: CheckoutOperationState.SUBMITTED, externalOrderId: created.pedidoId });
