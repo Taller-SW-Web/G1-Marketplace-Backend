@@ -597,7 +597,10 @@ export class CheckoutService {
         input.contact.email,
       );
       const usesRealG2ShippingQuotes = this.gateway.usesRealG2ShippingQuotes?.() === true;
-      const claimPreparedOrder = async (expectedContext?: PreparedContext): Promise<{ count: number }> => {
+      const claimPreparedOrder = async (
+        expectedContext?: PreparedContext,
+        expectedQuoteSnapshot?: Prisma.JsonValue | null,
+      ): Promise<{ count: number }> => {
         try {
           return await this.prisma.checkoutOperation.updateMany({
             where: {
@@ -606,9 +609,9 @@ export class CheckoutService {
               state: CheckoutOperationState.PREPARED,
               ...(expectedContext ? {
                 preparedTotalAmount: expectedContext.total.amount,
-                ...(expectedContext.quoteSnapshot ? {
+                ...(expectedQuoteSnapshot ? {
                   preparedQuoteSnapshot: {
-                    equals: expectedContext.quoteSnapshot as unknown as Prisma.InputJsonValue,
+                    equals: expectedQuoteSnapshot as Prisma.InputJsonValue,
                   },
                 } : {}),
               } : {}),
@@ -627,7 +630,10 @@ export class CheckoutService {
       };
       let claimed: { count: number };
       let retriedClaim = false;
-      claimed = await claimPreparedOrder(usesRealG2ShippingQuotes ? context! : undefined);
+      claimed = await claimPreparedOrder(
+        usesRealG2ShippingQuotes ? context! : undefined,
+        usesRealG2ShippingQuotes ? operation.preparedQuoteSnapshot : undefined,
+      );
       operation = await this.prisma.checkoutOperation.findFirst({
         where: { id: operation.id, customerId },
       });
@@ -646,7 +652,7 @@ export class CheckoutService {
           // Retry once against the latest persisted total; do not proceed if this claim also loses.
           context = latestContext;
           retriedClaim = true;
-          claimed = await claimPreparedOrder(latestContext);
+          claimed = await claimPreparedOrder(latestContext, operation.preparedQuoteSnapshot);
           operation = await this.prisma.checkoutOperation.findFirst({
             where: { id: operation.id, customerId },
           });

@@ -185,6 +185,68 @@ describe('Checkout order PostgreSQL 16 integration (Sales MOCK)', () => {
     });
   });
 
+  it('retries the G2-mode order claim using the exact persisted quote snapshot', async () => {
+    const operation = await seedPreparedOperation();
+    const g2Quote = {
+      destination: { street: 'Synthetic test street', district: 'Synthetic district' },
+      lines: [{ sku: 'CHECKOUT-INTEGRATION-SKU', quantity: 1 }],
+      amount: 8,
+      currency: 'PEN',
+      estimatedDays: 2,
+      quotedAt: '2026-12-05T01:00:00.000Z',
+    };
+    await prisma.checkoutOperation.update({
+      where: { id: operation.id },
+      data: {
+        preparedTotalAmount: new Prisma.Decimal(87.9),
+        preparedLines: [{ sku: 'CHECKOUT-INTEGRATION-SKU', quantity: 1, productId: 'PRODUCT-1', unitPrice: { amount: 79.9, currency: 'PEN' } }],
+        preparedQuoteSnapshot: {
+          subtotal: { amount: 79.9, currency: 'PEN' },
+          discount: { amount: 0, currency: 'PEN' },
+          shipping: { amount: 8, currency: 'PEN', estimatedDays: 2 },
+          shippingSource: 'G2_REAL',
+          g2ShippingQuote: g2Quote,
+        },
+      },
+    });
+    const created = { ...salesOrder('CREADO'), total: { amount: 87.9, currency: 'PEN' as const } };
+    gateway.createOrder.mockResolvedValue(created);
+    gateway.getOrder.mockResolvedValue(created);
+    Object.assign(gateway, {
+      usesRealG2ShippingQuotes: jest.fn().mockReturnValue(true),
+      requoteG2Shipping: jest.fn().mockResolvedValue({
+        ...g2Quote,
+        quotedAt: '2026-12-05T01:05:00.000Z',
+      }),
+    });
+
+    const updateMany = prisma.checkoutOperation.updateMany.bind(prisma.checkoutOperation);
+    let claimAttempts = 0;
+    const simulateFirstClaimLoss = async (args: Parameters<typeof updateMany>[0]) => {
+      if (args.data.state === CheckoutOperationState.SUBMITTED && ++claimAttempts === 1) return { count: 0 };
+      return updateMany(args);
+    };
+    const updateManySpy = jest.spyOn(prisma.checkoutOperation, 'updateMany');
+    updateManySpy.mockImplementation(simulateFirstClaimLoss as unknown as typeof updateMany);
+    try {
+      const result = await service.createOrder(
+        customerA,
+        { checkoutOperationId: operation.id, contact },
+        orderKey,
+        undefined,
+        'synthetic-customer-token',
+      );
+
+      expect(result.status).toBe(202);
+      expect(claimAttempts).toBe(2);
+      expect(gateway.createOrder).toHaveBeenCalledTimes(1);
+      expect(await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operation.id } }))
+        .toMatchObject({ state: CheckoutOperationState.SUBMITTED, externalOrderId: created.pedidoId });
+    } finally {
+      updateManySpy.mockRestore();
+    }
+  });
+
   it('returns 409 for a persisted terminal failure when createdAt is ahead of the JS clock', async () => {
     const operation = await seedPreparedOperation();
     const createdAt = new Date(Date.now() + 1_000);
