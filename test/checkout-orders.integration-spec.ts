@@ -222,38 +222,16 @@ describe('Checkout order PostgreSQL 16 integration (Sales MOCK)', () => {
 
     const updateMany = prisma.checkoutOperation.updateMany.bind(prisma.checkoutOperation);
     let claimAttempts = 0;
-    const claimDiagnostics: unknown[] = [];
+    const claimResults: Array<{ where: unknown; count: number }> = [];
     const simulateFirstClaimLoss = async (args: Parameters<typeof updateMany>[0]) => {
       if (args.data.state === CheckoutOperationState.SUBMITTED) {
         claimAttempts += 1;
         if (claimAttempts === 1) {
-          claimDiagnostics.push({ where: args.where, simulatedCount: 0 });
+          claimResults.push({ where: args.where, count: 0 });
           return { count: 0 };
         }
-        const claimWhere = args.where ?? {};
-        const whereWithoutTotal = { ...claimWhere };
-        delete whereWithoutTotal.preparedTotalAmount;
-        const [persistedBefore, matchesWithTotalBefore, matchesWithoutTotalBefore] = await Promise.all([
-          prisma.checkoutOperation.findUnique({
-            where: { id: operation.id },
-            select: { id: true, customerId: true, state: true, preparedTotalAmount: true },
-          }),
-          prisma.checkoutOperation.count({ where: claimWhere }),
-          prisma.checkoutOperation.count({ where: whereWithoutTotal }),
-        ]);
         const result = await updateMany(args);
-        const persistedAfter = await prisma.checkoutOperation.findUnique({
-          where: { id: operation.id },
-          select: { id: true, customerId: true, state: true, preparedTotalAmount: true },
-        });
-        claimDiagnostics.push({
-          where: claimWhere,
-          actualCount: result.count,
-          matchesWithTotalBefore,
-          matchesWithoutTotalBefore,
-          persistedBefore,
-          persistedAfter,
-        });
+        claimResults.push({ where: args.where, count: result.count });
         return result;
       }
       return updateMany(args);
@@ -271,27 +249,27 @@ describe('Checkout order PostgreSQL 16 integration (Sales MOCK)', () => {
           'synthetic-customer-token',
         );
       } catch {
-        throw new Error(`order claim diagnostics: ${JSON.stringify({ claimAttempts, claimDiagnostics })}`);
+        throw new Error(`order claim diagnostics: ${JSON.stringify({ claimAttempts, claimResults })}`);
       }
 
       expect(result.status).toBe(202);
       expect(claimAttempts).toBe(2);
-      expect(claimDiagnostics[1]).toMatchObject({
+      expect(claimResults[1]).toMatchObject({
         where: {
-        id: operation.id,
-        customerId: customerA,
-        state: CheckoutOperationState.PREPARED,
-        preparedTotalAmount: 87.9,
+          id: operation.id,
+          customerId: customerA,
+          state: CheckoutOperationState.PREPARED,
         },
-        actualCount: 1,
-        matchesWithTotalBefore: 1,
-        matchesWithoutTotalBefore: 1,
-        persistedBefore: expect.objectContaining({ state: CheckoutOperationState.PREPARED }),
-        persistedAfter: expect.objectContaining({ state: CheckoutOperationState.SUBMITTED }),
+        count: 1,
       });
+      expect(String((claimResults[1] as { where: { preparedTotalAmount: unknown } }).where.preparedTotalAmount))
+        .toBe('87.90');
       expect(gateway.createOrder).toHaveBeenCalledTimes(1);
-      expect(await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operation.id } }))
-        .toMatchObject({ state: CheckoutOperationState.SUBMITTED, externalOrderId: created.pedidoId });
+      const persisted = await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operation.id } });
+      expect(persisted).toMatchObject({ state: CheckoutOperationState.SUBMITTED, externalOrderId: created.pedidoId });
+      expect(persisted.preparedQuoteSnapshot).toMatchObject({
+        g2ShippingQuote: { quotedAt: '2026-12-05T01:05:00.000Z' },
+      });
     } finally {
       updateManySpy.mockRestore();
     }

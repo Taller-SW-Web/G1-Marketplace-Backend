@@ -519,7 +519,7 @@ export class CheckoutService {
           id: operation.id,
           customerId,
           state: CheckoutOperationState.PREPARED,
-          preparedTotalAmount: context.total.amount,
+          preparedTotalAmount: new Prisma.Decimal(context.total.amount.toFixed(2)),
         },
         data: this.preparedContextData(nextContext),
       });
@@ -605,7 +605,7 @@ export class CheckoutService {
               customerId,
               state: CheckoutOperationState.PREPARED,
               ...(expectedContext ? {
-                preparedTotalAmount: expectedContext.total.amount,
+                preparedTotalAmount: new Prisma.Decimal(expectedContext.total.amount.toFixed(2)),
               } : {}),
             },
             data: {
