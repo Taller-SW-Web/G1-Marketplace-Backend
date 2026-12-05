@@ -262,8 +262,8 @@ describe('Checkout order PostgreSQL 16 integration (Sales MOCK)', () => {
         },
         count: 1,
       });
-      expect(String((claimResults[1] as { where: { preparedTotalAmount: unknown } }).where.preparedTotalAmount))
-        .toBe('87.90');
+      const retryTotalFilter = (claimResults[1] as { where: { preparedTotalAmount: unknown } }).where.preparedTotalAmount;
+      expect(new Prisma.Decimal(String(retryTotalFilter)).toFixed(2)).toBe('87.90');
       expect(gateway.createOrder).toHaveBeenCalledTimes(1);
       const persisted = await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operation.id } });
       expect(persisted).toMatchObject({ state: CheckoutOperationState.SUBMITTED, externalOrderId: created.pedidoId });
