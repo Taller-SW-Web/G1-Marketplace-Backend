@@ -3,6 +3,8 @@
   Import the matching OpenAPI, then review and apply this policy separately.
   This file is not active and is intentionally outside azure-apim/**.
   Configure secret named value metrics-api-key to the same value as backend METRICS_API_KEY.
+  The top-level base runs inherited policies first; reconcile any inherited JWT rejection before applying.
+  Routing expressions use OriginalUrl so an earlier generic rewrite cannot hide the public cart/ops path.
 -->
 <policies>
   <inbound>
@@ -42,7 +44,7 @@
 
     <rate-limit calls="60" renewal-period="60" retry-after-header-name="Retry-After" />
 
-    <set-variable name="isCacheableRoute" value='@(context.Request.Method == "GET" &amp;&amp; (context.Request.Url.Path.ToLower() == "/v1/health" || context.Request.Url.Path.ToLower() == "/v1/docs/specs"))' />
+    <set-variable name="isCacheableRoute" value='@(context.Request.Method == "GET" &amp;&amp; (context.Request.OriginalUrl.Path.ToLower() == "/v1/health" || context.Request.OriginalUrl.Path.ToLower() == "/v1/docs/specs"))' />
     <choose>
       <when condition='@((bool)context.Variables["isCacheableRoute"])'>
         <set-variable name="cacheStatus" value="HIT" />
@@ -52,7 +54,7 @@
     </choose>
 
     <choose>
-      <when condition='@(context.Request.Url.Path.ToLower() == "/v1/metrics" &amp;&amp; context.Request.Headers.GetValueOrDefault("X-Metrics-Token", "") != "{{metrics-api-key}}")'>
+      <when condition='@(context.Request.OriginalUrl.Path.ToLower() == "/v1/metrics" &amp;&amp; context.Request.Headers.GetValueOrDefault("X-Metrics-Token", "").Trim() != "{{metrics-api-key}}".Trim())'>
         <return-response>
           <set-status code="401" reason="Unauthorized" />
           <set-header name="Content-Type" exists-action="override">
@@ -99,22 +101,27 @@
           <issuers>
             <issuer>https://g7-auth-service.onrender.com/api/v1/auth</issuer>
           </issuers>
+          <required-claims>
+            <claim name="tipo">
+              <value>acceso</value>
+            </claim>
+          </required-claims>
         </validate-jwt>
       </when>
     </choose>
 
     <choose>
-      <when condition='@(context.Request.Url.Path.ToLower() == "/v1" || context.Request.Url.Path.ToLower() == "/v1/")'>
+      <when condition='@(context.Request.OriginalUrl.Path.ToLower() == "/v1" || context.Request.OriginalUrl.Path.ToLower() == "/v1/")'>
         <rewrite-uri template="/" copy-unmatched-params="true" />
       </when>
-      <when condition='@(context.Request.Url.Path.ToLower() == "/v1/health" || context.Request.Url.Path.ToLower() == "/v1/ready" || context.Request.Url.Path.ToLower() == "/v1/live" || context.Request.Url.Path.ToLower() == "/v1/docs" || context.Request.Url.Path.ToLower().StartsWith("/v1/docs/") || context.Request.Url.Path.ToLower() == "/v1/metrics")'>
-        <rewrite-uri template='@(context.Request.Url.Path.Substring(3))' copy-unmatched-params="true" />
+      <when condition='@(context.Request.OriginalUrl.Path.ToLower() == "/v1/health" || context.Request.OriginalUrl.Path.ToLower() == "/v1/ready" || context.Request.OriginalUrl.Path.ToLower() == "/v1/live" || context.Request.OriginalUrl.Path.ToLower() == "/v1/docs" || context.Request.OriginalUrl.Path.ToLower().StartsWith("/v1/docs/") || context.Request.OriginalUrl.Path.ToLower() == "/v1/metrics")'>
+        <rewrite-uri template='@(context.Request.OriginalUrl.Path.Substring(3))' copy-unmatched-params="true" />
       </when>
-      <when condition='@(context.Request.Url.Path.ToLower() == "/v1/cart" || context.Request.Url.Path.ToLower().StartsWith("/v1/cart/"))'>
-        <rewrite-uri template='@("/api/cart" + context.Request.Url.Path.Substring("/v1/cart".Length))' copy-unmatched-params="true" />
+      <when condition='@(context.Request.OriginalUrl.Path.ToLower() == "/v1/cart" || context.Request.OriginalUrl.Path.ToLower().StartsWith("/v1/cart/"))'>
+        <rewrite-uri template='@("/api/cart" + context.Request.OriginalUrl.Path.Substring("/v1/cart".Length))' copy-unmatched-params="true" />
       </when>
-      <when condition='@(context.Request.Url.Path.ToLower() == "/v1" || context.Request.Url.Path.ToLower().StartsWith("/v1/"))'>
-        <rewrite-uri template='@("/api" + context.Request.Url.Path)' copy-unmatched-params="true" />
+      <when condition='@(context.Request.OriginalUrl.Path.ToLower() == "/v1" || context.Request.OriginalUrl.Path.ToLower().StartsWith("/v1/"))'>
+        <rewrite-uri template='@("/api" + context.Request.OriginalUrl.Path)' copy-unmatched-params="true" />
       </when>
     </choose>
   </inbound>
