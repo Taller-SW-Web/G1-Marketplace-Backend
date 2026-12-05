@@ -67,4 +67,30 @@ describe('CartService - alta de ítems con precio confirmado', () => {
     expect(data.quantity).toBe(2);
     expect(data.unitPriceSnapshot).toBeUndefined();
   });
+
+  it('persiste productId real al crear la línea y lo completa al incrementar si faltaba', async () => {
+    const productId = '32a4172c-81b2-b643-1d0f-ae66f627f2ef';
+    await service.addItemInTransaction(
+      tx,
+      { sessionHash: 'sess-1', sku: 'ADI-IG7760-42', productId, quantity: 1 },
+      quote,
+    );
+
+    expect(tx.cartItem.create.mock.calls[0][0].data).toMatchObject({
+      sku: 'ADI-IG7760-42',
+      productId,
+    });
+
+    tx.cartItem.findUnique.mockResolvedValue({ id: 'item-1', quantity: 1, productId: null });
+    await service.addItemInTransaction(
+      tx,
+      { sessionHash: 'sess-1', sku: 'ADI-IG7760-42', productId, quantity: 1 },
+      quote,
+    );
+
+    expect(tx.cartItem.update.mock.calls[0][0].data).toMatchObject({
+      quantity: 2,
+      productId,
+    });
+  });
 });
