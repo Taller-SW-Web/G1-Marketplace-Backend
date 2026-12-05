@@ -327,6 +327,12 @@ describe('Environment boundaries', () => {
       CHECKOUT_G6_PRICE_APPROVED: 'true',
       CHECKOUT_G6_QUANTITY_APPROVED: 'true',
     });
+    const implicitClientCredentials: Record<string, unknown> = { ...g6, USE_MOCKS: 'false' };
+    delete implicitClientCredentials.WISHLIST_COMMERCE_AUTH_MODE;
+    delete implicitClientCredentials.G7_APIM_SUBSCRIPTION_KEY;
+    expect(() => validateEnvironment(implicitClientCredentials)).toThrow(/G7_APIM_SUBSCRIPTION_KEY/u);
+    implicitClientCredentials.G7_APIM_SUBSCRIPTION_KEY = 'synthetic-apim-key';
+    expect(validateEnvironment(implicitClientCredentials)).toMatchObject({ CHECKOUT_G6_SOURCE: 'real' });
     expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'false', CHECKOUT_G6_PRICE_APPROVED: 'false' })).toThrow(/explicit approval/);
     expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'false', CHECKOUT_G6_CONTRACT_BLOB: 'wrong' })).toThrow(/pinned/);
     expect(() => validateEnvironment({ ...g6, USE_MOCKS: 'false', WISHLIST_COMMERCE_AUTH_MODE: 'service-token' })).toThrow(/client-credentials/);

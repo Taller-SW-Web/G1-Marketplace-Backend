@@ -312,6 +312,9 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
         config.PRODUCTOS_CLIENT_SECRET.length > 1024 || /[\r\n\0]/u.test(config.PRODUCTOS_CLIENT_SECRET)) {
       throw new Error('G6 checkout requires private client-credentials configuration');
     }
+    if (!isValidG7ApimSubscriptionKey(config.G7_APIM_SUBSCRIPTION_KEY)) {
+      throw new Error('G7_APIM_SUBSCRIPTION_KEY is required for G6 checkout');
+    }
     const productosTimeout = Number(config.PRODUCTOS_TIMEOUT_MS ?? 3000);
     if (!Number.isInteger(productosTimeout) || productosTimeout < 100 || productosTimeout > 5000) {
       throw new Error('PRODUCTOS_TIMEOUT_MS must be between 100 and 5000 for G6 checkout');

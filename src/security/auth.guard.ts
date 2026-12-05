@@ -180,7 +180,10 @@ export class AuthGuard implements CanActivate {
         const isG7ApimEndpoint = apiBase !== undefined && basePath !== undefined &&
           endpoint.origin === apiBase.origin && endpoint.pathname.startsWith(`${basePath}/`);
         const response = await fetch(jwksUrl, {
-          ...(isG7ApimEndpoint ? { headers: g7ApimSubscriptionHeaders(this.config.get('G7_APIM_SUBSCRIPTION_KEY')) } : {}),
+          ...(isG7ApimEndpoint ? {
+            headers: g7ApimSubscriptionHeaders(this.config.get('G7_APIM_SUBSCRIPTION_KEY')),
+            redirect: 'error' as const,
+          } : {}),
           signal: AbortSignal.timeout(this.config.get<number>('HTTP_TIMEOUT_MS', 3000)),
         });
         if (!response.ok) throw new Error('JWKS request failed');

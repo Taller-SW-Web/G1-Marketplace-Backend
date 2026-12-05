@@ -61,6 +61,7 @@ describe('AuthGuard', () => {
     expect(request.user).toEqual({ sub: subject });
     const [, init] = jest.mocked(global.fetch).mock.calls[0] as [string, RequestInit];
     expect(new Headers(init.headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
+    expect(init.redirect).toBe('error');
   });
 
   it('supports an independent JWKS issuer without requiring G7_API_URL or sending its key', async () => {
