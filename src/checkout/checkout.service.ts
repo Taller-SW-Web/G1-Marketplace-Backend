@@ -626,6 +626,7 @@ export class CheckoutService {
         }
       };
       let claimed: { count: number };
+      let retriedClaim = false;
       claimed = await claimPreparedOrder(usesRealG2ShippingQuotes ? context! : undefined);
       operation = await this.prisma.checkoutOperation.findFirst({
         where: { id: operation.id, customerId },
@@ -644,6 +645,7 @@ export class CheckoutService {
         if (sameShippingAmount && sameTotal && !confirmationPending) {
           // Retry once against the latest persisted total; do not proceed if this claim also loses.
           context = latestContext;
+          retriedClaim = true;
           claimed = await claimPreparedOrder(latestContext);
           operation = await this.prisma.checkoutOperation.findFirst({
             where: { id: operation.id, customerId },
@@ -687,7 +689,8 @@ export class CheckoutService {
       if (operation.state === CheckoutOperationState.FAILED) {
         this.fail(409, operation.failureCode ?? 'ORDER_NOT_COMPLETED');
       }
-      if (!claimed.count && operation.state === CheckoutOperationState.SUBMITTED && !operation.externalOrderId) {
+      if (retriedClaim && !claimed.count &&
+          operation.state === CheckoutOperationState.SUBMITTED && !operation.externalOrderId) {
         this.fail(409, 'ORDER_CREATION_PENDING');
       }
       if (operation.state !== CheckoutOperationState.SUBMITTED) {
