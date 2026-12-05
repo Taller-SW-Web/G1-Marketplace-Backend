@@ -7,6 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { CheckoutOperationState, Prisma } from '@prisma/client';
+import type { CheckoutOperation } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { C001EmailService } from '../notifications/c001-email.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -572,22 +573,7 @@ export class CheckoutService {
       this.fail(409, operation.failureCode ?? 'ORDER_NOT_COMPLETED');
     }
     if (operation.state === CheckoutOperationState.SUCCEEDED) {
-      if (!operation.externalOrderId) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
-      try {
-        const order = await this.gateway.getOrder(operation.externalOrderId, accessToken);
-        return {
-          status: 200,
-          data: {
-            ...this.operationView(operation),
-            orderId: order.pedidoId,
-            orderState: order.estado,
-            total: order.total,
-            createdAt: order.createdAt,
-          },
-        };
-      } catch (error) {
-        this.throwProviderError(error, 'SALES_UNAVAILABLE');
-      }
+      return this.succeededOrderResult(operation, accessToken);
     }
     if (
       operation.state !== CheckoutOperationState.PREPARED &&
@@ -604,48 +590,111 @@ export class CheckoutService {
     }
 
     if (operation.state === CheckoutOperationState.PREPARED) {
+      const claimedOperationId = operation.id;
       const confirmationEmailEncrypted = this.c001Email?.encryptRecipient(
         operation.id,
         customerId,
         input.contact.email,
       );
+      const usesRealG2ShippingQuotes = this.gateway.usesRealG2ShippingQuotes?.() === true;
+      const claimPreparedOrder = async (expectedContext?: PreparedContext): Promise<{ count: number }> => {
+        try {
+          return await this.prisma.checkoutOperation.updateMany({
+            where: {
+              id: claimedOperationId,
+              customerId,
+              state: CheckoutOperationState.PREPARED,
+              ...(expectedContext ? {
+                preparedTotalAmount: expectedContext.total.amount,
+                ...(expectedContext.quoteSnapshot ? {
+                  preparedQuoteSnapshot: {
+                    equals: expectedContext.quoteSnapshot as unknown as Prisma.InputJsonValue,
+                  },
+                } : {}),
+              } : {}),
+            },
+            data: {
+              state: CheckoutOperationState.SUBMITTED,
+              requestFingerprint,
+              orderIdempotencyKey: idempotencyKey,
+              ...(confirmationEmailEncrypted ? { confirmationEmailEncrypted } : {}),
+            },
+          });
+        } catch (error) {
+          if (this.isUniqueConstraintError(error)) this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
+          throw error;
+        }
+      };
       let claimed: { count: number };
-      try {
-        claimed = await this.prisma.checkoutOperation.updateMany({
-          where: {
-            id: operation.id,
-            customerId,
-            state: CheckoutOperationState.PREPARED,
-            ...(this.gateway.usesRealG2ShippingQuotes?.() ? { preparedTotalAmount: context!.total.amount } : {}),
-          },
-          data: {
-            state: CheckoutOperationState.SUBMITTED,
-            requestFingerprint,
-            orderIdempotencyKey: idempotencyKey,
-            ...(confirmationEmailEncrypted ? { confirmationEmailEncrypted } : {}),
-          },
-        });
-      } catch (error) {
-        if (this.isUniqueConstraintError(error)) this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
-        throw error;
-      }
+      let retriedClaim = false;
+      claimed = await claimPreparedOrder(usesRealG2ShippingQuotes ? context! : undefined);
       operation = await this.prisma.checkoutOperation.findFirst({
         where: { id: operation.id, customerId },
       });
       if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
-      if (operation.state === CheckoutOperationState.PREPARED && this.gateway.usesRealG2ShippingQuotes?.()) {
+      if (operation.state === CheckoutOperationState.PREPARED && usesRealG2ShippingQuotes) {
         const latestContext = this.readPreparedContext(operation);
         if (!latestContext) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
-        this.logShippingPriceConflict('order_claim_compare_and_set_lost', {
-          operationState: operation.state,
-          expectedPreparedTotalAmount: context?.total.amount,
-          persistedPreparedTotalAmount: latestContext.total.amount,
-          persistedShippingAmount: latestContext.quoteSnapshot?.shipping.amount,
-        });
-        this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(latestContext));
+        const expectedShippingAmount = context?.quoteSnapshot?.shipping.amount;
+        const persistedShippingAmount = latestContext.quoteSnapshot?.shipping.amount;
+        const sameShippingAmount = expectedShippingAmount !== undefined && persistedShippingAmount !== undefined &&
+          Math.round(expectedShippingAmount * 100) === Math.round(persistedShippingAmount * 100);
+        const sameTotal = context !== null &&
+          Math.round(context.total.amount * 100) === Math.round(latestContext.total.amount * 100);
+        const confirmationPending = latestContext.quoteSnapshot?.shippingConfirmationRequired === true;
+        if (sameShippingAmount && sameTotal && !confirmationPending) {
+          // Retry once against the latest persisted total; do not proceed if this claim also loses.
+          context = latestContext;
+          retriedClaim = true;
+          claimed = await claimPreparedOrder(latestContext);
+          operation = await this.prisma.checkoutOperation.findFirst({
+            where: { id: operation.id, customerId },
+          });
+          if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
+          if (operation.state === CheckoutOperationState.PREPARED) {
+            const unresolvedContext = this.readPreparedContext(operation);
+            if (!unresolvedContext) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+            this.logShippingPriceConflict('order_claim_compare_and_set_lost', {
+              operationState: operation.state,
+              claimAttempts: 2,
+              expectedPreparedTotalAmount: context.total.amount,
+              persistedPreparedTotalAmount: unresolvedContext.total.amount,
+              expectedShippingAmount: context.quoteSnapshot?.shipping.amount,
+              persistedShippingAmount: unresolvedContext.quoteSnapshot?.shipping.amount,
+              confirmationPending: unresolvedContext.quoteSnapshot?.shippingConfirmationRequired === true,
+            });
+            this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(unresolvedContext));
+          }
+        } else {
+          this.logShippingPriceConflict('order_claim_compare_and_set_lost', {
+            operationState: operation.state,
+            claimAttempts: 1,
+            expectedPreparedTotalAmount: context?.total.amount,
+            persistedPreparedTotalAmount: latestContext.total.amount,
+            expectedShippingAmount,
+            persistedShippingAmount,
+            sameShippingAmount,
+            sameTotal,
+            confirmationPending,
+          });
+          this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(latestContext));
+        }
+      }
+      if (operation.state === CheckoutOperationState.SUCCEEDED) {
+        return this.succeededOrderResult(operation, accessToken);
       }
       if (!claimed.count && operation.requestFingerprint !== requestFingerprint) {
         this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
+      }
+      if (operation.state === CheckoutOperationState.FAILED) {
+        this.fail(409, operation.failureCode ?? 'ORDER_NOT_COMPLETED');
+      }
+      if (retriedClaim && !claimed.count &&
+          operation.state === CheckoutOperationState.SUBMITTED && !operation.externalOrderId) {
+        this.fail(409, 'ORDER_CREATION_PENDING');
+      }
+      if (operation.state !== CheckoutOperationState.SUBMITTED) {
+        this.fail(409, 'OPERATION_NOT_PREPARED');
       }
     }
 
@@ -1259,6 +1308,28 @@ export class CheckoutService {
   ): asserts value is string {
     if (!value || !(requireV4 ? IDEMPOTENCY_UUID_V4 : IDEMPOTENCY_UUID).test(value)) {
       this.fail(400, 'IDEMPOTENCY_KEY_REQUIRED');
+    }
+  }
+
+  private async succeededOrderResult(
+    operation: CheckoutOperation,
+    accessToken?: string,
+  ): Promise<ApiResult<CheckoutOperationView>> {
+    if (!operation.externalOrderId) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+    try {
+      const order = await this.gateway.getOrder(operation.externalOrderId, accessToken);
+      return {
+        status: 200,
+        data: {
+          ...this.operationView(operation),
+          orderId: order.pedidoId,
+          orderState: order.estado,
+          total: order.total,
+          createdAt: order.createdAt,
+        },
+      };
+    } catch (error) {
+      this.throwProviderError(error, 'SALES_UNAVAILABLE');
     }
   }
 
