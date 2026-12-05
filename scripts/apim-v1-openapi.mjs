@@ -12,37 +12,37 @@ export const SOURCE_CONTRACTS = [
 export const CONTRACTED_CART_ROUTES = [
   {
     sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}',
-    publicOperation: 'DELETE /v1/carts/current/items/{sku}',
+    publicOperation: 'DELETE /carts/current/items/{sku}',
   },
   {
     sourceOperation: 'POST /api/v1/carts/current/merge-anonymous',
-    publicOperation: 'POST /v1/carts/current/merge-anonymous',
+    publicOperation: 'POST /carts/current/merge-anonymous',
   },
   {
     sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist',
-    publicOperation: 'POST /v1/carts/current/items/{sku}/move-to-wishlist',
+    publicOperation: 'POST /carts/current/items/{sku}/move-to-wishlist',
   },
 ];
 
 export const CART_ROUTE_ALIASES = [
-  { sourceOperation: 'GET /api/v1/carts/current', sourcePath: '/api/v1/carts', publicPath: '/v1/carts' },
-  { sourceOperation: 'GET /api/v1/carts/current', sourcePath: '/api/cart/current', publicPath: '/v1/cart/current' },
-  { sourceOperation: 'GET /api/v1/carts/current', sourcePath: '/api/cart', publicPath: '/v1/cart' },
-  { sourceOperation: 'POST /api/v1/carts/current/items', sourcePath: '/api/v1/carts/items', publicPath: '/v1/carts/items' },
-  { sourceOperation: 'POST /api/v1/carts/current/items', sourcePath: '/api/cart/current/items', publicPath: '/v1/cart/current/items' },
-  { sourceOperation: 'POST /api/v1/carts/current/items', sourcePath: '/api/cart/items', publicPath: '/v1/cart/items' },
-  { sourceOperation: 'PATCH /api/v1/carts/current/items/{sku}', sourcePath: '/api/v1/carts/items/{sku}', publicPath: '/v1/carts/items/{sku}' },
-  { sourceOperation: 'PATCH /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/current/items/{sku}', publicPath: '/v1/cart/current/items/{sku}' },
-  { sourceOperation: 'PATCH /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/items/{sku}', publicPath: '/v1/cart/items/{sku}' },
-  { sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}', sourcePath: '/api/v1/carts/items/{sku}', publicPath: '/v1/carts/items/{sku}' },
-  { sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/current/items/{sku}', publicPath: '/v1/cart/current/items/{sku}' },
-  { sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/items/{sku}', publicPath: '/v1/cart/items/{sku}' },
-  { sourceOperation: 'POST /api/v1/carts/current/merge-anonymous', sourcePath: '/api/v1/carts/merge-anonymous', publicPath: '/v1/carts/merge-anonymous' },
-  { sourceOperation: 'POST /api/v1/carts/current/merge-anonymous', sourcePath: '/api/cart/current/merge-anonymous', publicPath: '/v1/cart/current/merge-anonymous' },
-  { sourceOperation: 'POST /api/v1/carts/current/merge-anonymous', sourcePath: '/api/cart/merge-anonymous', publicPath: '/v1/cart/merge-anonymous' },
-  { sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist', sourcePath: '/api/v1/carts/items/{sku}/move-to-wishlist', publicPath: '/v1/carts/items/{sku}/move-to-wishlist' },
-  { sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist', sourcePath: '/api/cart/current/items/{sku}/move-to-wishlist', publicPath: '/v1/cart/current/items/{sku}/move-to-wishlist' },
-  { sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist', sourcePath: '/api/cart/items/{sku}/move-to-wishlist', publicPath: '/v1/cart/items/{sku}/move-to-wishlist' },
+  { sourceOperation: 'GET /api/v1/carts/current', sourcePath: '/api/v1/carts', publicPath: '/carts' },
+  { sourceOperation: 'GET /api/v1/carts/current', sourcePath: '/api/cart/current', publicPath: '/cart/current' },
+  { sourceOperation: 'GET /api/v1/carts/current', sourcePath: '/api/cart', publicPath: '/cart' },
+  { sourceOperation: 'POST /api/v1/carts/current/items', sourcePath: '/api/v1/carts/items', publicPath: '/carts/items' },
+  { sourceOperation: 'POST /api/v1/carts/current/items', sourcePath: '/api/cart/current/items', publicPath: '/cart/current/items' },
+  { sourceOperation: 'POST /api/v1/carts/current/items', sourcePath: '/api/cart/items', publicPath: '/cart/items' },
+  { sourceOperation: 'PATCH /api/v1/carts/current/items/{sku}', sourcePath: '/api/v1/carts/items/{sku}', publicPath: '/carts/items/{sku}' },
+  { sourceOperation: 'PATCH /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/current/items/{sku}', publicPath: '/cart/current/items/{sku}' },
+  { sourceOperation: 'PATCH /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/items/{sku}', publicPath: '/cart/items/{sku}' },
+  { sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}', sourcePath: '/api/v1/carts/items/{sku}', publicPath: '/carts/items/{sku}' },
+  { sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/current/items/{sku}', publicPath: '/cart/current/items/{sku}' },
+  { sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/items/{sku}', publicPath: '/cart/items/{sku}' },
+  { sourceOperation: 'POST /api/v1/carts/current/merge-anonymous', sourcePath: '/api/v1/carts/merge-anonymous', publicPath: '/carts/merge-anonymous' },
+  { sourceOperation: 'POST /api/v1/carts/current/merge-anonymous', sourcePath: '/api/cart/current/merge-anonymous', publicPath: '/cart/current/merge-anonymous' },
+  { sourceOperation: 'POST /api/v1/carts/current/merge-anonymous', sourcePath: '/api/cart/merge-anonymous', publicPath: '/cart/merge-anonymous' },
+  { sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist', sourcePath: '/api/v1/carts/items/{sku}/move-to-wishlist', publicPath: '/carts/items/{sku}/move-to-wishlist' },
+  { sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist', sourcePath: '/api/cart/current/items/{sku}/move-to-wishlist', publicPath: '/cart/current/items/{sku}/move-to-wishlist' },
+  { sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist', sourcePath: '/api/cart/items/{sku}/move-to-wishlist', publicPath: '/cart/items/{sku}/move-to-wishlist' },
 ];
 
 export const BLOCKED_ROUTES = [];
@@ -256,6 +256,13 @@ function rewriteJsonReferences(value, sourceRenames) {
     rewritten.type = types[0];
     rewritten.nullable = true;
   }
+  if (Object.hasOwn(rewritten, 'const')) {
+    if (Array.isArray(rewritten.enum) && !rewritten.enum.some((value) => JSON.stringify(value) === JSON.stringify(rewritten.const))) {
+      throw new Error(`El valor const no coincide con enum en OpenAPI 3.0.3: ${JSON.stringify(rewritten.const)}`);
+    }
+    rewritten.enum = [rewritten.const];
+    delete rewritten.const;
+  }
   for (const keyword of ['anyOf', 'oneOf']) {
     const alternatives = rewritten[keyword];
     if (!Array.isArray(alternatives) || !alternatives.some((alternative) => alternative?.type === 'null')) continue;
@@ -347,20 +354,27 @@ function yamlMapEntry(key, value, indentation) {
 
 function publicPathFor(path) {
   const rootRoutes = new Map([
-    ['/', '/v1/'],
-    ['/health', '/v1/health'],
-    ['/ready', '/v1/ready'],
-    ['/live', '/v1/live'],
-    ['/docs', '/v1/docs'],
-    ['/docs/specs', '/v1/docs/specs'],
-    ['/docs/specs/{file}', '/v1/docs/specs/{file}'],
-    ['/metrics', '/v1/metrics'],
+    ['/', '/'],
+    ['/health', '/health'],
+    ['/ready', '/ready'],
+    ['/live', '/live'],
+    ['/docs', '/docs'],
+    ['/docs/specs', '/docs/specs'],
+    ['/docs/specs/{file}', '/docs/specs/{file}'],
+    ['/metrics', '/metrics'],
   ]);
   if (rootRoutes.has(path)) return rootRoutes.get(path);
-  if (path === '/api/v1') return '/v1';
-  if (path.startsWith('/api/v1/')) return path.slice('/api'.length);
-  if (path === '/api/cart' || path.startsWith('/api/cart/')) return `/v1${path.slice('/api'.length)}`;
+  if (path === '/api/v1') return '/';
+  if (path.startsWith('/api/v1/')) return path.slice('/api/v1'.length);
+  if (path === '/api/cart' || path.startsWith('/api/cart/')) return path.slice('/api'.length);
   return undefined;
+}
+
+function defaultBackendPathFor(publicPath) {
+  if (publicPath === '/' || ['/health', '/ready', '/live', '/docs', '/metrics'].includes(publicPath) ||
+      publicPath === '/docs/specs' || publicPath.startsWith('/docs/specs/')) return publicPath;
+  if (publicPath === '/cart' || publicPath.startsWith('/cart/')) return `/api${publicPath}`;
+  return `/api/v1${publicPath}`;
 }
 
 function methodsInYamlBlock(block) {
@@ -420,13 +434,22 @@ function errorResponse(description) {
         schema: {
           type: 'object',
           required: ['error'],
-          properties: {
-            error: {
-              type: 'object',
-              required: ['code'],
-              properties: { code: { type: 'string' }, message: { type: 'string' } },
-            },
-          },
+          properties: { error: { type: 'string' } },
+        },
+      },
+    },
+  };
+}
+
+function metricsErrorResponse(description) {
+  return {
+    description,
+    content: {
+      'application/json': {
+        schema: {
+          type: 'object',
+          required: ['code', 'message'],
+          properties: { code: { type: 'string' }, message: { type: 'string' } },
         },
       },
     },
@@ -450,7 +473,7 @@ function operationalOperations(sources, renames) {
   const readinessResponse = readinessOperation(readiness, 'readinessRoot', '/', 'Comprobar disponibilidad en la ruta raíz');
   const readyResponse = readinessOperation(readiness, 'readinessReady', '/ready', 'Comprobar readiness del servicio');
   const simpleError = errorResponse('Error al servir la documentación o métricas.');
-  const internalError = errorResponse('Token operativo ausente o inválido, o métricas no configuradas.');
+  const internalError = metricsErrorResponse('Token operativo ausente o inválido, o métricas no configuradas.');
 
   return [
     {
@@ -688,7 +711,7 @@ export function buildOpenApiArtifact() {
           if (pathItem[method].security === undefined) pathItem[method].security = source.document.security;
         }
       }
-      if (sourcePath !== `/api${publicPath}`) {
+      if (sourcePath !== defaultBackendPathFor(publicPath)) {
         for (const method of methods) pathItem[method]['x-backend-path'] = sourcePath;
       }
       const block = yamlMapEntry(publicPath, pathItem, 2).split('\n');
@@ -805,8 +828,8 @@ export function buildOpenApiArtifact() {
   const pathsText = pathBlocks.map((block) => {
     const firstLine = block[0];
     const parsed = parseYamlKey(firstLine, 2);
-    if (!parsed || (parsed.key !== '/v1' && !parsed.key.startsWith('/v1/'))) {
-      throw new Error(`Ruta consolidada inválida: ${firstLine}`);
+    if (!parsed || !parsed.key.startsWith('/') || parsed.key === '/v1' || parsed.key.startsWith('/v1/')) {
+      throw new Error(`Path inválido o duplicado con el sufijo APIM: ${firstLine}`);
     }
     if (outputPaths.has(parsed.key)) throw new Error(`Ruta duplicada al consolidar: ${parsed.key}`);
     outputPaths.add(parsed.key);
@@ -843,9 +866,14 @@ export function buildOpenApiArtifact() {
     '  version: "2.0.0"',
     '  description: >-',
     '    Complete inventory of 68 backend method/path combinations: 42 business operations,',
-    '    18 deprecated cart aliases, and 8 operational routes. Public paths use /v1;',
-    '    x-backend-path documents root and legacy routes that need special routing.',
-    '    This contract does not configure, import, or deploy an APIM API or backend.',
+    '    18 deprecated cart aliases, and 8 operational routes. Paths are relative to the',
+    '    configured APIM API URL suffix v1; x-backend-path documents exceptional routing.',
+    '    Import into the existing API only with the companion routing policy candidate.',
+    'servers:',
+    '  - url: "https://g1-marketplace-backend.onrender.com"',
+    '    description: "Confirmed backend origin; the APIM policy rewrites operation paths."',
+    'x-apim-api-id: "marketplace-api"',
+    'x-apim-api-url-suffix: "v1"',
     'x-artifact-scope: "complete-backend-route-inventory"',
     'x-operation-inventory:',
     `  business: ${contractedOperations.length}`,
@@ -859,7 +887,6 @@ export function buildOpenApiArtifact() {
     '  []',
     'x-blocked-uncontracted-bff-routes:',
     blockedText,
-    'x-backend-host-configured: false',
     ...(sourceSecurityErrors.length > 0
       ? ['x-source-security-errors:', sourceSecurityErrors.join('\n')]
       : []),

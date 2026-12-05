@@ -1,6 +1,6 @@
 # H5-308 - OpenAPI APIM `/v1`
 
-> **Nota de alcance:** este documento describe el candidato histórico de 41 operaciones. El contrato completo actual está en [`FULL-OPENAPI-APIM.md`](./FULL-OPENAPI-APIM.md) y [`marketplace-bff-v1.openapi.yaml`](./marketplace-bff-v1.openapi.yaml). El rewrite descrito aquí no se debe aplicar al contrato completo.
+> **Nota de alcance:** este documento describe el candidato histórico de 41 operaciones. Sus paths conservan `/v1` y duplicarían el sufijo del API existente; no usarlo para la importación actual. El contrato completo relativo al sufijo está en [`FULL-OPENAPI-APIM.md`](./FULL-OPENAPI-APIM.md) y [`marketplace-bff-v1.openapi.yaml`](./marketplace-bff-v1.openapi.yaml). El rewrite descrito aquí no se debe aplicar al contrato completo.
 
 ## Estado y alcance
 

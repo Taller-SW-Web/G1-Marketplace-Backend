@@ -1,36 +1,55 @@
-# Contrato OpenAPI completo para APIM
+# Contrato completo para el APIM existente
 
-## Artefacto y alcance
+## Artefactos y destino
 
-El archivo [`marketplace-bff-v1.openapi.yaml`](./marketplace-bff-v1.openapi.yaml) consolida **68 operaciones en 63 paths** con OpenAPI 3.0.3:
+- OpenAPI importable: [`marketplace-bff-v1.openapi.yaml`](./marketplace-bff-v1.openapi.yaml)
+- Policy candidata de routing y seguridad: [`marketplace-bff-v1.policy.xml`](./marketplace-bff-v1.policy.xml)
+- API destino confirmada: `marketplace-api`, sufijo `v1`
+- Gateway: `https://apim-g1-marketplace-20.azure-api.net/v1`
+- Backend origin: `https://g1-marketplace-backend.onrender.com`
 
-- 42 operaciones de negocio bajo `/api/v1`.
-- 18 aliases de carrito, marcados `deprecated: true`.
-- 8 rutas operativas: raíz, health/readiness/liveness, documentación y métricas.
+El contrato OpenAPI 3.0.3 contiene **68 operaciones en 63 paths**: 42 operaciones de negocio, 18 aliases de carrito obsoletos y 8 rutas operativas. Los paths OpenAPI son relativos al sufijo APIM `v1`: por ejemplo, el path `/catalog/products` queda publicado en `/v1/catalog/products`. Así se evita importar paths `/v1/...` dentro de un API cuyo sufijo ya es `/v1`.
 
-Las cinco especificaciones en `docs/contratos/` son la fuente de los contratos de negocio. Las rutas nuevas de recompra y las operativas se describen a partir de sus controladores. La especificación conserva la seguridad por operación de las fuentes. El generador adapta las formas de nulabilidad OpenAPI 3.1 del contrato de catálogo a `nullable: true` en 3.0.3 y falla ante formas que no pueda representar. `GET /v1/metrics` declara el header `X-Metrics-Token` y `x-internal: true`; el secreto no está incluido.
+Las cinco especificaciones en `docs/contratos/` son la fuente de los contratos de negocio. Las rutas nuevas de recompra y las operativas se describen a partir de sus controladores. El generador conserva la seguridad por operación y adapta las formas de nulabilidad OpenAPI 3.1 a OpenAPI 3.0.3.
 
-## Mapeo de rutas
+## Routing del backend
 
-- La mayoría de las operaciones públicas `/v1/...` corresponden a `/api/v1/...` en el backend.
-- Las rutas públicas de health y documentación se mapean a las rutas raíz del backend (`/`, `/health`, `/ready`, `/live` y `/docs/...`).
-- Los aliases públicos `/v1/cart/...` corresponden al prefijo heredado `/api/cart/...`.
-- Los aliases `/v1/carts/...` sin el segmento `current` corresponden a `/api/v1/carts/...`.
+El `servers[0].url` declara el origen backend confirmado que debe quedar configurado como `serviceUrl` al importar. APIM debe aplicar la policy candidata en el scope del API para convertir los paths públicos en las rutas NestJS:
 
-Las operaciones especiales incluyen `x-backend-path` como **metadato informativo**. Azure APIM no aplica el routing a partir de esa extensión. El contrato no incorpora el host del backend, y no se han configurado políticas ni realizado una importación.
+| Path en OpenAPI | URL pública con sufijo `v1` | Ruta backend |
+| --- | --- | --- |
+| `/catalog/products` | `/v1/catalog/products` | `/api/v1/catalog/products` |
+| `/cart/current` | `/v1/cart/current` | `/api/cart/current` |
+| `/health` | `/v1/health` | `/health` |
+| `/docs/specs` | `/v1/docs/specs` | `/docs/specs` |
+| `/metrics` | `/v1/metrics` | `/metrics` |
+| `/` | `/v1/` | `/` |
 
-**No aplicar a este artefacto** [`v1-backend-rewrite.policy.xml`](./v1-backend-rewrite.policy.xml): esa política genérica se preparó para el antiguo subset de 41 operaciones y enviaría rutas raíz y aliases heredados al path equivocado. `/metrics` también requiere una restricción efectiva de acceso en APIM; `x-internal` y el esquema OpenAPI no la implementan.
+La policy copia los query parameters. Los 18 aliases de carrito siguen marcados `deprecated: true`; los paths `/cart/...` se reescriben al prefijo heredado `/api/cart/...`, mientras `/carts/...` conserva `/api/v1/carts/...`. `x-backend-path` documenta las excepciones; la policy no depende de que APIM interprete esa extensión.
 
-Antes de importar, revisar el path/sufijo configurado para la API para evitar duplicar `/v1`, preparar routing explícito para `x-backend-path`, y restringir métricas. El artefacto no demuestra que ninguna de estas configuraciones exista en Azure.
+## Seguridad incluida en el candidato
+
+- `validate-jwt` se aplica solo a las **24 operaciones cuya seguridad OpenAPI exige Bearer en todas las alternativas**. Los paths públicos, los flujos con cookies, las operaciones de carrito que permiten acceso anónimo, el webhook y las métricas no se bloquean por un JWT genérico.
+- El BFF continúa siendo responsable de validar cookies, el token del webhook y las credenciales de cada servicio.
+- `GET /metrics` conserva `x-internal: true` y el esquema `X-Metrics-Token`. La policy candidata devuelve `401` antes de enrutar si el token no coincide con el Named Value secreto `metrics-api-key`; ese Named Value debe contener exactamente el mismo secreto que el `METRICS_API_KEY` del backend. No se incluye ningún valor secreto.
+- Se conserva la configuración documentada de CORS, correlación, límite de 60 llamadas por minuto y caché limitada a `GET /v1/health` y `GET /v1/docs/specs`. La suscripción APIM debe seguir requerida con el header `api-key`.
+
+## Importación y límites de validación
+
+Al autorizar una importación, actualizar el API existente `marketplace-api` con sufijo `v1`; no crear otro API con un sufijo adicional. Confirmar que el `serviceUrl` queda en el origin indicado, que se conserva el requisito de suscripción y que el Named Value de métricas está configurado. Aplicar y validar la policy por separado en QA antes de promoverla.
+
+La policy en `azure-apim/policies/api-policy.xml` no se modifica. El XML de `marketplace-bff-v1.policy.xml` es un candidato offline para revisión y aplicación explícita; todavía no se ha validado contra el runtime ni contra la policy efectiva de Azure. Antes de aplicarlo, revisar policies heredadas globales/producto y reemplazar o reconciliar cualquier rewrite/JWT genérico que lo preceda; no apilarlo a ciegas sobre la política actual. No se ha importado ni desplegado nada. Por eso estos artefactos dejan preparada la importación, pero no certifican que el APIM activo esté listo para tráfico.
+
+No usar [`marketplace-bff-v1.subset.openapi.yaml`](./marketplace-bff-v1.subset.openapi.yaml) ni [`v1-backend-rewrite.policy.xml`](./v1-backend-rewrite.policy.xml) para esta importación completa: son candidatos históricos para un subset de 41 operaciones y sus paths incluyen `/v1`, por lo que no corresponden al API con sufijo `v1`.
 
 ## Generación y validación offline
 
 ```bash
 npm run build:apim:v1
 npm run check:apim:v1
+npm run check:apim:v1:openapi
+npm run check:apim:v1:routing
 npm run check:apim:v1:rewrite
 ```
 
-`check:apim:v1` valida las 68 operaciones, los 63 paths, los aliases obsoletos, el endpoint interno de métricas, la seguridad por operación y las referencias locales. `check:apim:v1:rewrite` conserva una verificación histórica del candidato subset de 41 operaciones; no valida ni habilita el routing del contrato completo.
-
-Esta PR solo prepara y verifica el contrato local. No importa ni despliega cambios en Azure, no modifica `azure-apim/**` y no cambia la revisión activa.
+`check:apim:v1` valida las 68 operaciones, los 63 paths, aliases, seguridad declarada y referencias locales. `check:apim:v1:openapi` valida el documento contra el esquema OpenAPI. `check:apim:v1:routing` verifica cobertura del rewrite candidato para las 68 operaciones y compara el `validate-jwt` de APIM con la seguridad de cada operación. `check:apim:v1:rewrite` conserva únicamente la comprobación del candidato histórico de 41 operaciones.

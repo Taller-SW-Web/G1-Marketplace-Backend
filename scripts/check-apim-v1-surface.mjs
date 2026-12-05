@@ -41,14 +41,15 @@ assert.equal(result.allOperations.filter(({ kind }) => kind === 'operational').l
 assert.deepEqual(parsedRoutes.operations, expectedOperations, 'Las rutas/metodos consolidados deben coincidir con las fuentes');
 assert.equal(new Set(parsedRoutes.paths).size, parsedRoutes.paths.length, 'No debe haber paths duplicados');
 assert.equal(parsedRoutes.paths.length, 63, 'El OpenAPI completo debe contener 63 paths públicos');
-assert.ok(parsedRoutes.paths.every((path) => path === '/v1' || path.startsWith('/v1/')),
-  'Todos los paths deben comenzar en /v1');
-assert.ok(parsedRoutes.paths.every((path) => !path.startsWith('/api/v1')), 'No debe quedar el prefijo BFF /api/v1');
-assert.ok(parsedRoutes.paths.includes('/v1/health'), 'El readiness de raíz debe incluirse bajo el path público /v1/health');
+assert.ok(parsedRoutes.paths.every((path) => path.startsWith('/')),
+  'Todos los paths importados deben ser absolutos respecto al sufijo');
+assert.ok(parsedRoutes.paths.every((path) => path !== '/v1' && !path.startsWith('/v1/')),
+  'El sufijo APIM /v1 no debe duplicarse en los operation paths');
+assert.ok(parsedRoutes.paths.includes('/health'), 'El readiness debe importarse como /health respecto al sufijo /v1');
 
 for (const operation of result.contractedOperations) {
   assert.ok(operation.sourcePath.startsWith('/api/v1/'), `${operation.sourcePath} no tiene prefijo fuente esperado`);
-  assert.equal(operation.publicPath, operation.sourcePath.slice('/api'.length), `Se altero una ruta distinta al prefijo: ${operation.sourcePath}`);
+  assert.equal(operation.publicPath, operation.sourcePath.slice('/api/v1'.length), `Se altero una ruta distinta al prefijo: ${operation.sourcePath}`);
 }
 assert.deepEqual(
   result.sourcePathsOutsideV1,
@@ -59,8 +60,10 @@ assert.deepEqual(
 assert.match(artifact, /^openapi: 3\.0\.3$/m, 'El contrato importable debe usar OpenAPI 3.0.3');
 assert.match(artifact, /^  title: .*complete APIM route contract/m, 'El titulo debe identificar el contrato completo');
 assert.match(artifact, /^x-artifact-scope: "complete-backend-route-inventory"$/m);
-assert.match(artifact, /^x-backend-host-configured: false$/m);
-assert.doesNotMatch(artifact, /^servers:/m, 'No se debe inventar ni fijar un backend server');
+assert.match(artifact, /^  - url: "https:\/\/g1-marketplace-backend\.onrender\.com"$/m,
+  'El server debe usar el origen backend confirmado');
+assert.match(artifact, /^x-apim-api-id: "marketplace-api"$/m);
+assert.match(artifact, /^x-apim-api-url-suffix: "v1"$/m);
 assert.doesNotMatch(artifact, /^security:/m, 'No se debe filtrar la seguridad global de un contrato a otros dominios');
 assert.match(artifact, /^  business: 42$/m);
 assert.match(artifact, /^  deprecated-cart-aliases: 18$/m);
@@ -122,14 +125,14 @@ for (const alias of CART_ROUTE_ALIASES) {
 assert.match(artifact, /^x-source-security-errors:$/m, 'Debe conservarse el catalogo de errores de seguridad de origen');
 
 for (const route of [
-  ['GET', '/v1/'],
-  ['GET', '/v1/health'],
-  ['GET', '/v1/ready'],
-  ['GET', '/v1/live'],
-  ['GET', '/v1/docs'],
-  ['GET', '/v1/docs/specs'],
-  ['GET', '/v1/docs/specs/{file}'],
-  ['GET', '/v1/metrics'],
+  ['GET', '/'],
+  ['GET', '/health'],
+  ['GET', '/ready'],
+  ['GET', '/live'],
+  ['GET', '/docs'],
+  ['GET', '/docs/specs'],
+  ['GET', '/docs/specs/{file}'],
+  ['GET', '/metrics'],
 ]) {
   assert.ok(parsedRoutes.operations.includes(`${route[0]} ${route[1]}`),
     `Falta la ruta operativa ${route.join(' ')}`);
@@ -144,7 +147,7 @@ assert.ok(docsController.includes("@Controller('docs')") && docsController.inclu
   'Las rutas docs deben coincidir con DocsController');
 assert.ok(metricsController.includes("@Get('metrics')"), 'GET /metrics debe existir en MetricsController');
 assert.ok(ordersController.includes("@Post(':orderId/reorder')"), 'POST reorder debe existir en OrdersController');
-const metricsPath = parsedRoutes.pathEntries.find(({ key }) => key === '/v1/metrics');
+const metricsPath = parsedRoutes.pathEntries.find(({ key }) => key === '/metrics');
 const metricsOperation = outputOperationBlock(metricsPath, 'get');
 assert.ok(metricsOperation?.some((line) => /^ {6}(?:"x-internal"|x-internal)\s*:\s*true$/.test(line)),
   '/metrics debe clasificarse como interno');
@@ -229,11 +232,12 @@ if (yaml) {
     if (!value || typeof value !== 'object') return;
     assert.ok(!Array.isArray(value.type), `OpenAPI 3.1 type array remains at ${path}`);
     assert.notEqual(value.type, 'null', `OpenAPI 3.1 null type remains at ${path}`);
+    assert.ok(!Object.hasOwn(value, 'const'), `OpenAPI 3.1 const remains at ${path}`);
     for (const [key, child] of Object.entries(value)) assertOpenApi30(child, `${path}/${key}`);
   }
   assertOpenApi30(document);
   for (const [path, pathItem] of Object.entries(document.paths)) {
-    assert.ok(path.startsWith('/v1/'));
+    assert.ok(path.startsWith('/') && path !== '/v1' && !path.startsWith('/v1/'));
     const operations = Object.entries(pathItem).filter(([method]) =>
       ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'].includes(method));
     assert.ok(operations.length > 0, `Path Item sin operaciones: ${path}`);
@@ -265,7 +269,7 @@ console.log(`Deprecated cart aliases: ${CART_ROUTE_ALIASES.length}`);
 console.log(`Complete backend operations: ${parsedRoutes.operations.length}`);
 console.log(`OpenAPI paths: ${parsedRoutes.paths.length}`);
 console.log(`Resolved local component references: ${findComponentReferences(artifact).length}`);
-console.log('Operational routes included; special backend mappings are informational only.');
+console.log('Operational routes included; exceptional backend paths are in x-backend-path and the routing candidate.');
 if (BLOCKED_ROUTES.length === 0) {
   console.log('No implemented-but-uncontracted BFF routes are blocked.');
 } else {
@@ -274,4 +278,4 @@ if (BLOCKED_ROUTES.length === 0) {
 }
 console.log('Contracted canonical cart routes:');
 for (const { publicOperation } of CONTRACTED_CART_ROUTES) console.log(`  INCLUDED ${publicOperation}`);
-console.log('No backend host, Azure call, import, or deployment was performed.');
+console.log('Confirmed backend origin recorded; no Azure call, import, or deployment was performed.');
