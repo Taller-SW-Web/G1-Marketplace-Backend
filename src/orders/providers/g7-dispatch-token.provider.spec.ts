@@ -10,7 +10,8 @@ describe('G7DispatchTokenProvider', () => {
   const configValues = {
     ORDERS_TRACKING_SOURCE: 'g2', G2_TRACKING_INTEGRATION_APPROVED: 'true', ORDERS_SOURCE: 'real',
     G5_SALES_INTEGRATION_APPROVED: 'true', AUTH_ENABLED: 'true', USE_MOCKS: false,
-    G7_API_URL: 'https://g7.example.test/api/v1', NODE_ENV: 'development',
+    G7_API_URL: 'https://g7-seguridad-apim.azure-api.net/seguridad/v1',
+    G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key', NODE_ENV: 'development',
     G7_DISPATCH_CLIENT_ID: 'marketplace-dispatch', G7_DISPATCH_CLIENT_SECRET: 'synthetic-secret-'.repeat(3),
     G7_SERVICE_TOKEN_TIMEOUT_MS: 1500,
   };
@@ -26,7 +27,8 @@ describe('G7DispatchTokenProvider', () => {
     const provider = new G7DispatchTokenProvider(new ConfigService(configValues));
     await expect(provider.getAccessToken()).resolves.toBe(token);
     const [url, init] = fetchSpy.mock.calls[0] as [URL, RequestInit];
-    expect(url.toString()).toBe('https://g7.example.test/api/v1/auth/token');
+    expect(url.toString()).toBe('https://g7-seguridad-apim.azure-api.net/seguridad/v1/auth/token');
+    expect(new Headers(init.headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
     const body = new URLSearchParams(String(init.body));
     expect(body.get('grant_type')).toBe('client_credentials');
     expect(body.get('client_id')).toBe('marketplace-dispatch');

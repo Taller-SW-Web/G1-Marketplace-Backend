@@ -16,6 +16,7 @@ const env = {
   CATALOG_INTEGRATION_APPROVED: 'true', PRODUCTOS_AUTH_MODE: 'client-credentials',
   PRODUCTOS_BASE_URL: 'https://g6.example', PRODUCTOS_CONTRACT_VERSION: CONTRACT_VERSION,
   PRODUCTOS_CONTRACT_SHA: CONTRACT_SHA, PRODUCTOS_MEDIA_HOSTS: 'images.example',
+  G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
 };
 const source = { product_id: 'p-source', slug: 'polo-real', name: 'Polo real' };
 const candidate = (id: string, slug = `producto-${id}`) => ({

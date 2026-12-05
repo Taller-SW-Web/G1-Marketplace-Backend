@@ -6,7 +6,7 @@ import { AuthGuard } from './auth.guard';
 import { AuthenticatedRequest } from './auth.types';
 
 describe('AuthGuard', () => {
-  const issuer = 'https://security.example.test';
+  const issuer = 'https://security.example.test/seguridad/v1/auth';
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'test-key', use: 'sig' };
   let guard: AuthGuard;
@@ -37,8 +37,10 @@ describe('AuthGuard', () => {
     } as Response);
     const config = {
       get: (key: string, fallback?: unknown) =>
-        ({ AUTH_ISSUER: issuer, AUTH_JWKS_URL: 'https://security.example.test/jwks' })[key] ??
+        ({ AUTH_ISSUER: issuer, G7_API_URL: 'https://security.example.test/seguridad/v1',
+          AUTH_JWKS_URL: `${issuer}/.well-known/jwks.json`, G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key' })[key] ??
         fallback,
+      getOrThrow: (key: string) => ({ G7_API_URL: 'https://security.example.test/seguridad/v1' })[key],
     } as unknown as ConfigService;
     guard = new AuthGuard(config);
   });
@@ -57,6 +59,8 @@ describe('AuthGuard', () => {
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(request.user).toEqual({ sub: subject });
+    const [, init] = jest.mocked(global.fetch).mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
   });
 
   it('rejects expired tokens and tokens with a non-access type', async () => {

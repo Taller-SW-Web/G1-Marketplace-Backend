@@ -76,7 +76,8 @@ test('subscription-key configuration remains external and contains no key value'
   assert.match(docs, /`web-frontend-g1`[\s\S]*`APIM_SUBSCRIPTION_KEY`/u);
   assert.match(docs, /`ci-qa-smoke`[\s\S]*`APIM_QA_SUBSCRIPTION_KEY`/u);
   assert.match(docs, /`demo-team`[\s\S]*outside Git/u);
-  assert.match(runbook, /-H "api-key: \$KEY"/u);
+  assert.match(runbook, /header de suscripción confirmado es `api-key`/u);
+  assert.match(qaSmoke, /'api-key': subscriptionKey/u);
   assert.doesNotMatch(docs + runbook, /Ocp-Apim-Subscription-Key/u);
   assert.match(docs, /key \*\*values\*\* only in the approved secret\s+store/u);
   assert.match(docs, /Values remain only in their approved secret\s+stores/u);

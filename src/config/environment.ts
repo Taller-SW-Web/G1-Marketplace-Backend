@@ -1,4 +1,5 @@
 import { G5_FIXTURE_ENV, parseG5CheckoutFixture } from './checkout-g5-fixture';
+import { isG7TokenPath, isValidG7ApimSubscriptionKey } from '../auth/g7-apim';
 
 export function validateEnvironment(config: Record<string, unknown>): Record<string, unknown> {
   for (const flag of [
@@ -98,6 +99,12 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     if (String(config[name]) === 'true' && authEnabled !== 'true') throw new Error(`${name} requires AUTH_ENABLED=true`);
   }
   if (!['true', 'false'].includes(authEnabled)) throw new Error('AUTH_ENABLED must be true or false');
+  const usesG7ClientCredentials = config.PRODUCTOS_AUTH_MODE === 'client-credentials'
+    || config.WISHLIST_COMMERCE_AUTH_MODE === 'client-credentials';
+  if ((authEnabled === 'true' || usesG7ClientCredentials)
+    && !isValidG7ApimSubscriptionKey(config.G7_APIM_SUBSCRIPTION_KEY)) {
+    throw new Error('G7_APIM_SUBSCRIPTION_KEY is required for G7 requests');
+  }
   if (String(config.G7_INTROSPECTION_ENABLED) === 'true') {
     if (typeof config.G7_SERVICE_CLIENT_ID !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(config.G7_SERVICE_CLIENT_ID)) {
       throw new Error('G7_SERVICE_CLIENT_ID is required for introspection');
@@ -219,7 +226,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     try { g7TokenUrl = new URL(String(config.G7_TOKEN_URL ?? '')); }
     catch { throw new Error('G7_TOKEN_URL is required for G6 read-only checkout'); }
     if (g7TokenUrl.protocol !== 'https:' || g7TokenUrl.username || g7TokenUrl.password ||
-        g7TokenUrl.pathname !== '/api/v1/auth/token' || g7TokenUrl.search || g7TokenUrl.hash) {
+        !isG7TokenPath(g7TokenUrl.pathname) || g7TokenUrl.search || g7TokenUrl.hash) {
       throw new Error('G7_TOKEN_URL must target the G7 token endpoint over HTTPS');
     }
     if (String(config.PRODUCTOS_AUTH_MODE ?? '') !== 'client-credentials' ||
@@ -297,7 +304,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     const localTokenIssuer = nodeEnv !== 'production' && g7TokenUrl.protocol === 'http:' &&
       ['localhost', '127.0.0.1'].includes(g7TokenUrl.hostname);
     if ((g7TokenUrl.protocol !== 'https:' && !localTokenIssuer) || g7TokenUrl.username || g7TokenUrl.password ||
-        g7TokenUrl.pathname !== '/api/v1/auth/token' || g7TokenUrl.search || g7TokenUrl.hash) {
+        !isG7TokenPath(g7TokenUrl.pathname) || g7TokenUrl.search || g7TokenUrl.hash) {
       throw new Error('G7_TOKEN_URL must target the G7 token endpoint over HTTPS');
     }
     if (String(config.WISHLIST_COMMERCE_AUTH_MODE ?? 'client-credentials') !== 'client-credentials' ||
@@ -372,7 +379,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     try { tokenUrl = new URL(String(config.G7_TOKEN_URL ?? '')); }
     catch { throw new Error('G7_TOKEN_URL is required for G6 reorder'); }
     if (tokenUrl.protocol !== 'https:' || tokenUrl.username || tokenUrl.password ||
-        tokenUrl.pathname !== '/api/v1/auth/token' || tokenUrl.search || tokenUrl.hash) {
+        !isG7TokenPath(tokenUrl.pathname) || tokenUrl.search || tokenUrl.hash) {
       throw new Error('G7_TOKEN_URL must target G7 client-credentials over HTTPS');
     }
     const reorderG6Timeout = Number(config.PRODUCTOS_TIMEOUT_MS ?? 3000);

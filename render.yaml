@@ -32,6 +32,10 @@ services:
         sync: false
       - key: G7_API_URL
         sync: false
+      - key: G7_TOKEN_URL
+        sync: false
+      - key: G7_APIM_SUBSCRIPTION_KEY
+        sync: false
       - key: G7_SERVICE_CLIENT_ID
         sync: false
       - key: G7_SERVICE_CLIENT_SECRET

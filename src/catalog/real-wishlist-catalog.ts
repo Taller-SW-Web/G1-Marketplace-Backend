@@ -27,7 +27,8 @@ export class RealWishlistCatalog extends WishlistCatalog {
   constructor(private readonly config: ConfigService) { super(); }
 
   private environment(authMode: string): CatalogEnvironment {
-    const keys = ['NODE_ENV', 'PRODUCTOS_SERVICE_TOKEN', 'G7_TOKEN_URL', 'PRODUCTOS_CLIENT_SECRET'] as const;
+    const keys = ['NODE_ENV', 'PRODUCTOS_SERVICE_TOKEN', 'G7_TOKEN_URL', 'G7_APIM_SUBSCRIPTION_KEY',
+      'PRODUCTOS_CLIENT_SECRET'] as const;
     return Object.fromEntries([
       ['PRODUCTOS_AUTH_MODE', authMode],
       ...keys.map(key => [key, this.config.get<string>(key)]),

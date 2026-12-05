@@ -27,6 +27,7 @@ describe('Environment boundaries', () => {
     const realReorder = {
       ...base, NODE_ENV: 'development', USE_MOCKS: 'false', AUTH_ENABLED: 'true',
       G7_API_URL: 'https://g7.example.test/api/v1', G1_WEB_ORIGIN: 'https://g1.example.test',
+      G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
       AUTH_SESSION_KEY: Buffer.alloc(32, 7).toString('base64'),
       ORDERS_SOURCE: 'real', G5_SALES_INTEGRATION_APPROVED: 'true', VENTAS_BASE_URL: 'https://g5.example.test',
       REORDER_ENABLED: 'true', REORDER_SOURCE: 'g6', REORDER_G6_INTEGRATION_APPROVED: 'true',
@@ -49,6 +50,7 @@ describe('Environment boundaries', () => {
     const approved = {
       ...base, NODE_ENV: 'development', USE_MOCKS: 'false', AUTH_ENABLED: 'true',
       G7_API_URL: 'https://g7.example.test/api/v1', G1_WEB_ORIGIN: 'https://g1.example.test',
+      G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
       AUTH_SESSION_KEY: Buffer.alloc(32, 7).toString('base64'),
       ORDERS_SOURCE: 'real', G5_SALES_INTEGRATION_APPROVED: 'true', VENTAS_BASE_URL: 'https://g5.example.test',
       ORDERS_TRACKING_SOURCE: 'g2', G2_TRACKING_INTEGRATION_APPROVED: 'true',
@@ -71,7 +73,8 @@ describe('Environment boundaries', () => {
       NODE_ENV: 'production',
       USE_MOCKS: 'false',
       AUTH_ENABLED: 'true',
-      G7_API_URL: 'https://g7-auth-service.onrender.com/api/v1',
+      G7_API_URL: 'https://g7-seguridad-apim.azure-api.net/seguridad/v1',
+      G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
       G1_WEB_ORIGIN: 'https://g1-marketplace-frontend.vercel.app',
       AUTH_SESSION_KEY: `${'s'.repeat(43)}=`,
       CHECKOUT_ADDRESS_SOURCE: 'g7',
@@ -86,7 +89,7 @@ describe('Environment boundaries', () => {
       CHECKOUT_G6_PRODUCT_ID: '32a4172c-81b2-b643-1d0f-ae66f627f2ef',
       PRODUCTOS_AUTH_MODE: 'client-credentials',
       PRODUCTOS_BASE_URL: 'https://apim-g6-productos-chile.azure-api.net',
-      G7_TOKEN_URL: 'https://g7-auth-service.onrender.com/api/v1/auth/token',
+      G7_TOKEN_URL: 'https://g7-seguridad-apim.azure-api.net/seguridad/v1/auth/token',
       PRODUCTOS_CLIENT_SECRET: 'p'.repeat(43),
       PRODUCTOS_TIMEOUT_MS: '15000',
       PRODUCTOS_PRICE_INTEGRATION_APPROVED: 'true',
@@ -107,7 +110,8 @@ describe('Environment boundaries', () => {
     const approved = {
       ...base,
       NODE_ENV: 'production', USE_MOCKS: 'false', AUTH_ENABLED: 'true',
-      G7_API_URL: 'https://g7-auth-service.onrender.com/api/v1',
+      G7_API_URL: 'https://g7-seguridad-apim.azure-api.net/seguridad/v1',
+      G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
       G1_WEB_ORIGIN: 'https://g1-marketplace-frontend.vercel.app', AUTH_SESSION_KEY: `${'s'.repeat(43)}=`,
       CHECKOUT_ADDRESS_SOURCE: 'g7', CHECKOUT_SALES_SOURCE: 'g5', G5_SALES_INTEGRATION_APPROVED: 'true',
       G7_SERVICE_CLIENT_ID: 'modulo-marketplace', G7_SERVICE_CLIENT_SECRET: 'g'.repeat(43),
@@ -120,7 +124,7 @@ describe('Environment boundaries', () => {
       CHECKOUT_G6_SKU: 'ADI-ENT22-AZU-M', CHECKOUT_G6_PRODUCT_ID: '32a4172c-81b2-b643-1d0f-ae66f627f2ef',
       CHECKOUT_G6_CONTRACT_VERSION: '0.7.0-rc.3', CHECKOUT_G6_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
       PRODUCTOS_AUTH_MODE: 'client-credentials', PRODUCTOS_BASE_URL: 'https://g6.example',
-      G7_TOKEN_URL: 'https://g7-auth-service.onrender.com/api/v1/auth/token', PRODUCTOS_CLIENT_SECRET: 'p'.repeat(43),
+      G7_TOKEN_URL: 'https://g7-seguridad-apim.azure-api.net/seguridad/v1/auth/token', PRODUCTOS_CLIENT_SECRET: 'p'.repeat(43),
       PRODUCTOS_TIMEOUT_MS: '5000', PRODUCTOS_COMMERCE_CONTRACT_VERSION: '0.7.0-rc.3',
       PRODUCTOS_COMMERCE_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
       CATALOG_INTEGRATION_APPROVED: 'true', PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED: 'true',
@@ -249,10 +253,15 @@ describe('Environment boundaries', () => {
     expect(validateTestDatabase({ TEST_DATABASE_URL: url, DATABASE_URL: base.DATABASE_URL })).toBe(url);
   });
   const g7 = { ...base, AUTH_ENABLED: 'true', G7_API_URL: 'https://g7.example/api/v1',
-    G1_WEB_ORIGIN: 'https://g1.example', AUTH_SESSION_KEY: Buffer.alloc(32, 1).toString('base64') };
+    G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key', G1_WEB_ORIGIN: 'https://g1.example',
+    AUTH_SESSION_KEY: Buffer.alloc(32, 1).toString('base64') };
   it('derives G7 issuer and JWKS without inheriting the local mock issuer', () => {
     expect(validateEnvironment(g7)).toMatchObject({ AUTH_ENABLED: 'true',
       AUTH_ISSUER: 'https://g7.example/api/v1/auth', AUTH_JWKS_URL: 'https://g7.example/api/v1/auth/.well-known/jwks.json' });
+    expect(validateEnvironment({ ...g7, G7_API_URL: 'https://g7-seguridad-apim.azure-api.net/seguridad/v1' }))
+      .toMatchObject({ AUTH_ISSUER: 'https://g7-seguridad-apim.azure-api.net/seguridad/v1/auth',
+        AUTH_JWKS_URL: 'https://g7-seguridad-apim.azure-api.net/seguridad/v1/auth/.well-known/jwks.json' });
+    expect(() => validateEnvironment({ ...g7, G7_APIM_SUBSCRIPTION_KEY: '' })).toThrow(/G7_APIM_SUBSCRIPTION_KEY/u);
   });
   it('requires a private encryption key and explicit web origin for sessions', () => {
     expect(() => validateEnvironment({ ...g7, AUTH_SESSION_KEY: '' })).toThrow();
@@ -307,6 +316,7 @@ describe('Environment boundaries', () => {
       CHECKOUT_G6_CONTRACT_BLOB: 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a',
       PRODUCTOS_BASE_URL: 'https://g6.example.test',
       G7_TOKEN_URL: 'https://g7.example.test/api/v1/auth/token',
+      G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
       PRODUCTOS_CLIENT_SECRET: 'synthetic-only-secret-value-long-enough-for-validation',
       WISHLIST_COMMERCE_AUTH_MODE: 'client-credentials',
     };

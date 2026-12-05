@@ -17,7 +17,7 @@ describe.each(['public-read-only', 'service-token', 'client-credentials'])('cata
   let issuer: Server, upstream: Server, issuerUrl: string, catalogUrl: string;
   let rejectIssuer = false, rejectCatalog = false, wrongAudience = false;
   const issuedToken = catalogTestJwt();
-  let tokens: Array<{ method?: string; form: URLSearchParams; auth?: string; cookie?: string }>;
+  let tokens: Array<{ method?: string; form: URLSearchParams; auth?: string; cookie?: string; apimKey?: string }>;
   let reads: Array<{ method?: string; path?: string; auth?: string; cookie?: string }>;
   const product = { product_id: 'a0000000-0000-4000-8000-000000000001', name: 'Polo real', slug: 'polo-real',
     categoria_id: 'cat', marca_id: 'brand', marca: { marca_id: 'brand', name: 'Marca' },
@@ -34,7 +34,8 @@ describe.each(['public-read-only', 'service-token', 'client-credentials'])('cata
       req.on('end', () => {
         const form = new URLSearchParams(Buffer.concat(chunks).toString());
         tokens.push({ method: req.method, form,
-          auth: req.headers.authorization, cookie: req.headers.cookie });
+          auth: req.headers.authorization, cookie: req.headers.cookie,
+          apimKey: req.headers['ocp-apim-subscription-key'] as string | undefined });
         const status = rejectIssuer ? 401 : form.has('scope') || form.has('aud') || form.has('audience') ? 400 : 200;
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(status !== 200 ? { detail: 'synthetic-private-issuer-error' }
@@ -60,6 +61,7 @@ describe.each(['public-read-only', 'service-token', 'client-credentials'])('cata
     const env = { NODE_ENV: 'test', CATALOG_SOURCE: 'real', BFF_MODE: 'real', CATALOG_INTEGRATION_APPROVED: 'true',
       PRODUCTOS_AUTH_MODE: authMode, PRODUCTOS_BASE_URL: catalogUrl,
       G7_TOKEN_URL: issuerUrl + '/api/v1/auth/token', PRODUCTOS_CLIENT_SECRET: 'synthetic-http-client-secret',
+      G7_APIM_SUBSCRIPTION_KEY: 'synthetic-http-apim-key',
       PRODUCTOS_SERVICE_TOKEN: 'synthetic-static-http-token', PRODUCTOS_CONTRACT_VERSION: CONTRACT_VERSION,
       PRODUCTOS_CONTRACT_SHA: CONTRACT_SHA, PRODUCTOS_MEDIA_HOSTS: 'images.example' };
     Object.assign(process.env, env);
@@ -95,6 +97,7 @@ describe.each(['public-read-only', 'service-token', 'client-credentials'])('cata
     }
     for (const token of tokens) {
       expect(token.method).toBe('POST'); expect(token.auth).toBeUndefined(); expect(token.cookie).toBeUndefined();
+      expect(token.apimKey).toBe('synthetic-http-apim-key');
       expect(Object.fromEntries(token.form)).toEqual({ grant_type: 'client_credentials', client_id: 'modulo-marketplace',
         client_secret: 'synthetic-http-client-secret' });
     }

@@ -1,5 +1,6 @@
 import { CatalogError } from './errors';
 import type { CatalogFetch } from './types';
+import { g7ApimSubscriptionHeaders } from '../auth/g7-apim';
 
 export const SERVICE_CLIENT_ID = 'modulo-marketplace';
 export const SERVICE_SCOPE = 'catalogo:leer';
@@ -25,6 +26,7 @@ interface TokenResponse {
 export interface ClientCredentialsTokenOptions {
   tokenUrl: URL;
   clientSecret: string;
+  apimSubscriptionKey: string;
   timeoutMs: number;
   fetchImpl: CatalogFetch;
   /** Explicit operation scopes. Including catalogo:leer also requires api-productos audience validation. */
@@ -119,6 +121,7 @@ export function createClientCredentialsTokenProvider(options: ClientCredentialsT
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/x-www-form-urlencoded',
+          ...g7ApimSubscriptionHeaders(options.apimSubscriptionKey),
         },
         body: body.toString(),
         redirect: 'error',

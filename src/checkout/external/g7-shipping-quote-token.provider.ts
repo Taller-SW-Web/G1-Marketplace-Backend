@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ProviderError } from './provider-error';
+import { g7ApimSubscriptionHeaders, isG7ApiBasePath } from '../../auth/g7-apim';
 
 const REQUIRED_SCOPE = 'cotizaciones:calcular';
 const REQUIRED_AUDIENCE = 'api-despacho';
@@ -57,13 +58,14 @@ export class G7ShippingQuoteTokenProvider {
     const clientId = this.config.get<string>('G7_SERVICE_CLIENT_ID');
     const clientSecret = this.config.get<string>('G7_SERVICE_CLIENT_SECRET');
     const apiUrl = this.config.get<string>('G7_API_URL');
+    const apimKey = this.config.get<string>('G7_APIM_SUBSCRIPTION_KEY');
     const timeoutMs = this.config.get<number>('G7_SERVICE_TOKEN_TIMEOUT_MS', 15_000);
     let tokenUrl: URL;
     try {
       const base = new URL(apiUrl ?? '');
       const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
       if ((base.protocol !== 'https:' && !(this.config.get<string>('NODE_ENV') !== 'production' && loopback && base.protocol === 'http:')) ||
-          base.username || base.password || base.search || base.hash || base.pathname.replace(/\/$/u, '') !== '/api/v1' ||
+          base.username || base.password || base.search || base.hash || !isG7ApiBasePath(base.pathname) ||
           !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60_000 ||
           !clientId || !/^[A-Za-z0-9._-]{1,100}$/u.test(clientId) ||
           !clientSecret || clientSecret.length < 32 || clientSecret.length > 1024 || /[\r\n\0]/u.test(clientSecret)) throw new Error();
@@ -76,7 +78,8 @@ export class G7ShippingQuoteTokenProvider {
     try {
       response = await fetch(tokenUrl, {
         method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+        headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded',
+          ...g7ApimSubscriptionHeaders(apimKey) },
         // G7 resolves audience/scopes from the existing client grant. Do not request additional scopes here.
         body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }).toString(),
         redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),

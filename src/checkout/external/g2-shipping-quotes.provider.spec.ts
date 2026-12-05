@@ -15,7 +15,8 @@ describe('G2ShippingQuotesProvider (synthetic HTTP contract)', () => {
     G2_SHIPPING_QUOTES_INTEGRATION_APPROVED: 'true',
     G2_DISPATCH_API_URL: 'https://g2.example.test/api/v1',
     G2_SHIPPING_QUOTES_TIMEOUT_MS: 1000,
-    G7_API_URL: 'https://g7.example.test/api/v1',
+    G7_API_URL: 'https://g7-seguridad-apim.azure-api.net/seguridad/v1',
+    G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
     G7_SERVICE_CLIENT_ID: 'modulo-marketplace',
     G7_SERVICE_CLIENT_SECRET: 'synthetic-secret-'.repeat(3),
     G7_SERVICE_TOKEN_TIMEOUT_MS: 1000,
@@ -65,7 +66,8 @@ describe('G2ShippingQuotesProvider (synthetic HTTP contract)', () => {
       estimatedDeliveryDate: '2026-12-03',
     });
     expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(fetchSpy.mock.calls[0][0].toString()).toBe('https://g7.example.test/api/v1/auth/token');
+    expect(fetchSpy.mock.calls[0][0].toString()).toBe('https://g7-seguridad-apim.azure-api.net/seguridad/v1/auth/token');
+    expect(new Headers(fetchSpy.mock.calls[0][1].headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
     expect(fetchSpy.mock.calls[0][1].body).toContain('client_id=modulo-marketplace');
     expect(fetchSpy.mock.calls[0][1].body).not.toContain('scope=');
     expect(fetchSpy.mock.calls[1][0].toString()).toBe('https://g2.example.test/api/v1/cotizaciones');
