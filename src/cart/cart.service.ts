@@ -122,7 +122,9 @@ export class CartService {
       cart = await tx.cart.create({
         data: {
           customerId: customerId ?? null,
-          anonymousSessionHash: sessionHash ?? null,
+          // Authenticated requests may still carry the anonymous cart cookie.
+          // A cart must have exactly one owner, as enforced by carts_owner_required_chk.
+          anonymousSessionHash: customerId ? null : sessionHash ?? null,
           state: CartState.ACTIVE,
           currency: 'PEN',
           version: 1,
