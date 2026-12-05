@@ -1,13 +1,15 @@
 import {
   HttpException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { CheckoutOperationState, Prisma } from '@prisma/client';
+import type { CheckoutOperation } from '@prisma/client';
 import { createHash } from 'node:crypto';
-import { C001QaService } from '../notifications/c001-qa.service';
+import { C001EmailService } from '../notifications/c001-email.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CheckoutContactDto } from './dto/contact.dto';
 import { CreateDeliveryAddressDto } from './dto/delivery-address.dto';
@@ -17,6 +19,7 @@ import {
   CheckoutOperationStatusView,
   CheckoutQuote,
   DeliveryAddress,
+  G2ShippingQuoteSnapshot,
   QuoteLine,
   Money,
   SalesOrder,
@@ -75,6 +78,9 @@ interface PreparedContext {
     subtotal: Money;
     discount: Money;
     shipping: CheckoutQuote['shipping'];
+    shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+    g2ShippingQuote?: G2ShippingQuoteSnapshot;
+    shippingConfirmationRequired?: boolean;
     selectedBenefit?: CheckoutQuote['selectedBenefit'];
     revalidationSource?: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   };
@@ -84,12 +90,13 @@ interface PreparedContext {
 @Injectable()
 export class CheckoutService {
   private readonly customerContextLocks = new Map<string, Promise<void>>();
+  private readonly logger = new Logger(CheckoutService.name);
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly gateway: MarketplaceGateway,
     private readonly quotes: QuotesService,
-    @Optional() private readonly c001Qa?: C001QaService,
+    @Optional() private readonly c001Email?: C001EmailService,
   ) {}
 
   async listAddresses(customerId: string, accessToken: string): Promise<DeliveryAddress[]> {
@@ -371,7 +378,13 @@ export class CheckoutService {
 
   async createOrder(
     customerId: string,
-    input: { checkoutOperationId: string; contact: CheckoutContactDto; paymentMethod?: string; deliveryRecipient?: string },
+    input: {
+      checkoutOperationId: string;
+      contact: CheckoutContactDto;
+      paymentMethod?: string;
+      deliveryRecipient?: string;
+      shippingQuoteConfirmedAt?: string;
+    },
     idempotencyKey: string | undefined,
     sessionHash?: string,
     accessToken?: string,
@@ -389,7 +402,13 @@ export class CheckoutService {
     if (!await this.findOwnedCart(operation.cartId, customerId, sessionHash)) {
       throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
     }
-    const context = this.readPreparedContext(operation);
+    let context = this.readPreparedContext(operation);
+    if (this.gateway.usesG5Sales?.() &&
+        context?.quoteSnapshot?.shippingSource !== 'G2_REAL' &&
+        (operation.state === CheckoutOperationState.PREPARED ||
+          (operation.state === CheckoutOperationState.SUBMITTED && !operation.externalOrderId))) {
+      this.fail(409, 'SHIPPING_RATE_NOT_AUTHORIZED');
+    }
     let paymentMethod = input.paymentMethod;
 
     if (this.gateway.usesG5Sales?.()) {
@@ -448,26 +467,113 @@ export class CheckoutService {
       }
     }
 
+    if (operation.state === CheckoutOperationState.PREPARED && this.gateway.usesRealG2ShippingQuotes?.()) {
+      const previousQuote = context?.quoteSnapshot?.g2ShippingQuote;
+      if (!context || !previousQuote || !accessToken) this.fail(409, 'SHIPPING_QUOTE_CONTEXT_UNAVAILABLE');
+      let nextShippingQuote: G2ShippingQuoteSnapshot;
+      try {
+        nextShippingQuote = await this.gateway.requoteG2Shipping({
+          customerId,
+          customerAccessToken: accessToken,
+          addressId: context.addressId,
+          lines: context.lines,
+          previousQuote,
+        });
+      } catch (error) {
+        this.throwProviderError(error, 'SHIPPING_RATE_UNAVAILABLE');
+      }
+      const previousShipping = context.quoteSnapshot!.shipping;
+      const changed = Math.round(previousShipping.amount * 100) !== Math.round(nextShippingQuote.amount * 100);
+      const confirmationRequired = context.quoteSnapshot!.shippingConfirmationRequired === true;
+      const confirmedCurrentQuote = input.shippingQuoteConfirmedAt === previousQuote.quotedAt;
+      if (!changed && confirmationRequired && !confirmedCurrentQuote) {
+        this.logShippingPriceConflict('confirmation_pending_same_amount', {
+          operationState: operation.state,
+          preparedShippingAmount: previousShipping.amount,
+          requotedShippingAmount: nextShippingQuote.amount,
+          confirmationRequired,
+          confirmationTimestampProvided: Boolean(input.shippingQuoteConfirmedAt),
+          confirmationTimestampMatched: confirmedCurrentQuote,
+        });
+        this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context, previousShipping.amount));
+      }
+      const shipping = {
+        amount: nextShippingQuote.amount,
+        currency: nextShippingQuote.currency,
+        estimatedDays: nextShippingQuote.estimatedDays,
+      };
+      const nextContext: PreparedContext = {
+        ...context,
+        total: {
+          amount: Math.round((context.quoteSnapshot!.subtotal.amount - context.quoteSnapshot!.discount.amount + shipping.amount) * 100) / 100,
+          currency: 'PEN',
+        },
+        quoteSnapshot: {
+          ...context.quoteSnapshot!, shipping, shippingSource: 'G2_REAL', g2ShippingQuote: nextShippingQuote,
+          ...(changed ? { shippingConfirmationRequired: true } : confirmationRequired ? { shippingConfirmationRequired: false } : {}),
+        },
+      };
+      const preparedTotalBeforeRequote = context.total.amount;
+      const saved = await this.prisma.checkoutOperation.updateMany({
+        where: {
+          id: operation.id,
+          customerId,
+          state: CheckoutOperationState.PREPARED,
+          preparedTotalAmount: new Prisma.Decimal(context.total.amount.toFixed(2)),
+        },
+        data: this.preparedContextData(nextContext),
+      });
+      if (!saved.count) {
+        operation = await this.prisma.checkoutOperation.findFirst({ where: { id: operation.id, customerId } });
+        if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
+        context = this.readPreparedContext(operation);
+        if (operation.state === CheckoutOperationState.PREPARED) {
+          if (!context) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+          const latestShippingAmount = context.quoteSnapshot?.shipping.amount;
+          const sameShippingAmount = latestShippingAmount !== undefined &&
+            Math.round(previousShipping.amount * 100) === Math.round(nextShippingQuote.amount * 100) &&
+            Math.round(latestShippingAmount * 100) === Math.round(nextShippingQuote.amount * 100);
+          const sameTotal = Math.round(preparedTotalBeforeRequote * 100) === Math.round(nextContext.total.amount * 100) &&
+            Math.round(context.total.amount * 100) === Math.round(nextContext.total.amount * 100);
+          const confirmationPending = context.quoteSnapshot?.shippingConfirmationRequired === true;
+          if (sameShippingAmount && sameTotal && !confirmationPending) {
+            // The latest persisted quote has the same price and total, so this race needs no confirmation.
+          } else {
+            this.logShippingPriceConflict('requote_compare_and_set_lost', {
+              operationState: operation.state,
+              previousShippingAmount: previousShipping.amount,
+              requotedShippingAmount: nextShippingQuote.amount,
+              expectedPreparedTotalAmount: preparedTotalBeforeRequote,
+              latestShippingAmount,
+              latestTotalAmount: context.total.amount,
+              sameShippingAmount,
+              sameTotal,
+              confirmationPending,
+            });
+            this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(context, previousShipping.amount));
+          }
+        }
+      } else {
+        context = nextContext;
+        operation = await this.prisma.checkoutOperation.findFirst({ where: { id: operation.id, customerId } });
+        if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
+        if (changed) {
+          this.logShippingPriceConflict('requote_amount_changed', {
+            operationState: operation.state,
+            previousShippingAmount: previousShipping.amount,
+            requotedShippingAmount: nextShippingQuote.amount,
+            preparedTotalAmount: nextContext.total.amount,
+          });
+          this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(nextContext, previousShipping.amount));
+        }
+      }
+    }
+
     if (operation.state === CheckoutOperationState.FAILED) {
       this.fail(409, operation.failureCode ?? 'ORDER_NOT_COMPLETED');
     }
     if (operation.state === CheckoutOperationState.SUCCEEDED) {
-      if (!operation.externalOrderId) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
-      try {
-        const order = await this.gateway.getOrder(operation.externalOrderId, accessToken);
-        return {
-          status: 200,
-          data: {
-            ...this.operationView(operation),
-            orderId: order.pedidoId,
-            orderState: order.estado,
-            total: order.total,
-            createdAt: order.createdAt,
-          },
-        };
-      } catch (error) {
-        this.throwProviderError(error, 'SALES_UNAVAILABLE');
-      }
+      return this.succeededOrderResult(operation, accessToken);
     }
     if (
       operation.state !== CheckoutOperationState.PREPARED &&
@@ -484,30 +590,106 @@ export class CheckoutService {
     }
 
     if (operation.state === CheckoutOperationState.PREPARED) {
+      const claimedOperationId = operation.id;
+      const confirmationEmailEncrypted = this.c001Email?.encryptRecipient(
+        operation.id,
+        customerId,
+        input.contact.email,
+      );
+      const usesRealG2ShippingQuotes = this.gateway.usesRealG2ShippingQuotes?.() === true;
+      const claimPreparedOrder = async (expectedContext?: PreparedContext): Promise<{ count: number }> => {
+        try {
+          return await this.prisma.checkoutOperation.updateMany({
+            where: {
+              id: claimedOperationId,
+              customerId,
+              state: CheckoutOperationState.PREPARED,
+              ...(expectedContext ? {
+                preparedTotalAmount: new Prisma.Decimal(expectedContext.total.amount.toFixed(2)),
+              } : {}),
+            },
+            data: {
+              state: CheckoutOperationState.SUBMITTED,
+              requestFingerprint,
+              orderIdempotencyKey: idempotencyKey,
+              ...(confirmationEmailEncrypted ? { confirmationEmailEncrypted } : {}),
+            },
+          });
+        } catch (error) {
+          if (this.isUniqueConstraintError(error)) this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
+          throw error;
+        }
+      };
       let claimed: { count: number };
-      try {
-        claimed = await this.prisma.checkoutOperation.updateMany({
-          where: {
-            id: operation.id,
-            customerId,
-            state: CheckoutOperationState.PREPARED,
-          },
-          data: {
-            state: CheckoutOperationState.SUBMITTED,
-            requestFingerprint,
-            orderIdempotencyKey: idempotencyKey,
-          },
-        });
-      } catch (error) {
-        if (this.isUniqueConstraintError(error)) this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
-        throw error;
-      }
+      let retriedClaim = false;
+      claimed = await claimPreparedOrder(usesRealG2ShippingQuotes ? context! : undefined);
       operation = await this.prisma.checkoutOperation.findFirst({
         where: { id: operation.id, customerId },
       });
       if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
+      if (operation.state === CheckoutOperationState.PREPARED && usesRealG2ShippingQuotes) {
+        const latestContext = this.readPreparedContext(operation);
+        if (!latestContext) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+        const expectedShippingAmount = context?.quoteSnapshot?.shipping.amount;
+        const persistedShippingAmount = latestContext.quoteSnapshot?.shipping.amount;
+        const sameShippingAmount = expectedShippingAmount !== undefined && persistedShippingAmount !== undefined &&
+          Math.round(expectedShippingAmount * 100) === Math.round(persistedShippingAmount * 100);
+        const sameTotal = context !== null &&
+          Math.round(context.total.amount * 100) === Math.round(latestContext.total.amount * 100);
+        const confirmationPending = latestContext.quoteSnapshot?.shippingConfirmationRequired === true;
+        if (sameShippingAmount && sameTotal && !confirmationPending) {
+          // Retry once against the latest persisted total; do not proceed if this claim also loses.
+          context = latestContext;
+          retriedClaim = true;
+          claimed = await claimPreparedOrder(latestContext);
+          operation = await this.prisma.checkoutOperation.findFirst({
+            where: { id: operation.id, customerId },
+          });
+          if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
+          if (operation.state === CheckoutOperationState.PREPARED) {
+            const unresolvedContext = this.readPreparedContext(operation);
+            if (!unresolvedContext) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+            this.logShippingPriceConflict('order_claim_compare_and_set_lost', {
+              operationState: operation.state,
+              claimAttempts: 2,
+              expectedPreparedTotalAmount: context.total.amount,
+              persistedPreparedTotalAmount: unresolvedContext.total.amount,
+              expectedShippingAmount: context.quoteSnapshot?.shipping.amount,
+              persistedShippingAmount: unresolvedContext.quoteSnapshot?.shipping.amount,
+              confirmationPending: unresolvedContext.quoteSnapshot?.shippingConfirmationRequired === true,
+            });
+            this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(unresolvedContext));
+          }
+        } else {
+          this.logShippingPriceConflict('order_claim_compare_and_set_lost', {
+            operationState: operation.state,
+            claimAttempts: 1,
+            expectedPreparedTotalAmount: context?.total.amount,
+            persistedPreparedTotalAmount: latestContext.total.amount,
+            expectedShippingAmount,
+            persistedShippingAmount,
+            sameShippingAmount,
+            sameTotal,
+            confirmationPending,
+          });
+          this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(latestContext));
+        }
+      }
+      if (operation.state === CheckoutOperationState.SUCCEEDED) {
+        return this.succeededOrderResult(operation, accessToken);
+      }
       if (!claimed.count && operation.requestFingerprint !== requestFingerprint) {
         this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
+      }
+      if (operation.state === CheckoutOperationState.FAILED) {
+        this.fail(409, operation.failureCode ?? 'ORDER_NOT_COMPLETED');
+      }
+      if (retriedClaim && !claimed.count &&
+          operation.state === CheckoutOperationState.SUBMITTED && !operation.externalOrderId) {
+        this.fail(409, 'ORDER_CREATION_PENDING');
+      }
+      if (operation.state !== CheckoutOperationState.SUBMITTED) {
+        this.fail(409, 'OPERATION_NOT_PREPARED');
       }
     }
 
@@ -645,16 +827,17 @@ export class CheckoutService {
 
     if (order.estado === 'PAGADO') {
       const completedAt = this.completionTime(operation.createdAt);
-      const qaCompletion = this.gateway.usesG5Sales?.() && accessToken && this.c001Qa?.isEnabledFor(operation.id)
-        ? await this.c001Qa.completePaidOperation(operation, order, completedAt)
+      const emailCompletion = this.gateway.usesG5Sales?.() && accessToken && this.c001Email?.isEnabledFor(operation)
+        ? await this.c001Email.completePaidOperation(operation, order, completedAt)
         : null;
-      const updated = qaCompletion ?? await this.prisma.checkoutOperation.update({
+      const updated = emailCompletion ?? await this.prisma.checkoutOperation.update({
         where: { id: operation.id },
         data: {
           state: CheckoutOperationState.SUCCEEDED,
           externalOrderId: order.pedidoId,
           failureCode: null,
           completedAt,
+          confirmationEmailEncrypted: null,
         },
       });
       return {
@@ -676,6 +859,7 @@ export class CheckoutService {
           externalOrderId: null,
           failureCode: order.failureCode ?? 'PAGO_NO_COMPLETADO',
           completedAt: this.completionTime(operation.createdAt),
+          confirmationEmailEncrypted: null,
         },
       });
       return {
@@ -770,6 +954,8 @@ export class CheckoutService {
         subtotal: quote.subtotal,
         discount: quote.discount,
         shipping: quote.shipping,
+        ...(quote.sources?.shipping ? { shippingSource: quote.sources.shipping } : {}),
+        ...(quote.g2ShippingQuote ? { g2ShippingQuote: quote.g2ShippingQuote } : {}),
         ...(quote.selectedBenefit ? { selectedBenefit: quote.selectedBenefit } : {}),
       },
     };
@@ -895,15 +1081,42 @@ export class CheckoutService {
     const selectedBenefit = snapshot.selectedBenefit;
     if (selectedBenefit !== undefined && selectedBenefit !== null &&
         (typeof selectedBenefit !== 'object' || Array.isArray(selectedBenefit) ||
-          !('type' in selectedBenefit) || selectedBenefit.type !== 'COUPON' ||
-          !('id' in selectedBenefit) || typeof selectedBenefit.id !== 'string' ||
+          !('type' in selectedBenefit) || !['COUPON', 'PROMOTION'].includes(String(selectedBenefit.type)) ||
+          !('id' in selectedBenefit) || typeof selectedBenefit.id !== 'string' || !selectedBenefit.id.trim() ||
           !('discount' in selectedBenefit) || !money(selectedBenefit.discount))) return {};
     if (selectedBenefit && 'code' in selectedBenefit && typeof selectedBenefit.code !== 'string') return {};
+    const g2Quote = snapshot.g2ShippingQuote;
+    if (g2Quote !== undefined && (
+      typeof g2Quote !== 'object' || g2Quote === null || Array.isArray(g2Quote) ||
+      !('destination' in g2Quote) || typeof g2Quote.destination !== 'object' || g2Quote.destination === null ||
+      Array.isArray(g2Quote.destination) || !('street' in g2Quote.destination) ||
+      typeof g2Quote.destination.street !== 'string' || !g2Quote.destination.street.trim() ||
+      !('district' in g2Quote.destination) || typeof g2Quote.destination.district !== 'string' || !g2Quote.destination.district.trim() ||
+      !('lines' in g2Quote) || !Array.isArray(g2Quote.lines) || g2Quote.lines.length === 0 ||
+      !g2Quote.lines.every((line) => typeof line === 'object' && line !== null && !Array.isArray(line) &&
+        'sku' in line && typeof line.sku === 'string' && line.sku.trim() &&
+        'quantity' in line && typeof line.quantity === 'number' && Number.isInteger(line.quantity) && line.quantity > 0) ||
+      !('amount' in g2Quote) || typeof g2Quote.amount !== 'number' || !Number.isFinite(g2Quote.amount) || g2Quote.amount < 0 ||
+      !('currency' in g2Quote) || g2Quote.currency !== 'PEN' ||
+      !('estimatedDays' in g2Quote) || typeof g2Quote.estimatedDays !== 'number' ||
+      !Number.isFinite(g2Quote.estimatedDays) || g2Quote.estimatedDays < 0 ||
+      !('quotedAt' in g2Quote) || typeof g2Quote.quotedAt !== 'string' || !Number.isFinite(Date.parse(g2Quote.quotedAt)) ||
+      ('zoneName' in g2Quote && typeof g2Quote.zoneName !== 'string') ||
+      ('estimatedDeliveryDate' in g2Quote && typeof g2Quote.estimatedDeliveryDate !== 'string')
+    )) return {};
+    if (snapshot.shippingConfirmationRequired !== undefined && typeof snapshot.shippingConfirmationRequired !== 'boolean') return {};
     return {
       quoteSnapshot: {
         subtotal: snapshot.subtotal,
         discount: snapshot.discount,
         shipping: shipping as CheckoutQuote['shipping'],
+        ...(snapshot.shippingSource === 'G2_REAL' || snapshot.shippingSource === 'G5_FIXTURE' ||
+          snapshot.shippingSource === 'MOCK' || snapshot.shippingSource === 'NOT_QUOTED'
+          ? { shippingSource: snapshot.shippingSource }
+          : {}),
+        ...(g2Quote !== undefined ? { g2ShippingQuote: g2Quote as unknown as G2ShippingQuoteSnapshot } : {}),
+        ...(snapshot.shippingConfirmationRequired !== undefined
+          ? { shippingConfirmationRequired: snapshot.shippingConfirmationRequired } : {}),
         ...(selectedBenefit ? { selectedBenefit: selectedBenefit as CheckoutQuote['selectedBenefit'] } : {}),
         ...(snapshot.revalidationSource === 'G6_REAL' || snapshot.revalidationSource === 'G5_FIXTURE' || snapshot.revalidationSource === 'MOCK'
           ? { revalidationSource: snapshot.revalidationSource }
@@ -933,7 +1146,8 @@ export class CheckoutService {
       (!hasCatalogSnapshot || itemSubtotalCents === Math.round(snapshot.subtotal.amount * 100)) &&
       Math.round(context.total.amount * 100) === expectedTotalCents &&
       context.total.currency === snapshot.subtotal.currency && snapshot.subtotal.currency === snapshot.shipping.currency &&
-      (snapshot.discount.amount === 0 || (snapshot.selectedBenefit?.code?.trim() &&
+      (snapshot.discount.amount === 0 || (snapshot.selectedBenefit &&
+        (snapshot.selectedBenefit.type === 'COUPON' ? snapshot.selectedBenefit.code?.trim() : snapshot.selectedBenefit.id.trim()) &&
         snapshot.selectedBenefit.discount.amount === snapshot.discount.amount &&
         snapshot.selectedBenefit.discount.currency === snapshot.discount.currency)));
     if (!context || !snapshot || (!hasCatalogSnapshot && !hasContractFallback) || !financialsConsistent ||
@@ -962,6 +1176,15 @@ export class CheckoutService {
     const expiresAt = Date.parse(quote.expiresAt);
     const validMoney = (money: { amount: number; currency: string } | undefined) =>
       Boolean(money && Number.isFinite(money.amount) && money.amount >= 0 && money.currency === 'PEN');
+    const g2Quote = quote.g2ShippingQuote;
+    const validG2Snapshot = quote.sources?.shipping !== 'G2_REAL' || Boolean(g2Quote &&
+      g2Quote.currency === 'PEN' && Number.isFinite(g2Quote.amount) && g2Quote.amount >= 0 &&
+      g2Quote.amount === quote.shipping.amount && g2Quote.estimatedDays === quote.shipping.estimatedDays &&
+      typeof g2Quote.destination.street === 'string' && g2Quote.destination.street.trim() &&
+      typeof g2Quote.destination.district === 'string' && g2Quote.destination.district.trim() &&
+      Number.isFinite(Date.parse(g2Quote.quotedAt)) && Array.isArray(g2Quote.lines) &&
+      JSON.stringify(g2Quote.lines.map((line) => [line.sku, line.quantity]).sort()) ===
+        JSON.stringify(quote.lines.map((line) => [line.sku, line.quantity]).sort()));
     if (
       !quote.quoteId ||
       !Number.isFinite(expiresAt) ||
@@ -974,7 +1197,8 @@ export class CheckoutService {
       !validMoney(quote.shipping) ||
       !Number.isFinite(quote.shipping?.estimatedDays) || quote.shipping.estimatedDays < 0 ||
       !Array.isArray(quote.lines) || quote.lines.length === 0 ||
-      !quote.lines.every((line) => Boolean(line.sku?.trim()) && Number.isInteger(line.quantity) && line.quantity > 0)
+      !quote.lines.every((line) => Boolean(line.sku?.trim()) && Number.isInteger(line.quantity) && line.quantity > 0) ||
+      !validG2Snapshot
     ) {
       this.fail(503, code);
     }
@@ -1010,6 +1234,30 @@ export class CheckoutService {
     ) {
       this.fail(503, 'SALES_UNAVAILABLE');
     }
+  }
+
+  private shippingPriceChangeDetails(context: PreparedContext, previousAmount?: number): Record<string, unknown> {
+    const quote = context.quoteSnapshot?.g2ShippingQuote;
+    return {
+      ...(previousAmount === undefined ? {} : { previousShippingAmount: previousAmount }),
+      shippingQuote: {
+        amount: context.quoteSnapshot?.shipping.amount,
+        currency: context.quoteSnapshot?.shipping.currency,
+        estimatedDays: context.quoteSnapshot?.shipping.estimatedDays,
+        quotedAt: quote?.quotedAt,
+      },
+      total: context.total,
+    };
+  }
+
+  private logShippingPriceConflict(reason: string, details: Record<string, unknown>): void {
+    this.logger.warn(JSON.stringify({
+      event: 'checkout_shipping_price_conflict',
+      code: 'SHIPPING_PRICE_CHANGED',
+      status: 409,
+      reason,
+      ...details,
+    }));
   }
 
   private async invalidatePreparedOperations(customerId: string): Promise<void> {
@@ -1055,6 +1303,28 @@ export class CheckoutService {
   ): asserts value is string {
     if (!value || !(requireV4 ? IDEMPOTENCY_UUID_V4 : IDEMPOTENCY_UUID).test(value)) {
       this.fail(400, 'IDEMPOTENCY_KEY_REQUIRED');
+    }
+  }
+
+  private async succeededOrderResult(
+    operation: CheckoutOperation,
+    accessToken?: string,
+  ): Promise<ApiResult<CheckoutOperationView>> {
+    if (!operation.externalOrderId) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+    try {
+      const order = await this.gateway.getOrder(operation.externalOrderId, accessToken);
+      return {
+        status: 200,
+        data: {
+          ...this.operationView(operation),
+          orderId: order.pedidoId,
+          orderState: order.estado,
+          total: order.total,
+          createdAt: order.createdAt,
+        },
+      };
+    } catch (error) {
+      this.throwProviderError(error, 'SALES_UNAVAILABLE');
     }
   }
 
@@ -1116,6 +1386,8 @@ export class CheckoutService {
       ADDRESS_SERVICE_UNAVAILABLE: { status: 503, code: 'ADDRESS_SERVICE_UNAVAILABLE' },
       ADDRESS_TIMEOUT: { status: 503, code: 'ADDRESS_SERVICE_UNAVAILABLE' },
       NO_SHIPPING_COVERAGE: { status: 409, code: 'NO_SHIPPING_COVERAGE' },
+      SHIPPING_QUOTE_NOT_EXACT: { status: 409, code: 'SHIPPING_QUOTE_NOT_EXACT' },
+      SHIPPING_ADDRESS_CHANGED: { status: 409, code: 'SHIPPING_ADDRESS_CHANGED' },
       LINE_NOT_AVAILABLE: { status: 409, code: 'LINE_NOT_AVAILABLE' },
       QUOTE_UNAVAILABLE: { status: 503, code: 'QUOTE_UNAVAILABLE' },
       QUOTE_TIMEOUT: { status: 503, code: 'QUOTE_UNAVAILABLE' },

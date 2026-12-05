@@ -2,6 +2,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   IsEmail,
   IsIn,
+  IsISO8601,
   IsOptional,
   IsObject,
   IsString,
@@ -60,4 +61,10 @@ export class CreateOrderRequestDto {
   @MinLength(2)
   @MaxLength(120)
   deliveryRecipient?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  @IsISO8601()
+  shippingQuoteConfirmedAt?: string;
 }

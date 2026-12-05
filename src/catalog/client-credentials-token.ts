@@ -27,7 +27,7 @@ export interface ClientCredentialsTokenOptions {
   clientSecret: string;
   timeoutMs: number;
   fetchImpl: CatalogFetch;
-  /** Explicit scopes for commerce callers. Catalog uses the issuer's client grant. */
+  /** Explicit operation scopes. Including catalogo:leer also requires api-productos audience validation. */
   requestedScopes?: readonly string[];
   now?: () => number;
 }
@@ -93,8 +93,9 @@ function parseTokenResponse(value: unknown, requiredScopes: readonly string[], c
  */
 export function createClientCredentialsTokenProvider(options: ClientCredentialsTokenOptions) {
   const now = options.now ?? Date.now;
-  const catalogGrant = options.requestedScopes === undefined;
   const requiredScopes = [...(options.requestedScopes ?? [SERVICE_SCOPE])];
+  const issuerProvidesImplicitGrant = options.requestedScopes === undefined;
+  const validatesCatalogGrant = requiredScopes.includes(SERVICE_SCOPE);
   if (!requiredScopes.length || new Set(requiredScopes).size !== requiredScopes.length ||
       requiredScopes.some((scope) => !/^[a-z][a-z0-9:_-]{0,99}$/.test(scope))) {
     throw unavailable('G7_SCOPE_CONFIGURATION_INVALID');
@@ -111,8 +112,8 @@ export function createClientCredentialsTokenProvider(options: ClientCredentialsT
         client_id: SERVICE_CLIENT_ID,
         client_secret: options.clientSecret,
       });
-      // G7 derives scope and aud from the catalog client's grant, as for Sales.
-      if (!catalogGrant) body.set('scope', requiredScopes.join(' '));
+      // Implicit catalog callers use the client's registered grant; explicit operation callers request each scope.
+      if (!issuerProvidesImplicitGrant) body.set('scope', requiredScopes.join(' '));
       response = await options.fetchImpl(options.tokenUrl, {
         method: 'POST',
         headers: {
@@ -133,7 +134,7 @@ export function createClientCredentialsTokenProvider(options: ClientCredentialsT
 
     let tokenResponse: TokenResponse;
     try {
-      tokenResponse = parseTokenResponse(await response.json(), requiredScopes, catalogGrant);
+      tokenResponse = parseTokenResponse(await response.json(), requiredScopes, validatesCatalogGrant);
     } catch (error) {
       if (error instanceof CatalogError) throw error;
       throw unavailable('G7_TOKEN_INVALID_RESPONSE');

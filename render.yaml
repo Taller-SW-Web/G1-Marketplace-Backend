@@ -36,6 +36,12 @@ services:
         sync: false
       - key: G7_SERVICE_CLIENT_SECRET
         sync: false
+      - key: G2_DISPATCH_API_URL
+        sync: false
+      - key: G2_SHIPPING_QUOTES_INTEGRATION_APPROVED
+        value: "false"
+      - key: G2_SHIPPING_QUOTES_TIMEOUT_MS
+        value: "5000"
       - key: CHECKOUT_SALES_SOURCE
         value: mock
       - key: G5_SALES_INTEGRATION_APPROVED
