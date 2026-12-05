@@ -408,6 +408,75 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/OrdersRateLimited' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/orders/{orderId}/reorder:
+    post:
+      operationId: reorderOrder
+      tags: [Cart, Sales]
+      summary: Volver a agregar al carrito los artículos disponibles de un pedido propio
+      description: >-
+        Requiere que la recompra esté habilitada en el entorno. Solo acepta pedidos
+        propios en estado PAGADO, EN_PREPARACION, DESPACHADO o ENTREGADO. La misma
+        Idempotency-Key UUID v4 para el mismo titular y pedido reproduce el resultado
+        original. No acepta contenido en el body; puede omitirse o ser un objeto vacío.
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+            pattern: '^[A-Za-z0-9-]{1,100}$'
+        - $ref: '#/components/parameters/OrderIdempotencyKey'
+      requestBody:
+        required: false
+        description: Omitir o enviar un objeto JSON vacío.
+        content:
+          application/json:
+            schema:
+              type: object
+              maxProperties: 0
+              additionalProperties: false
+      responses:
+        '200':
+          description: Recompra aplicada o resultado idempotente reproducido
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [cartId, version, added, adjustments]
+                    properties:
+                      cartId: { type: string, format: uuid }
+                      version: { type: integer, minimum: 0 }
+                      added:
+                        type: array
+                        items:
+                          type: object
+                          required: [sku, quantity]
+                          properties:
+                            sku: { type: string }
+                            quantity: { type: integer, minimum: 1 }
+                      adjustments:
+                        type: array
+                        items:
+                          type: object
+                          required: [sku, reason]
+                          properties:
+                            sku: { type: string }
+                            reason:
+                              type: string
+                              enum: [NOT_AVAILABLE, OUT_OF_STOCK, STOCK_LIMIT, COMMERCE_DATA_UNAVAILABLE]
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/OrdersForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/webhooks/ventas/envios:
     post:
       operationId: receiveSalesShipmentEvent

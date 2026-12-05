@@ -1,5 +1,7 @@
 # H5-308 - OpenAPI APIM `/v1`
 
+> **Nota de alcance:** este documento describe el candidato histórico de 41 operaciones. El contrato completo actual está en [`FULL-OPENAPI-APIM.md`](./FULL-OPENAPI-APIM.md) y [`marketplace-bff-v1.openapi.yaml`](./marketplace-bff-v1.openapi.yaml). El rewrite descrito aquí no se debe aplicar al contrato completo.
+
 ## Estado y alcance
 
 El prerequisite #307 esta cerrado: se verifico en modo lectura el comentario de cierre de GitHub del 23/nov, que confirma que APIM Consumption esta Online. El responsable de APIM confirmó por escrito los siguientes datos de destino. Los artefactos de esta PR no se desplegaron ni se importaron por esta rama. La evidencia de un smoke posterior realizado desde la PR #349 se registra abajo y no demuestra la importación o disponibilidad de las 41 operaciones.
@@ -56,6 +58,6 @@ npm run check:apim:v1
 npm run check:apim:v1:rewrite
 ```
 
-La generacion y los checkers usan Node.js y los contratos/artefactos locales y ahora se incluyen al inicio de `npm test`. El checker de superficie valida estructura/rutas, que solo cambie el prefijo de las rutas publicadas, `$ref` locales resolubles, la inclusión de las tres rutas de carrito y la exclusion de `/health`. El checker de rewrite inspecciona la policy candidata y comprueba el mapeo de ejemplo; no ejecuta expresiones C# de APIM. La validación encontró 39 paths, 41 operaciones y 363 `$ref` locales resolubles; no valida la importación del subset en gateway ni la disponibilidad de todas sus operaciones.
+La generación y los checkers usan Node.js y contratos/artefactos locales y se incluyen al inicio de `npm test`. `check:apim:v1` valida el contrato completo actual (68 operaciones y 63 paths). `check:apim:v1:rewrite` sigue inspeccionando únicamente la policy candidata histórica y el subset de 41 operaciones; no ejecuta expresiones C# de APIM ni valida el routing del contrato completo. La evidencia histórica de 39 paths, 41 operaciones y 363 `$ref` corresponde solo a ese subset y no acredita importación ni disponibilidad en gateway.
 
 Antes de importar este subset o modificar policies se requiere autorización expresa y revisión con el responsable APIM. La smoke separada no valida este candidato ni cubre las 41 operaciones; no se ejecutaron pruebas de carga. Este archivo no certifica la exposición de rutas fuera del subset, como `/health` y `/docs`.
