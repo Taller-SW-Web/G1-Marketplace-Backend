@@ -118,9 +118,9 @@ El 1 de diciembre de 2026 se relanzó únicamente el job obligatorio `backend (2
 
 GitHub volvió a habilitar el merge cuando terminó el check y registró la fusión a las 20:40:44 UTC. Las tres consultas incluyen el estado de cada check requerido y su enlace. [Registro JSON](capturas-gobierno/be288-check-unico-pr459.json) · [Commit de merge](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/3d9f7deb728d19b585c2ead0c9adcaa17327e848)
 
-### Pendientes del corte inicial
+### Corte inicial (histórico)
 
-Queda pendiente la prueba de Frontend desde `main` con espera de aprobación y el SHA publicado en Vercel. Andrés aprobó el workflow de Frontend #196. Falta confirmar el destino del hook y si existe un despliegue automático de producción en paralelo antes de ejecutar la prueba. También queda adjuntar las capturas de la protección clásica de `main` y los entornos `production` para los dos repositorios. La API permitió verificar su configuración en el corte anterior. [Frontend PR #196](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/196)
+En el corte inicial estaban pendientes la prueba de Frontend desde `main` con espera de aprobación y las capturas de las protecciones de rama y de los entornos `production`. La actualización del 2 de diciembre registra la corrida y las capturas, así como el retiro posterior de la revisión manual del entorno. La verificación del SHA que sirve Vercel se sigue en el apartado correspondiente. [Frontend PR #196](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/196)
 
 ## Actualización del 2 de diciembre de 2026
 
@@ -129,6 +129,8 @@ Las capturas de Settings quedaron [adjuntas en #288](https://github.com/Taller-S
 Las capturas del 2 de diciembre muestran el dominio público asignado a un despliegue marcado `Production · Current`, con estado `Ready` y origen `main`. El detalle identifica un redeploy del merge de [Frontend #195](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/195), cuyo SHA en GitHub es `cee49260358252ab63bd59589503ab9743275877`.
 
 [Listado de despliegues](capturas-gobierno/be288-vercel-production-ready.jpg) · [Detalle del despliegue](capturas-gobierno/be288-vercel-production-details.jpg)
+
+El 5 de diciembre se confirmó por la API de GitHub que los repositorios de Backend y Frontend son públicos. Las capturas conservan el identificador del equipo que muestra Vercel. [Backend](https://github.com/Taller-SW-Web/G1-Marketplace-Backend) · [Frontend](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend)
 
 ### Verificación del SHA de producción
 
