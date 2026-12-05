@@ -604,48 +604,102 @@ export class CheckoutService {
     }
 
     if (operation.state === CheckoutOperationState.PREPARED) {
+      const claimedOperationId = operation.id;
       const confirmationEmailEncrypted = this.c001Email?.encryptRecipient(
         operation.id,
         customerId,
         input.contact.email,
       );
+      const usesRealG2ShippingQuotes = this.gateway.usesRealG2ShippingQuotes?.() === true;
+      const claimPreparedOrder = async (expectedContext?: PreparedContext): Promise<{ count: number }> => {
+        try {
+          return await this.prisma.checkoutOperation.updateMany({
+            where: {
+              id: claimedOperationId,
+              customerId,
+              state: CheckoutOperationState.PREPARED,
+              ...(expectedContext ? {
+                preparedTotalAmount: expectedContext.total.amount,
+                ...(expectedContext.quoteSnapshot ? {
+                  preparedQuoteSnapshot: {
+                    equals: expectedContext.quoteSnapshot as unknown as Prisma.InputJsonValue,
+                  },
+                } : {}),
+              } : {}),
+            },
+            data: {
+              state: CheckoutOperationState.SUBMITTED,
+              requestFingerprint,
+              orderIdempotencyKey: idempotencyKey,
+              ...(confirmationEmailEncrypted ? { confirmationEmailEncrypted } : {}),
+            },
+          });
+        } catch (error) {
+          if (this.isUniqueConstraintError(error)) this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
+          throw error;
+        }
+      };
       let claimed: { count: number };
-      try {
-        claimed = await this.prisma.checkoutOperation.updateMany({
-          where: {
-            id: operation.id,
-            customerId,
-            state: CheckoutOperationState.PREPARED,
-            ...(this.gateway.usesRealG2ShippingQuotes?.() ? { preparedTotalAmount: context!.total.amount } : {}),
-          },
-          data: {
-            state: CheckoutOperationState.SUBMITTED,
-            requestFingerprint,
-            orderIdempotencyKey: idempotencyKey,
-            ...(confirmationEmailEncrypted ? { confirmationEmailEncrypted } : {}),
-          },
-        });
-      } catch (error) {
-        if (this.isUniqueConstraintError(error)) this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
-        throw error;
-      }
+      claimed = await claimPreparedOrder(usesRealG2ShippingQuotes ? context! : undefined);
       operation = await this.prisma.checkoutOperation.findFirst({
         where: { id: operation.id, customerId },
       });
       if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
-      if (operation.state === CheckoutOperationState.PREPARED && this.gateway.usesRealG2ShippingQuotes?.()) {
+      if (operation.state === CheckoutOperationState.PREPARED && usesRealG2ShippingQuotes) {
         const latestContext = this.readPreparedContext(operation);
         if (!latestContext) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
-        this.logShippingPriceConflict('order_claim_compare_and_set_lost', {
-          operationState: operation.state,
-          expectedPreparedTotalAmount: context?.total.amount,
-          persistedPreparedTotalAmount: latestContext.total.amount,
-          persistedShippingAmount: latestContext.quoteSnapshot?.shipping.amount,
-        });
-        this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(latestContext));
+        const expectedShippingAmount = context?.quoteSnapshot?.shipping.amount;
+        const persistedShippingAmount = latestContext.quoteSnapshot?.shipping.amount;
+        const sameShippingAmount = expectedShippingAmount !== undefined && persistedShippingAmount !== undefined &&
+          Math.round(expectedShippingAmount * 100) === Math.round(persistedShippingAmount * 100);
+        const sameTotal = context !== null &&
+          Math.round(context.total.amount * 100) === Math.round(latestContext.total.amount * 100);
+        const confirmationPending = latestContext.quoteSnapshot?.shippingConfirmationRequired === true;
+        if (sameShippingAmount && sameTotal && !confirmationPending) {
+          // Retry once against the latest persisted total; do not proceed if this claim also loses.
+          context = latestContext;
+          claimed = await claimPreparedOrder(latestContext);
+          operation = await this.prisma.checkoutOperation.findFirst({
+            where: { id: operation.id, customerId },
+          });
+          if (!operation) throw new NotFoundException({ error: { code: 'OPERATION_NOT_FOUND' } });
+          if (operation.state === CheckoutOperationState.PREPARED) {
+            const unresolvedContext = this.readPreparedContext(operation);
+            if (!unresolvedContext) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
+            this.logShippingPriceConflict('order_claim_compare_and_set_lost', {
+              operationState: operation.state,
+              claimAttempts: 2,
+              expectedPreparedTotalAmount: context.total.amount,
+              persistedPreparedTotalAmount: unresolvedContext.total.amount,
+              expectedShippingAmount: context.quoteSnapshot?.shipping.amount,
+              persistedShippingAmount: unresolvedContext.quoteSnapshot?.shipping.amount,
+              confirmationPending: unresolvedContext.quoteSnapshot?.shippingConfirmationRequired === true,
+            });
+            this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(unresolvedContext));
+          }
+        } else {
+          this.logShippingPriceConflict('order_claim_compare_and_set_lost', {
+            operationState: operation.state,
+            claimAttempts: 1,
+            expectedPreparedTotalAmount: context?.total.amount,
+            persistedPreparedTotalAmount: latestContext.total.amount,
+            expectedShippingAmount,
+            persistedShippingAmount,
+            sameShippingAmount,
+            sameTotal,
+            confirmationPending,
+          });
+          this.fail(409, 'SHIPPING_PRICE_CHANGED', this.shippingPriceChangeDetails(latestContext));
+        }
       }
       if (!claimed.count && operation.requestFingerprint !== requestFingerprint) {
         this.fail(409, 'IDEMPOTENCY_KEY_REUSED');
+      }
+      if (operation.state === CheckoutOperationState.FAILED) {
+        this.fail(409, operation.failureCode ?? 'ORDER_NOT_COMPLETED');
+      }
+      if (operation.state !== CheckoutOperationState.SUBMITTED) {
+        this.fail(409, 'OPERATION_NOT_PREPARED');
       }
     }
 
