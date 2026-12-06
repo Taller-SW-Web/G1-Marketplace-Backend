@@ -58,9 +58,15 @@ describe('C-001 delivery to the checkout contact email', () => {
       externalOrderId: order.pedidoId,
       confirmationEmailEncrypted: encryptC001OperationRecipient(settings, operationId, customerId, email),
     };
-    const confirmed = { ...operation, state: CheckoutOperationState.SUCCEEDED, completedAt };
+    const cartId = '33333333-3333-4333-8333-333333333333';
+    const itemId = '44444444-4444-4444-8444-444444444444';
+    const confirmed = { ...operation, cartId, state: CheckoutOperationState.SUCCEEDED, completedAt,
+      preparedQuoteSnapshot: { purchasedCartItems: [{ id: itemId, quantity: 2 }] } };
     const createMany = jest.fn().mockResolvedValue({ count: 1 });
     const tx = {
+      $queryRaw: jest.fn(),
+      cart: { findFirst: jest.fn().mockResolvedValue({ items: [{ id: itemId, quantity: 2 }] }), update: jest.fn() },
+      cartItem: { delete: jest.fn() },
       checkoutOperation: {
         updateMany: jest.fn().mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 }),
         findFirst: jest.fn().mockResolvedValue(confirmed),
@@ -75,6 +81,9 @@ describe('C-001 delivery to the checkout contact email', () => {
     await completeC001EmailOperation(prisma, settings, operation, order, completedAt);
 
     expect(createMany).toHaveBeenCalledTimes(1);
+    expect(tx.cartItem.delete).toHaveBeenCalledTimes(1);
+    expect(tx.cartItem.delete).toHaveBeenCalledWith({ where: { id: itemId } });
+    expect(tx.cart.update).toHaveBeenCalledWith({ where: { id: cartId }, data: { version: { increment: 1 } } });
     const delivery = createMany.mock.calls[0][0].data;
     expect(delivery).toMatchObject({
       type: 'ORDER_CONFIRMATION',
