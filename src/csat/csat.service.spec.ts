@@ -19,6 +19,25 @@ function makeConfig(overrides: Record<string, string> = {}) {
 describe('CsatService and SubmitCsatDto (F-040)', () => {
   const past = new Date(Date.now() - 60_000);
 
+  it('creates an invitation only after Sales confirms ownership and delivery', async () => {
+    const createMany = jest.fn();
+    const findUniqueOrThrow = jest.fn().mockResolvedValueOnce({ state: 'ELIGIBLE' })
+      .mockResolvedValueOnce({ state: 'SUBMITTED' });
+    const prisma = { postDeliveryPrompt: { createMany, findUniqueOrThrow } };
+    const assertDelivered = jest.fn().mockRejectedValueOnce(new ApiError(403, 'ORDER_FORBIDDEN', 'Pedido no disponible'));
+    const service = new CsatService(makeConfig(), prisma as never, { assertDelivered } as unknown as CsatGateway);
+    const orderId = 'PED-2026-00001';
+
+    await expect(service.invitation('cust-1', orderId, 'tok')).rejects.toMatchObject({ status: 403 });
+    expect(createMany).not.toHaveBeenCalled();
+    await expect(service.invitation('cust-1', orderId, 'tok')).resolves.toEqual({ eligible: true });
+    expect(createMany).toHaveBeenCalledWith({
+      data: expect.objectContaining({ customerId: 'cust-1', externalOrderId: orderId }),
+      skipDuplicates: true,
+    });
+    await expect(service.invitation('cust-1', orderId, 'tok')).resolves.toEqual({ eligible: false });
+  });
+
   it('throws 503 CSAT_UNAVAILABLE when any CSAT gate flag is disabled', async () => {
     for (const flag of ['CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED']) {
       const prisma = { postDeliveryPrompt: { findUnique: jest.fn(), updateMany: jest.fn() } };
