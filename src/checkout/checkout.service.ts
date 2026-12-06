@@ -27,6 +27,7 @@ import {
 import { MarketplaceGateway } from './external/marketplace.gateway';
 import { ProviderError } from './external/provider-error';
 import { QuotesService } from './quotes.service';
+import { readPurchasedCartItems, removePurchasedCartItems, type PurchasedCartItem } from './purchased-cart-items';
 
 const IDEMPOTENCY_UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -83,6 +84,7 @@ interface PreparedContext {
     shippingConfirmationRequired?: boolean;
     selectedBenefit?: CheckoutQuote['selectedBenefit'];
     revalidationSource?: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
+    purchasedCartItems?: PurchasedCartItem[];
   };
   revalidatedAt?: string;
 }
@@ -237,7 +239,11 @@ export class CheckoutService {
       const cart = await this.findActiveCart(customerId, sessionHash);
       if (!cart) this.fail(409, 'CART_NOT_FOUND');
       if (cart.version !== input.cartVersion) this.fail(409, 'CART_CHANGED');
-      const preparedContext = this.createPreparedContext(quote, cart.version);
+      const purchasedCartItems = this.gateway.usesG5Sales?.() && cart.customerId === customerId
+        ? cart.items.filter(item => quote.lines.some(line => line.sku === item.sku && line.quantity === item.quantity))
+          .map(({ id, quantity }) => ({ id, quantity }))
+        : [];
+      const preparedContext = this.createPreparedContext(quote, cart.version, purchasedCartItems);
       context = preparedContext;
       const fingerprint = this.preparationFingerprint(cart.id, preparedContext, input);
       try {
@@ -832,16 +838,25 @@ export class CheckoutService {
       const emailCompletion = this.gateway.usesG5Sales?.() && accessToken && this.c001Email?.isEnabledFor(operation)
         ? await this.c001Email.completePaidOperation(operation, order, completedAt)
         : null;
-      const updated = emailCompletion ?? await this.prisma.checkoutOperation.update({
-        where: { id: operation.id },
-        data: {
-          state: CheckoutOperationState.SUCCEEDED,
-          externalOrderId: order.pedidoId,
-          failureCode: null,
-          completedAt,
-          confirmationEmailEncrypted: null,
-        },
-      });
+      const data = {
+        state: CheckoutOperationState.SUCCEEDED,
+        externalOrderId: order.pedidoId,
+        failureCode: null,
+        completedAt,
+        confirmationEmailEncrypted: null,
+      };
+      const updated = emailCompletion ?? (readPurchasedCartItems(operation.preparedQuoteSnapshot).length
+        ? await this.prisma.$transaction(async tx => {
+          const where = { id: operation.id, customerId: operation.customerId, externalOrderId: order.pedidoId };
+          const { count } = await tx.checkoutOperation.updateMany({
+            where: { ...where, state: CheckoutOperationState.SUBMITTED }, data,
+          });
+          const confirmed = await tx.checkoutOperation.findFirst({ where });
+          if (confirmed?.state !== CheckoutOperationState.SUCCEEDED) this.fail(409, 'ORDER_CREATION_PENDING');
+          if (count === 1) await removePurchasedCartItems(tx, confirmed);
+          return confirmed;
+        })
+        : await this.prisma.checkoutOperation.update({ where: { id: operation.id }, data }));
       return {
         status: 200,
         data: {
@@ -944,7 +959,7 @@ export class CheckoutService {
     });
   }
 
-  private createPreparedContext(quote: CheckoutQuote, cartVersion: number): PreparedContext {
+  private createPreparedContext(quote: CheckoutQuote, cartVersion: number, purchasedCartItems: PurchasedCartItem[]): PreparedContext {
     return {
       quoteId: quote.quoteId,
       cartVersion,
@@ -956,6 +971,7 @@ export class CheckoutService {
         subtotal: quote.subtotal,
         discount: quote.discount,
         shipping: quote.shipping,
+        ...(purchasedCartItems.length ? { purchasedCartItems } : {}),
         ...(quote.sources?.shipping ? { shippingSource: quote.sources.shipping } : {}),
         ...(quote.g2ShippingQuote ? { g2ShippingQuote: quote.g2ShippingQuote } : {}),
         ...(quote.selectedBenefit ? { selectedBenefit: quote.selectedBenefit } : {}),
@@ -1107,11 +1123,13 @@ export class CheckoutService {
       ('estimatedDeliveryDate' in g2Quote && typeof g2Quote.estimatedDeliveryDate !== 'string')
     )) return {};
     if (snapshot.shippingConfirmationRequired !== undefined && typeof snapshot.shippingConfirmationRequired !== 'boolean') return {};
+    const purchasedCartItems = readPurchasedCartItems(value);
     return {
       quoteSnapshot: {
         subtotal: snapshot.subtotal,
         discount: snapshot.discount,
         shipping: shipping as CheckoutQuote['shipping'],
+        ...(purchasedCartItems.length ? { purchasedCartItems } : {}),
         ...(snapshot.shippingSource === 'G2_REAL' || snapshot.shippingSource === 'G5_FIXTURE' ||
           snapshot.shippingSource === 'MOCK' || snapshot.shippingSource === 'NOT_QUOTED'
           ? { shippingSource: snapshot.shippingSource }

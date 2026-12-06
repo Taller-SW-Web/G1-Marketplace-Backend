@@ -3,6 +3,7 @@ import { CheckoutOperationState, NotificationDeliveryState, NotificationDelivery
 import { isEmail } from 'class-validator';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { SalesOrder } from '../checkout/checkout.types';
+import { removePurchasedCartItems } from '../checkout/purchased-cart-items';
 import { PrismaService } from '../prisma/prisma.service';
 import { deliverCommercialMail, type CommercialMailTransport } from './commercial-mail-delivery';
 import { createConfiguredCommercialMailTransport } from './commercial-mail-transport';
@@ -125,6 +126,7 @@ export async function completeC001EmailOperation(
     if (confirmed?.state !== CheckoutOperationState.SUCCEEDED || !confirmed.completedAt) throw unavailable();
 
     if (transition.count === 1) {
+      await removePurchasedCartItems(tx, confirmed);
       await tx.notificationDelivery.createMany({
         skipDuplicates: true,
         data: {
