@@ -4,6 +4,7 @@ import { G6CheckoutProvider } from './g6-checkout.provider';
 import { G5SalesProvider } from './g5-sales.provider';
 import { MarketplaceGateway } from './marketplace.gateway';
 import { G2ShippingQuotesProvider } from './g2-shipping-quotes.provider';
+import { ProviderError } from './provider-error';
 import type { ProductPriceResponseDTO } from '../../catalog/product-price.dto';
 import type { ProductAvailabilityResponseDTO } from '../../catalog/product-availability.dto';
 
@@ -55,6 +56,100 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
     cartVersion: 4,
     lines: [{ sku: fixture.sku, quantity: 1 }],
   };
+  const productA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const productB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const cartLines = [
+    { sku: 'SKU-A-M', productId: productA, quantity: 2 },
+    { sku: 'SKU-A-L', productId: productA, quantity: 1 },
+    { sku: 'SKU-B', productId: productB, quantity: 3 },
+  ];
+
+  function multilineGateway() {
+    Object.assign(values, { CHECKOUT_COMMERCE_SOURCE: 'g6-checkout', CHECKOUT_G6_MULTILINE_ENABLED: 'true', USE_MOCKS: false });
+    delete values.CHECKOUT_G6_SKU;
+    delete values.CHECKOUT_G6_PRODUCT_ID;
+    price.mockResolvedValueOnce({ amount: 19.99, currency: 'PEN' })
+      .mockResolvedValueOnce({ amount: 20.9, currency: 'PEN' })
+      .mockResolvedValueOnce({ amount: 7.01, currency: 'PEN' });
+    const shipping = jest.fn().mockResolvedValue({ amount: 12.5, currency: 'PEN', estimatedDays: 2 });
+    const evaluateQuote = jest.fn(async (quote, couponCode?: string) => couponCode
+      ? { ...quote, discount: { amount: 5, currency: 'PEN' }, total: { amount: 89.41, currency: 'PEN' } }
+      : quote);
+    const config = { get: (key: string, fallback?: unknown) => values[key] ?? fallback } as unknown as ConfigService;
+    const service = new MarketplaceGateway({} as HttpService, config, undefined,
+      { getPrice: price, verifyQuantities } as unknown as G6CheckoutProvider,
+      { quote: shipping } as unknown as G2ShippingQuotesProvider);
+    (service as unknown as Record<string, jest.Mock>).g6PromotionsAdapter = jest.fn(() => ({ evaluateQuote }));
+    return { service, shipping, evaluateQuote };
+  }
+
+  it('quotes and revalidates three SKUs, two variants of a product, and multiple units', async () => {
+    const { service, shipping, evaluateQuote } = multilineGateway();
+    const quote = await service.createQuote({ ...input, lines: cartLines }, customerId);
+    expect(verifyQuantities).toHaveBeenCalledWith(cartLines);
+    expect(price.mock.calls).toEqual(cartLines.map(({ sku }) => [sku]));
+    expect(shipping).toHaveBeenCalledWith({ address: input.address, lines: cartLines });
+    expect(quote).toMatchObject({
+      subtotal: { amount: 81.91, currency: 'PEN' }, total: { amount: 94.41, currency: 'PEN' },
+      sources: { pricing: 'G6_REAL', inventoryRevalidation: 'G6_REAL', shipping: 'G2_REAL' },
+    });
+    expect(quote.lines).toEqual(cartLines.map((line, index) => ({
+      ...line, unitPrice: { amount: [19.99, 20.9, 7.01][index], currency: 'PEN' },
+    })));
+    expect(evaluateQuote).toHaveBeenCalledWith(expect.objectContaining({ lines: quote.lines }), undefined, customerId);
+    await expect(service.applyBenefit(quote, 'QA-COUPON', customerId)).resolves.toMatchObject({ total: { amount: 89.41 } });
+    expect(evaluateQuote).toHaveBeenLastCalledWith(quote, 'QA-COUPON', customerId);
+
+    quote.lines.forEach(({ unitPrice }) => price.mockResolvedValueOnce(unitPrice));
+    await expect(service.revalidate(quote.lines, customerId, quote.quoteId))
+      .resolves.toMatchObject({ available: true, source: 'G6_REAL' });
+    expect(verifyQuantities).toHaveBeenLastCalledWith(quote.lines);
+    expect(shipping).toHaveBeenCalledTimes(1);
+
+    price.mockResolvedValueOnce({ amount: 19.99, currency: 'PEN' })
+      .mockResolvedValueOnce({ amount: 20.91, currency: 'PEN' })
+      .mockResolvedValueOnce({ amount: 7.01, currency: 'PEN' });
+    await expect(service.revalidate(quote.lines, customerId, quote.quoteId))
+      .rejects.toMatchObject({ status: 409, code: 'REVALIDATION_CHANGED' });
+
+    verifyQuantities.mockResolvedValue({ available: false, revalidatedAt: new Date().toISOString() });
+    await expect(service.revalidate(quote.lines, customerId, quote.quoteId))
+      .resolves.toMatchObject({ available: false, source: 'G6_REAL' });
+    expect(price).toHaveBeenCalledTimes(9);
+  });
+
+  it('retains the one-unit checkout when the multiline flag is off', async () => {
+    values.CHECKOUT_COMMERCE_SOURCE = 'g6-checkout';
+    await expect(gateway.createQuote({ ...input, lines: [{ sku: fixture.sku, quantity: 2 }] }, customerId))
+      .rejects.toMatchObject({ status: 409, code: 'LINE_NOT_AVAILABLE' });
+    expect(verifyQuantities).not.toHaveBeenCalled();
+  });
+
+  it('rejects missing product identity, duplicate SKUs and more than 100 lines before calling G6', async () => {
+    const { service } = multilineGateway();
+    for (const lines of [
+      [{ sku: 'SKU-LEGACY', quantity: 1 }],
+      [cartLines[0], cartLines[0]],
+      Array.from({ length: 101 }, (_, index) => ({ ...cartLines[0], sku: `SKU-${index}` })),
+    ]) {
+      await expect(service.createQuote({ ...input, lines }, customerId))
+        .rejects.toMatchObject({ status: 409, code: 'LINE_NOT_AVAILABLE' });
+    }
+    expect(verifyQuantities).not.toHaveBeenCalled();
+  });
+
+  it('does not quote a partial order when quantity verification rejects or cannot decide', async () => {
+    const { service, shipping, evaluateQuote } = multilineGateway();
+    verifyQuantities.mockResolvedValueOnce({ available: false, revalidatedAt: new Date().toISOString() });
+    await expect(service.createQuote({ ...input, lines: cartLines }, customerId))
+      .rejects.toMatchObject({ status: 409, code: 'STOCK_NOT_AVAILABLE' });
+    verifyQuantities.mockRejectedValueOnce(new ProviderError(503, 'G6_INVENTORY_UNDETERMINED'));
+    await expect(service.createQuote({ ...input, lines: cartLines }, customerId))
+      .rejects.toMatchObject({ status: 503, code: 'G6_INVENTORY_UNDETERMINED' });
+    expect(price).not.toHaveBeenCalled();
+    expect(shipping).not.toHaveBeenCalled();
+    expect(evaluateQuote).not.toHaveBeenCalled();
+  });
 
   it('uses G6 price as authoritative and labels fixture shipping separately', async () => {
     const quote = await gateway.createQuote(input, customerId);
@@ -136,10 +231,10 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
     expect(quoteShipping).toHaveBeenCalledWith({ address: input.address, lines: input.lines });
   });
 
-  it('sends an automatic promotion as a G5 discount without fabricating a coupon', async () => {
+  it('sends every line in one G5 order and preserves an automatic discount without fabricating a coupon', async () => {
     values.CHECKOUT_COMMERCE_SOURCE = 'g6-checkout';
     const createSalesOrder = jest.fn().mockResolvedValue({
-      pedidoId: 'PED-2026-00010', estado: 'CREADO', total: { amount: 89.9, currency: 'PEN' },
+      pedidoId: 'PED-2026-00010', estado: 'CREADO', total: { amount: 91.91, currency: 'PEN' },
       createdAt: new Date().toISOString(),
     });
     const sales = { createOrder: createSalesOrder } as unknown as G5SalesProvider;
@@ -156,24 +251,31 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
     await g5Gateway.createOrder({
       customerId, checkoutOperationId: 'op-1', idempotencyKey: 'key-1',
       contact: { fullName: 'Ana Prueba', documentType: 'DNI', documentNumber: '12345678', phone: '999999999', email: 'ana@example.test' },
-      total: { amount: 89.9, currency: 'PEN' }, paymentMethod: 'SIMULADO', customerAccessToken: 'customer-token',
-      quote: { quoteId: 'Q-G6-CHECKOUT-1', addressId: input.addressId, lines: [
-        { sku: fixture.sku, quantity: 1, productId: fixture.productId, unitPrice: { amount: 79.9, currency: 'PEN' } },
-      ], quoteSnapshot: { subtotal: { amount: 79.9, currency: 'PEN' }, discount: { amount: 5, currency: 'PEN' },
+      total: { amount: 91.91, currency: 'PEN' }, paymentMethod: 'SIMULADO', customerAccessToken: 'customer-token',
+      quote: { quoteId: 'Q-G6-CHECKOUT-1', addressId: input.addressId, lines: cartLines.map((line, index) => ({
+        ...line, unitPrice: { amount: [19.99, 20.9, 7.01][index], currency: 'PEN' },
+      })), quoteSnapshot: { subtotal: { amount: 81.91, currency: 'PEN' }, discount: { amount: 5, currency: 'PEN' },
         shipping: { amount: 15, currency: 'PEN', estimatedDays: 2 },
         shippingSource: 'G2_REAL',
         g2ShippingQuote: {
           destination: { street: input.address.street, district: input.address.district },
-          lines: [{ sku: fixture.sku, quantity: 1 }], amount: 15, currency: 'PEN', estimatedDays: 2,
+          lines: cartLines, amount: 15, currency: 'PEN', estimatedDays: 2,
           quotedAt: '2026-12-01T15:00:00.000Z', estimatedDeliveryDate: '2026-12-03',
         },
         selectedBenefit: { type: 'PROMOTION', id: 'AUTO-PROMO-1', discount: { amount: 5, currency: 'PEN' } } } },
     });
 
     const request = createSalesOrder.mock.calls[0][0];
+    expect(createSalesOrder).toHaveBeenCalledTimes(1);
+    expect(createSalesOrder).toHaveBeenCalledWith(expect.any(Object), 'key-1');
+    expect(request.items).toEqual([
+      { productoId: productA, sku: 'SKU-A-M', cantidad: 2, precioUnitario: 19.99 },
+      { productoId: productA, sku: 'SKU-A-L', cantidad: 1, precioUnitario: 20.9 },
+      { productoId: productB, sku: 'SKU-B', cantidad: 3, precioUnitario: 7.01 },
+    ]);
     expect(request).not.toHaveProperty('cupon');
     expect(request.envio).not.toHaveProperty('fechaEstimadaEntrega');
-    expect(request.pago).toMatchObject({ subtotal: 79.9, descuentoCupon: 5, costoEnvio: 15, total: 89.9 });
+    expect(request.pago).toMatchObject({ subtotal: 81.91, descuentoCupon: 5, costoEnvio: 15, total: 91.91 });
   });
 
   it('does not send a fixed G6 checkout shipping amount to the G5 order', async () => {

@@ -131,6 +131,15 @@ describe('Environment boundaries', () => {
       PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'true',
     };
     expect(validateEnvironment(approved).CHECKOUT_COMMERCE_SOURCE).toBe('g6-checkout');
+    expect(validateEnvironment(approved).CHECKOUT_G6_MULTILINE_ENABLED).toBe('false');
+    const multiline = {
+      ...approved, CHECKOUT_G6_MULTILINE_ENABLED: 'true', CHECKOUT_G6_SKU: undefined, CHECKOUT_G6_PRODUCT_ID: undefined,
+    };
+    expect(validateEnvironment(multiline).CHECKOUT_G6_MULTILINE_ENABLED).toBe('true');
+    expect(() => validateEnvironment({ ...multiline, CHECKOUT_G6_QUANTITY_APPROVED: 'false' }))
+      .toThrow(/explicit approval for pricing and quantity verification/u);
+    expect(() => validateEnvironment({ ...multiline, CHECKOUT_G6_MULTILINE_ENABLED: 'false' }))
+      .toThrow(/Single-SKU G6 checkout/u);
     expect(() => validateEnvironment({
       ...approved, G7_SERVICE_CLIENT_ID: undefined, G7_SERVICE_CLIENT_SECRET: undefined,
       G7_DISPATCH_CLIENT_ID: 'legacy-alias', G7_DISPATCH_CLIENT_SECRET: 'd'.repeat(43),
@@ -138,6 +147,14 @@ describe('Environment boundaries', () => {
     expect(validateEnvironment({ ...approved, CHECKOUT_G5_TEST_FIXTURE: 'not-used' }).CHECKOUT_COMMERCE_SOURCE)
       .toBe('g6-checkout');
     expect(() => validateEnvironment({ ...approved, PRODUCTOS_PROMOTIONS_SCOPE_APPROVED: 'false' })).toThrow();
+  });
+  it('does not enable multiline checkout in mock or read-only modes', () => {
+    for (const source of ['mock', 'g6']) {
+      expect(() => validateEnvironment({ ...base, CHECKOUT_COMMERCE_SOURCE: source, CHECKOUT_G6_MULTILINE_ENABLED: 'true' }))
+        .toThrow('CHECKOUT_G6_MULTILINE_ENABLED requires g6-checkout with USE_MOCKS=false');
+    }
+    expect(() => validateEnvironment({ ...base, CHECKOUT_G6_MULTILINE_ENABLED: 'yes' }))
+      .toThrow('CHECKOUT_G6_MULTILINE_ENABLED must be true or false');
   });
   it('keeps G2 shipping approval specific to full G6 checkout and bounds its timeout', () => {
     expect(() => validateEnvironment({
