@@ -45,7 +45,7 @@ jobs:
 
       - name: Archivar reporte SARIF de Semgrep
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-semgrep-sarif
           path: semgrep.sarif
@@ -73,7 +73,7 @@ jobs:
 
       - name: Archivar reporte SARIF de Gitleaks
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-gitleaks-sarif
           path: gitleaks.sarif
@@ -143,7 +143,7 @@ jobs:
 
       - name: Archivar reportes SCA y licencias
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-sca-licenses-reports
           path: |
@@ -183,7 +183,7 @@ jobs:
 
       - name: Archivar reporte de cobertura
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-coverage-report
           path: |
