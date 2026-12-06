@@ -39,7 +39,7 @@ jobs:
       TARGET_URL: ${{ github.event.inputs.target_url || vars.BACKEND_STAGING_URL || '' }}
     steps:
       - name: Checkout del repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js e instalar parser OpenAPI
         uses: actions/setup-node@v7

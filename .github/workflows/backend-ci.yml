@@ -20,7 +20,7 @@ jobs:
       # Syntax-only datasource for Prisma validation/generation. No database service.
       DATABASE_URL: postgresql://unused:unused@127.0.0.1:1/not_connected
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
@@ -60,7 +60,7 @@ jobs:
       DATABASE_URL: postgresql://unused:unused@127.0.0.1:1/not_connected
       TEST_DATABASE_URL: postgresql://h5_test:h5_local_test_only@127.0.0.1:5432/marketplace_h5_webhook_test?schema=public
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -110,7 +110,7 @@ jobs:
       CSAT_INTEGRATION_APPROVED: 'false'
       CSAT_PROMPT_APPROVED: 'false'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
