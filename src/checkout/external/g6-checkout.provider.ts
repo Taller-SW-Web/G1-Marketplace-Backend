@@ -13,6 +13,7 @@ export const CHECKOUT_G6_PIN = {
 } as const;
 
 export const CHECKOUT_G6_SCOPES = ['precios:leer', 'inventario:disponibilidad:leer'] as const;
+export const G6_QUANTITY_MAX_LINES = 100;
 export type G6ReadConsumer = 'checkout' | 'reorder';
 
 export interface G6CheckoutPrice {
@@ -158,7 +159,7 @@ export class G6CheckoutProvider {
   }
 
   async verifyQuantities(lines: QuoteLine[], consumer: G6ReadConsumer = 'checkout'): Promise<G6CheckoutRevalidation> {
-    if (!Array.isArray(lines) || lines.length < 1 || lines.length > 100 ||
+    if (!Array.isArray(lines) || lines.length < 1 || lines.length > G6_QUANTITY_MAX_LINES ||
         lines.some((line) => !text(line.sku) || !Number.isSafeInteger(line.quantity) || line.quantity < 1) ||
         new Set(lines.map((line) => line.sku)).size !== lines.length) {
       throw unavailable('G6_CHECKOUT_INVALID_REQUEST', 400);

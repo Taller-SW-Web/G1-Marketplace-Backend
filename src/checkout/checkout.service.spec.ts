@@ -188,6 +188,19 @@ describe('CheckoutService', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('passes all persisted SKU, quantity and product IDs to the quoting gateway', async () => {
+    const lines = [
+      { sku: 'SKU-A', quantity: 2, productId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+      { sku: 'SKU-B', quantity: 3, productId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+    ];
+    prisma.cart.findFirst.mockResolvedValue({ ...cart, items: lines.map((line) => ({ ...line, unitPrice: 1 })) });
+    gateway.createQuote.mockResolvedValue({ ...quote, lines });
+
+    await service.createQuote(customerId, 'valid-test-token', { addressId: 'ADR-1', cartVersion: 8 });
+
+    expect(gateway.createQuote).toHaveBeenCalledWith(expect.objectContaining({ lines }), customerId);
+  });
+
   it('rejects B using A synthetic address before quoting and preserves A cart and quote context', async () => {
     const customerA = '11111111-1111-4111-8111-111111111111';
     const customerB = '22222222-2222-4222-8222-222222222222';

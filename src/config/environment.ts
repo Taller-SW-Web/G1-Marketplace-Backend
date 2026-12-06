@@ -5,7 +5,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   for (const flag of [
     'WISHLIST_G6_APPROVED', 'WISHLIST_G6_QUANTITY_APPROVED',
     'CHECKOUT_G6_INTEGRATION_APPROVED', 'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED',
-    'CHECKOUT_G6_READONLY_APPROVED',
+    'CHECKOUT_G6_READONLY_APPROVED', 'CHECKOUT_G6_MULTILINE_ENABLED',
     'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED',
   ]) {
     if (!['true', 'false'].includes(String(config[flag] ?? 'false'))) throw new Error(`${flag} must be true or false`);
@@ -199,6 +199,10 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   const checkoutG6Source = String(config.CHECKOUT_G6_SOURCE ?? 'mock');
   if (!['mock', 'real'].includes(checkoutG6Source)) throw new Error('CHECKOUT_G6_SOURCE must be mock or real');
   const checkoutG6ReadOnlyApproved = String(config.CHECKOUT_G6_READONLY_APPROVED ?? 'false');
+  const checkoutG6MultilineEnabled = String(config.CHECKOUT_G6_MULTILINE_ENABLED ?? 'false');
+  if (checkoutG6MultilineEnabled === 'true' && (checkoutCommerceSource !== 'g6-checkout' || useMocks === 'true')) {
+    throw new Error('CHECKOUT_G6_MULTILINE_ENABLED requires g6-checkout with USE_MOCKS=false');
+  }
   if (['g6', 'g6-checkout'].includes(checkoutCommerceSource) && (nodeEnv === 'production' || useMocks !== 'true')) {
     if ((checkoutCommerceSource === 'g6' && checkoutG6ReadOnlyApproved !== 'true') ||
         (checkoutCommerceSource === 'g6-checkout' && String(config.CHECKOUT_G6_INTEGRATION_APPROVED ?? 'false') !== 'true') ||
@@ -212,8 +216,9 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     ) {
       throw new Error('G6 read-only checkout requires the pinned 0.7.0-rc.3 commerce contract');
     }
-    if (!String(config.CHECKOUT_G6_SKU ?? '').trim() || !String(config.CHECKOUT_G6_PRODUCT_ID ?? '').trim()) {
-      throw new Error('G6 read-only checkout requires CHECKOUT_G6_SKU and CHECKOUT_G6_PRODUCT_ID');
+    if (checkoutG6MultilineEnabled !== 'true' &&
+        (!String(config.CHECKOUT_G6_SKU ?? '').trim() || !String(config.CHECKOUT_G6_PRODUCT_ID ?? '').trim())) {
+      throw new Error('Single-SKU G6 checkout requires CHECKOUT_G6_SKU and CHECKOUT_G6_PRODUCT_ID');
     }
     let productosUrl: URL;
     try { productosUrl = new URL(String(config.PRODUCTOS_BASE_URL ?? '')); }
@@ -431,6 +436,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     CHECKOUT_SALES_SOURCE: checkoutSalesSource, G5_SALES_INTEGRATION_APPROVED: g5Approved,
     CHECKOUT_G6_SOURCE: checkoutG6Source, CHECKOUT_COMMERCE_SOURCE: checkoutCommerceSource,
     CHECKOUT_G6_READONLY_APPROVED: checkoutG6ReadOnlyApproved, ...checkoutG6Flags,
+    CHECKOUT_G6_MULTILINE_ENABLED: checkoutG6MultilineEnabled,
     G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: g5ProductFallback,
     ORDERS_SOURCE: ordersSource,
     REORDER_ENABLED: reorderEnabled === 'true',
