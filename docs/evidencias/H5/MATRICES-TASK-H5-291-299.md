@@ -226,15 +226,15 @@ Actualización tras los cortes en [`984caaa`](https://github.com/Taller-SW-Web/G
 
 ### Complemento del 06/12 · #291, paso 3
 
-Producción: Frontend `4ebc1ae` → APIM `/v1` → Backend `d89622c`. Resultados del seguimiento de QA del 06/12 (19:35–19:45 UTC y 22:30 UTC).
+Producción: Frontend `4ebc1ae` → APIM `/v1` → Backend `d89622c`. Complemento del seguimiento de QA del 06/12.
 
 | Operación | Resultado y evidencia | Pendiente |
 |---|---|---|
 | G7 · Lectura de direcciones en checkout (#102) | **REAL**. `GET /api/v1/checkout/delivery-addresses` → `200` con una dirección guardada. Request ID `f0b93346-f987-4964-8e3b-7d9f133ad844`. | El `503 ADDRESS_SERVICE_UNAVAILABLE` del alta sigue documentado como bloqueo del POST. La lectura permitió continuar la prueba con una dirección existente. |
 | G6/G2 · Cotización (#102) | **REAL** vía BFF. `POST /api/v1/checkout/quotes` → `200`, S/ 79.90 de subtotal y S/ 8.00 de envío, total S/ 87.90. Request ID `2db93bce-86f2-45cd-8969-7f27ec016724`. | La homologación directa por módulo de #298 requiere su propia corrida. |
-| G6 · Cupón (#102) | **REAL vía API**. A las 19:35–19:45 UTC, `POST /api/v1/checkout/benefits` → `200` con `SAVE20` sin aplicar (request ID `c0f28fd8-878b-4a52-8edf-da125aa45b28`). A las 22:30:22.591 UTC, `POST /api/v1/checkout/quotes` → `200`, total S/ 87.90 (request ID `7fa369d4-20c5-40b7-9e27-52482788120e`). A las 22:30:25.418 UTC, `POST /api/v1/checkout/benefits` → `200`, descuento S/ 3.99 y total S/ 83.91 (request ID `3531a9ab-d8fc-4a43-8dea-721321348ca6`). G6 confirmó el importe. La corrida terminó en cotización. | Captura del resumen con descuento, doble clic, timeout y recuperación, y correo F‑034. |
+| G6 · Cupón (#102) | **REAL parcial vía API**. A las 19:35–19:45 UTC, `POST /api/v1/checkout/benefits` → `200` con `SAVE20` sin aplicar y total de S/ 87.90 (request ID `c0f28fd8-878b-4a52-8edf-da125aa45b28`). [Reporte de FE #102](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/102#issuecomment-7463243858). | Adjuntar la traza sanitizada del cupón aplicado antes de acreditarlo. Faltan la captura del resumen, doble clic, timeout y recuperación, y correo F‑034. |
 | G5 · Estado de pedidos (#102) | **REAL vía UI**. Los pedidos sintéticos `00110 PAGADO` y `00115 ANULADO` coinciden con la traza previa de Ventas. | El E2E de creación y el GET directo del titular de #298 siguen pendientes. |
-| G2/G5 · Seguimiento (#103) | **REAL parcial vía BFF**. A las 19:37 UTC una cuenta titular consultó sus pedidos y obtuvo `202 TRACKING_NOT_READY`. | Positivo con un pedido despachado y verificación del correo F‑035. |
+| G2/G5 · Seguimiento (#103) | **REAL parcial en despliegue**. Controles publicados: `401` sin sesión, `403 ORDERS_ACCESS_DENIED`, `404 ORDER_NOT_FOUND` y `200` al cargar la ruta de seguimiento. [FE #103](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/103). | Adjuntar la traza sanitizada de `202 TRACKING_NOT_READY` antes de acreditarlo. Faltan el positivo con un pedido despachado y la verificación del correo F‑035. |
 
 La inspección de Leo confirmó que checkout y pedidos heredan el timeout predeterminado de `forward-request` en APIM rev4. La inspección acredita la configuración de APIM; el timeout E2E requiere ejecutar la prueba controlada de #102.
 
