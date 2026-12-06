@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { Cart, CartItem, CartState, Prisma } from '@prisma/client';
 import { CommerceQuote } from '../catalog/wishlist-catalog';
 import { ApiError } from '../http/api-error';
+import { lockCartOwner } from './cart-owner-lock';
 
 export interface AddCartParams {
   sessionHash?: string;
@@ -150,8 +151,7 @@ export class CartService {
   }
 
   async lockOwner(tx: Prisma.TransactionClient, params: { customerId?: string; sessionHash?: string }): Promise<void> {
-    const owner = params.customerId ? `customer:${params.customerId}` : `session:${params.sessionHash}`;
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`cart:${owner}`}, 0))::text`;
+    await lockCartOwner(tx, params);
   }
 
   async getActiveItemQuantity(params: { customerId: string; sku: string }): Promise<number> {

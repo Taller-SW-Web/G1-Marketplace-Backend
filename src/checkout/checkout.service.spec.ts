@@ -817,6 +817,67 @@ describe('CheckoutService', () => {
     expect(retried.revalidationSource).toBe('MOCK');
   });
 
+  it('snapshots the owned cart row IDs and keeps them through preparation', async () => {
+    const itemId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const operation = { ...baseOperation(), state: CheckoutOperationState.PREPARING };
+    prisma.cart.findFirst.mockResolvedValue({ ...cart, customerId, items: cart.items.map(item => ({ ...item, id: itemId })) });
+    gateway.usesG5Sales.mockReturnValue(true);
+    quotes.replace(customerId, quote);
+    prisma.checkoutOperation.create.mockImplementation(async ({ data }) => Object.assign(operation, data));
+    prisma.checkoutOperation.findUnique.mockResolvedValueOnce(null).mockResolvedValue(operation);
+    prisma.checkoutOperation.updateMany.mockImplementation(async ({ data }) => {
+      Object.assign(operation, data);
+      return { count: 1 };
+    });
+    await service.prepare(customerId, { quoteId: quote.quoteId, cartVersion: quote.cartVersion, simulationConfirmed: true },
+      '33333333-3333-4333-8333-333333333333');
+    const data = expect.objectContaining({ preparedQuoteSnapshot: expect.objectContaining({
+      purchasedCartItems: [{ id: itemId, quantity: quote.lines[0].quantity }],
+    }) });
+    expect(prisma.checkoutOperation.create).toHaveBeenCalledWith({ data });
+    expect(prisma.checkoutOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data }));
+  });
+
+  it('cleans only the original purchased lines when a paid order is checked twice without email', async () => {
+    const orderId = 'PED-2026-00001';
+    const itemA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const itemB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const removedItem = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const operation = { ...baseOperation(), state: CheckoutOperationState.SUBMITTED, externalOrderId: orderId,
+      preparedQuoteSnapshot: { purchasedCartItems: [
+        { id: itemA, quantity: 2 }, { id: itemB, quantity: 1 }, { id: removedItem, quantity: 1 },
+      ] } };
+    prisma.checkoutOperation.findFirst.mockResolvedValue(operation);
+    const tx = {
+      $queryRaw: jest.fn(),
+      checkoutOperation: {
+        updateMany: jest.fn().mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 }),
+        findFirst: jest.fn().mockResolvedValue({ ...operation, state: CheckoutOperationState.SUCCEEDED }),
+      },
+      cart: { findFirst: jest.fn().mockResolvedValue({ items: [{ id: itemA, quantity: 3 }, { id: itemB, quantity: 1 }] }),
+        update: jest.fn() },
+      cartItem: { delete: jest.fn(), update: jest.fn() },
+    };
+    Object.assign(prisma, { $transaction: async (action: (transaction: typeof tx) => Promise<unknown>) => action(tx) });
+    gateway.getOrder.mockResolvedValue({ pedidoId: orderId, estado: 'PAGADO', total: quote.total,
+      createdAt: new Date().toISOString() });
+
+    await expect(service.getOperation(customerId, operation.id)).resolves.toMatchObject({ status: 200 });
+    await expect(service.getOperation(customerId, operation.id)).resolves.toMatchObject({ status: 200 });
+
+    expect(tx.checkoutOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: operation.id, customerId, externalOrderId: orderId, state: CheckoutOperationState.SUBMITTED },
+    }));
+    expect(tx.cart.findFirst).toHaveBeenCalledTimes(1);
+    expect(tx.cart.findFirst).toHaveBeenCalledWith({
+      where: { id: operation.cartId, customerId, state: 'ACTIVE' },
+      select: { items: { where: { id: { in: [itemA, itemB, removedItem] } }, select: { id: true, quantity: true } } },
+    });
+    expect(tx.cartItem.update.mock.calls).toEqual([[{ where: { id: itemA }, data: { quantity: { decrement: 2 } } }]]);
+    expect(tx.cartItem.delete.mock.calls).toEqual([[{ where: { id: itemB } }]]);
+    expect(tx.cart.update.mock.calls).toEqual([[{ where: { id: operation.cartId }, data: { version: { increment: 1 } } }]]);
+  });
+
   it('keeps an order SUBMITTED while Sales reports CREADO and persists only the encrypted contact email', async () => {
     const operation = baseOperation();
     prisma.checkoutOperation.findFirst.mockImplementation(async ({ where }) =>
