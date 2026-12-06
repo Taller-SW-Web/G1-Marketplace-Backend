@@ -8,7 +8,7 @@ Este documento cubre la entrega de documentación de [BE #164](https://github.co
 
 | Alcance | Referencia | Implementación y evidencia |
 | --- | --- | --- |
-| F-033 · render server-side | [Spec funcional](https://github.com/Taller-SW-Web/G1-Marketplace-SPECS/blob/main/SPECS/funcional/F-033-generar-plantilla-correo.md), [contrato interno](https://github.com/Taller-SW-Web/G1-Marketplace-SPECS/blob/main/SPECS/contrato-api/F-033-generar-plantilla-correo.md) y [componentes React](https://github.com/Taller-SW-Web/G1-Marketplace-SPECS/blob/main/SPECS/componentes-react/F-033-generar-plantilla-correo.md) | [Render del snapshot](../../../src/notifications/email-template.ts) y [pruebas de render](../../../src/notifications/email-template.spec.ts). El PR expone funciones internas de TypeScript. El endpoint `POST /internal/v1/notifications/render` de la spec y la correspondencia con los componentes React quedan para revisión de contrato y [FE #81](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/81). |
+| F-033 · render server-side | [Spec funcional](https://github.com/Taller-SW-Web/G1-Marketplace-SPECS/blob/main/SPECS/funcional/F-033-generar-plantilla-correo.md), [contrato interno](https://github.com/Taller-SW-Web/G1-Marketplace-SPECS/blob/main/SPECS/contrato-api/F-033-generar-plantilla-correo.md) y [componentes React](https://github.com/Taller-SW-Web/G1-Marketplace-SPECS/blob/main/SPECS/componentes-react/F-033-generar-plantilla-correo.md) | [Render del snapshot](../../../src/notifications/email-template.ts) y [pruebas de render](../../../src/notifications/email-template.spec.ts). El PR expone funciones internas de TypeScript. Por decisión del PO para H5, el endpoint `POST /internal/v1/notifications/render` y la capa React quedan fuera del corte; [FE #81](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/81#issuecomment-7227727083) queda para priorización posterior. No se creó una ruta HTTP de render. |
 | C-001 · Confirmación de compra | [Ficha visual C-001](https://github.com/Taller-SW-Web/G1-Marketplace-SPECS/blob/main/SPECS/ui/comunicaciones/C-001-correo-confirmacion-pedido.md) | Snapshot `ORDER_CONFIRMATION` con `PAGADO`. Diseño aprobado en [FE #156](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/156). |
 | C-002 · Aviso de despacho | [Ficha visual C-002](https://github.com/Taller-SW-Web/G1-Marketplace-SPECS/blob/main/SPECS/ui/comunicaciones/C-002-correo-actualizacion-despacho.md) | Snapshot `SHIPMENT_UPDATE` con `DESPACHADO`. La fecha estimada se omite si no llega. El render contempla otros estados de la spec y el adaptador de entrega comercial filtra el envío a `DESPACHADO`. |
 | G-MAIL · selección de transporte y ensayo | [Adaptador](../../../src/notifications/commercial-mail-transport.ts), [entrega](../../../src/notifications/commercial-mail-delivery.ts) y [runner de fixtures](../../../scripts/demo-commercial-mail.ts) | [Pruebas de entrega](../../../src/notifications/commercial-mail-delivery.spec.ts), [CI del PR #352](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/352/checks) y recibos de Brevo de esta guía. |
@@ -105,9 +105,26 @@ Los errores HTTP y el timeout tienen pruebas con dobles. La aceptación HTTP 201
 
 El destinatario se resuelve a partir de una fuente autorizada vinculada al pedido. El DTO de detalle actual de Ventas carece de correo. La cola propuesta guarda el ID del evento sin destinatario. El registro persistente de intentos y el uso de la clave de entrega quedan pendientes de conectar con `NotificationDelivery`. La deduplicación del runner actual se limita a la sesión de prueba.
 
+## Homologación C-001 en staging · 4 de diciembre de 2026
+
+La [corrida C-001 de #162](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/162#issuecomment-7423348009) usó el Preview `qa/c001-staging`, Backend `5daff653641b5e131ac4d8d21fc614946869413f` y Render deploy `dep-dc9f42nlot8c73c5f3g0`. Ventas simuló el pago: el pedido sintético `PED-2026-00116` quedó `PAGADO` por S/ 94,90, sin cobro real.
+
+| Hora Lima | Observación | Identificador |
+| --- | --- | --- |
+| 15:12:03 | BFF recuperó la operación original, HTTP 200; Ventas confirmó `PAGADO`. | `requestId` `8af57e69-a37b-45cb-b872-f2d488c770d9` |
+| 15:12:06 | Brevo aceptó el envío C-001, HTTP 201. | Entrega `ce5cd445-224d-45d6-9b9d-35d045d0fdb9` |
+| 15:23:04 | Reconsulta del mismo checkout, HTTP 200; el buzón conservó un solo correo (conteo 1 → 1). | `requestId` `be1d386d-6b69-4e9e-9c21-54aac68eb745` |
+
+El [informe con cuatro capturas saneadas](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/blob/b46b0a6e24ce57d38f6b1430307ae30bb7160c62/docs/evidencias/H5/giuliano/2026-12-04-c001/README.md) documenta los requests y la recepción. Sebastian validó el escenario y el conteo 1 → 1 en [#162, comentario #7424032336](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/162#issuecomment-7424032336). La pantalla de reconsulta rotulada «entorno local» se anota en el informe como discrepancia de interfaz; la evidencia de entorno procede del deploy y las trazas descritas, no de ese rótulo.
+
+## Evidencia C-002 en Render · corte histórico
+
+La [evidencia de #162, comentario #7204545580](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/162#issuecomment-7204545580) registra `DESPACHADO` para `PED-2026-90001`: Brevo HTTP 201 a las 17:08:37 Lima y un solo mensaje en el buzón después de reenviar el mismo `eventId` a las 17:09:12. La conciliación posterior identifica que este resultado pertenece al corte `f17896d7ee24876ffd33db1bb7dd91d65623ed37` y no acredita el SHA live actual ([#162, comentario #7224416501](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/162#issuecomment-7224416501)).
+
 ## Evidencia que falta del despliegue
 
-- Acordar los contratos de las dos señales y la fuente del destinatario. Conectar la consulta `PAGADO` y el consumidor de `shipment_mail_notice`. Configurar Brevo con Diego en staging.
-- Probar con un pedido y un buzón QA acordados. El borrador de la cola también considera eventos históricos, por lo que se debe controlar qué avisos procesa el primer ensayo.
-- Acreditar C-001 en `PAGADO`, C-002 en `DESPACHADO`, omisión de `ENTREGADO` y ausencia de reenvíos al repetir la consulta o el mismo evento. Cubrir fallo del proveedor y timeout en el entorno acordado.
-- Registrar URL y SHA o digest del despliegue, origen de cada señal, hora y resultado, recibo de Brevo y comprobación del buzón. La revisión independiente de esta documentación corresponde a Sebastián. El cierre integral conserva el resultado de BE #162, FE #82 y BE #163.
+- C-001 staging `PAGADO` y reconsulta sin duplicado ya están comprobados y validados por Sebastian; no repetir esa operación para actualizar la guía.
+- C-002 tiene entrega/deduplicación histórica reportada, pero no se verificó que ese resultado corresponda al SHA live actual. La documentación no lo atribuye al despliegue de C-001 ni a un corte posterior.
+- Los negativos/timeout de transporte en entorno autorizado, la revisión independiente de QA de seguridad y el cierre completo del contrato G-MAIL conservan su seguimiento en [BE #162](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/162) y [BE #163](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/163). No se enviaron correos ni requests durante esta actualización.
+- En las fichas visuales C-001/C-002 de SPECS, el campo «Enlace de Figma» sigue marcado pendiente; no encontré un enlace verificable que añadir. La guía enlaza las fichas, decisiones aprobadas y evidencia visual de FE #156/#323, sin inventar un frame.
+- La revisión independiente de esta guía corresponde a Sebastian. La nota local actualiza la trazabilidad/evidencia y no declara cerrados #162, #163, #164 o FE #82.
