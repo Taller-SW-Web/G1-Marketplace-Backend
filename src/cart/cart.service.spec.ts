@@ -657,6 +657,7 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
       version: 2,
       merged: false,
       adjustments: [],
+      priceChanges: [],
     });
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
@@ -675,6 +676,8 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
 
     expect(result.merged).toBe(false);
     expect(result.cartId).toBe('user-cart-1');
+    expect(result.adjustments).toEqual([]);
+    expect(result.priceChanges).toEqual([]);
   });
 
   it('RN-F020-03: creates customer cart if user has none and transfers anonymous items', async () => {
@@ -797,6 +800,7 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
     expect(result.merged).toBe(true);
     expect(result.version).toBe(6);
     expect(result.adjustments).toHaveLength(0);
+    expect(result.priceChanges).toEqual([]);
     // Quantity 2 + 3 = 5
     expect(mockTx.cartItem.update).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -860,6 +864,7 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
         reason: 'STOCK_LIMIT',
       },
     ]);
+    expect(result.priceChanges).toEqual([]);
     expect(mockTx.cartItem.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'user-item-2' },
@@ -882,7 +887,7 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
     expect(mockTx.cartItem.update).not.toHaveBeenCalled();
   });
 
-  it('RN-F020-02: revalidates prices and excludes OUT_OF_STOCK anonymous SKUs with STOCK_LIMIT adjustment', async () => {
+  it('RN-F020-02 / O-007: revalidates prices, emits priceChanges and excludes OUT_OF_STOCK anonymous SKUs with OUT_OF_STOCK adjustment', async () => {
     const anonCart = {
       id: 'anon-cart-real',
       currency: 'PEN',
@@ -928,7 +933,10 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
     const result = await service.mergeAnonymousCart({
       customerId: 'cust-123',
       sessionHash: 'hash-real',
-      revalidatedQuotes: new Map([['SKU-OK', { amount: 259, currency: 'PEN', version: 9 }]]),
+      revalidatedQuotes: new Map([
+        ['SKU-OK', { amount: 259, currency: 'PEN', version: 9 }],
+        ['SKU-OUT', { amount: 75, currency: 'PEN', version: 4 }],
+      ]),
       outOfStockSkus: new Set(['SKU-OUT']),
     });
 
@@ -939,7 +947,15 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
         sku: 'SKU-OUT',
         requestedQuantity: 2,
         confirmedQuantity: 0,
-        reason: 'STOCK_LIMIT',
+        reason: 'OUT_OF_STOCK',
+      },
+    ]);
+    expect(result.priceChanges).toEqual([
+      {
+        sku: 'SKU-OK',
+        previousUnitPrice: 100,
+        confirmedUnitPrice: 259,
+        currency: 'PEN',
       },
     ]);
     expect(mockTx.cartItem.create).toHaveBeenCalledTimes(1);
@@ -947,6 +963,172 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
     expect(created.sku).toBe('SKU-OK');
     expect(Number(created.unitPriceSnapshot)).toBe(259);
     expect(created.priceVersion).toBe('9');
+  });
+
+  it('O-007: excludes intact SKUs from adjustments while reporting OUT_OF_STOCK, COMMERCE_POLICY and STOCK_LIMIT', async () => {
+    const anonCart = {
+      id: 'anon-cart-mixed',
+      currency: 'PEN',
+      state: CartState.ACTIVE,
+      items: [
+        { id: 'a-1', sku: 'SKU-INTACT', quantity: 2, unitPriceSnapshot: new Prisma.Decimal(80) },
+        { id: 'a-2', sku: 'SKU-CAP-99', quantity: 50, unitPriceSnapshot: new Prisma.Decimal(40) },
+        { id: 'a-3', sku: 'SKU-POLICY', quantity: 4, unitPriceSnapshot: new Prisma.Decimal(120) },
+        { id: 'a-4', sku: 'SKU-OOS-ANON', quantity: 3, unitPriceSnapshot: new Prisma.Decimal(90) },
+        { id: 'a-5', sku: 'SKU-OOS-BOTH', quantity: 3, unitPriceSnapshot: new Prisma.Decimal(95) },
+      ],
+    };
+    const userCart = {
+      id: 'user-cart-mixed',
+      customerId: 'cust-123',
+      currency: 'PEN',
+      version: 4,
+      state: CartState.ACTIVE,
+      items: [
+        { id: 'u-1', sku: 'SKU-INTACT', quantity: 1, unitPriceSnapshot: new Prisma.Decimal(80) },
+        { id: 'u-2', sku: 'SKU-CAP-99', quantity: 60, unitPriceSnapshot: new Prisma.Decimal(40) },
+        { id: 'u-3', sku: 'SKU-POLICY', quantity: 2, unitPriceSnapshot: new Prisma.Decimal(120) },
+        { id: 'u-5', sku: 'SKU-OOS-BOTH', quantity: 2, unitPriceSnapshot: new Prisma.Decimal(95) },
+      ],
+    };
+
+    mockTx.cart.findFirst.mockResolvedValueOnce(anonCart);
+    mockTx.cart.findFirst.mockResolvedValueOnce(userCart);
+    mockTx.cartItem.update.mockResolvedValue({});
+    mockTx.cart.update.mockResolvedValueOnce({ id: 'user-cart-mixed', version: 5 });
+    mockTx.cart.update.mockResolvedValueOnce({ id: 'anon-cart-mixed', state: CartState.MERGED });
+
+    const result = await service.mergeAnonymousCart({
+      customerId: 'cust-123',
+      sessionHash: 'hash-mixed',
+      revalidatedQuotes: new Map([
+        ['SKU-INTACT', { amount: 80, currency: 'PEN', version: 2 }],
+        ['SKU-CAP-99', { amount: 40, currency: 'PEN', version: 2 }],
+        ['SKU-POLICY', { amount: 120, currency: 'PEN', version: 2 }],
+      ]),
+      outOfStockSkus: new Set(['SKU-OOS-ANON', 'SKU-OOS-BOTH']),
+      commercePolicyLimits: new Map([['SKU-POLICY', 5]]),
+    });
+
+    expect(result.adjustments).toEqual([
+      { sku: 'SKU-CAP-99', requestedQuantity: 110, confirmedQuantity: 99, reason: 'STOCK_LIMIT' },
+      { sku: 'SKU-POLICY', requestedQuantity: 6, confirmedQuantity: 5, reason: 'COMMERCE_POLICY' },
+      { sku: 'SKU-OOS-ANON', requestedQuantity: 3, confirmedQuantity: 0, reason: 'OUT_OF_STOCK' },
+      { sku: 'SKU-OOS-BOTH', requestedQuantity: 5, confirmedQuantity: 2, reason: 'OUT_OF_STOCK' },
+    ]);
+    expect(result.priceChanges).toEqual([]);
+    // Only intact, cap-99 and policy lines are updated; OUT_OF_STOCK lines are skipped.
+    expect(mockTx.cartItem.update).toHaveBeenCalledTimes(3);
+    expect(mockTx.cartItem.create).not.toHaveBeenCalled();
+  });
+
+  it('O-007: applies deterministic precedence OUT_OF_STOCK > COMMERCE_POLICY > STOCK_LIMIT when limits coincide', async () => {
+    const anonCart = {
+      id: 'anon-cart-prec',
+      currency: 'PEN',
+      state: CartState.ACTIVE,
+      items: [
+        { id: 'a-1', sku: 'SKU-ALL-THREE', quantity: 60, unitPriceSnapshot: new Prisma.Decimal(50) },
+        { id: 'a-2', sku: 'SKU-POLICY-VS-99', quantity: 60, unitPriceSnapshot: new Prisma.Decimal(50) },
+        { id: 'a-3', sku: 'SKU-TIE-LIMIT', quantity: 8, unitPriceSnapshot: new Prisma.Decimal(50) },
+        { id: 'a-4', sku: 'SKU-STOCK-STRICTER', quantity: 8, unitPriceSnapshot: new Prisma.Decimal(50) },
+      ],
+    };
+    const userCart = {
+      id: 'user-cart-prec',
+      customerId: 'cust-123',
+      currency: 'PEN',
+      version: 1,
+      state: CartState.ACTIVE,
+      items: [
+        { id: 'u-1', sku: 'SKU-ALL-THREE', quantity: 50, unitPriceSnapshot: new Prisma.Decimal(50) },
+        { id: 'u-2', sku: 'SKU-POLICY-VS-99', quantity: 50, unitPriceSnapshot: new Prisma.Decimal(50) },
+        { id: 'u-3', sku: 'SKU-TIE-LIMIT', quantity: 7, unitPriceSnapshot: new Prisma.Decimal(50) },
+        { id: 'u-4', sku: 'SKU-STOCK-STRICTER', quantity: 4, unitPriceSnapshot: new Prisma.Decimal(50) },
+      ],
+    };
+
+    mockTx.cart.findFirst.mockResolvedValueOnce(anonCart);
+    mockTx.cart.findFirst.mockResolvedValueOnce(userCart);
+    mockTx.cartItem.update.mockResolvedValue({});
+    mockTx.cart.update.mockResolvedValueOnce({ id: 'user-cart-prec', version: 2 });
+    mockTx.cart.update.mockResolvedValueOnce({ id: 'anon-cart-prec', state: CartState.MERGED });
+
+    const result = await service.mergeAnonymousCart({
+      customerId: 'cust-123',
+      sessionHash: 'hash-prec',
+      outOfStockSkus: new Set(['SKU-ALL-THREE']),
+      commercePolicyLimits: new Map([
+        ['SKU-ALL-THREE', 5],
+        ['SKU-POLICY-VS-99', 5],
+        ['SKU-TIE-LIMIT', 10],
+        ['SKU-STOCK-STRICTER', 10],
+      ]),
+      stockLimits: new Map([
+        ['SKU-TIE-LIMIT', 10],
+        ['SKU-STOCK-STRICTER', 4],
+      ]),
+    });
+
+    expect(result.adjustments).toEqual([
+      { sku: 'SKU-ALL-THREE', requestedQuantity: 110, confirmedQuantity: 50, reason: 'OUT_OF_STOCK' },
+      { sku: 'SKU-POLICY-VS-99', requestedQuantity: 110, confirmedQuantity: 5, reason: 'COMMERCE_POLICY' },
+      { sku: 'SKU-TIE-LIMIT', requestedQuantity: 15, confirmedQuantity: 10, reason: 'COMMERCE_POLICY' },
+      { sku: 'SKU-STOCK-STRICTER', requestedQuantity: 12, confirmedQuantity: 4, reason: 'STOCK_LIMIT' },
+    ]);
+  });
+
+  it('O-007: resolves reference price when SKU is in both carts and emits priceChanges alongside reductions', async () => {
+    const anonCart = {
+      id: 'anon-cart-price',
+      currency: 'PEN',
+      state: CartState.ACTIVE,
+      items: [
+        { id: 'a-1', sku: 'SKU-BOTH-ANON-STALE', quantity: 1, unitPriceSnapshot: new Prisma.Decimal(100) },
+        { id: 'a-2', sku: 'SKU-BOTH-USER-STALE', quantity: 1, unitPriceSnapshot: new Prisma.Decimal(120) },
+        { id: 'a-3', sku: 'SKU-PRICE-AND-CAP', quantity: 50, unitPriceSnapshot: new Prisma.Decimal(199.9) },
+        { id: 'a-4', sku: 'SKU-NULL-SNAPSHOT', quantity: 1, unitPriceSnapshot: null },
+      ],
+    };
+    const userCart = {
+      id: 'user-cart-price',
+      customerId: 'cust-123',
+      currency: 'PEN',
+      version: 3,
+      state: CartState.ACTIVE,
+      items: [
+        { id: 'u-1', sku: 'SKU-BOTH-ANON-STALE', quantity: 1, unitPriceSnapshot: new Prisma.Decimal(90) },
+        { id: 'u-2', sku: 'SKU-BOTH-USER-STALE', quantity: 1, unitPriceSnapshot: new Prisma.Decimal(90) },
+        { id: 'u-3', sku: 'SKU-PRICE-AND-CAP', quantity: 60, unitPriceSnapshot: new Prisma.Decimal(199.9) },
+      ],
+    };
+
+    mockTx.cart.findFirst.mockResolvedValueOnce(anonCart);
+    mockTx.cart.findFirst.mockResolvedValueOnce(userCart);
+    mockTx.cartItem.update.mockResolvedValue({});
+    mockTx.cartItem.create.mockResolvedValue({});
+    mockTx.cart.update.mockResolvedValueOnce({ id: 'user-cart-price', version: 4 });
+    mockTx.cart.update.mockResolvedValueOnce({ id: 'anon-cart-price', state: CartState.MERGED });
+
+    const result = await service.mergeAnonymousCart({
+      customerId: 'cust-123',
+      sessionHash: 'hash-price',
+      revalidatedQuotes: new Map([
+        ['SKU-BOTH-ANON-STALE', { amount: 120, currency: 'PEN', version: 5 }],
+        ['SKU-BOTH-USER-STALE', { amount: 120, currency: 'PEN', version: 5 }],
+        ['SKU-PRICE-AND-CAP', { amount: 229, currency: 'PEN', version: 6 }],
+        ['SKU-NULL-SNAPSHOT', { amount: 89.9, currency: 'PEN', version: 2 }],
+      ]),
+    });
+
+    expect(result.adjustments).toEqual([
+      { sku: 'SKU-PRICE-AND-CAP', requestedQuantity: 110, confirmedQuantity: 99, reason: 'STOCK_LIMIT' },
+    ]);
+    expect(result.priceChanges).toEqual([
+      { sku: 'SKU-BOTH-ANON-STALE', previousUnitPrice: 100, confirmedUnitPrice: 120, currency: 'PEN' },
+      { sku: 'SKU-BOTH-USER-STALE', previousUnitPrice: 90, confirmedUnitPrice: 120, currency: 'PEN' },
+      { sku: 'SKU-PRICE-AND-CAP', previousUnitPrice: 199.9, confirmedUnitPrice: 229, currency: 'PEN' },
+    ]);
   });
 });
 

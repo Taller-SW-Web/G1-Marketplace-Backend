@@ -49,11 +49,20 @@ export interface CartSnapshotDto {
 }
 
 
+export type MergeAdjustmentReason = 'OUT_OF_STOCK' | 'COMMERCE_POLICY' | 'STOCK_LIMIT';
+
 export interface MergeAdjustmentDto {
   sku: string;
   requestedQuantity: number;
   confirmedQuantity: number;
-  reason: 'STOCK_LIMIT' | 'COMMERCE_POLICY';
+  reason: MergeAdjustmentReason;
+}
+
+export interface MergePriceChangeDto {
+  sku: string;
+  previousUnitPrice: number;
+  confirmedUnitPrice: number;
+  currency: string;
 }
 
 export interface MoveToWishlistResultDto {
@@ -68,6 +77,7 @@ export interface CartMergeResultDto {
   version: number;
   merged: boolean;
   adjustments: MergeAdjustmentDto[];
+  priceChanges: MergePriceChangeDto[];
 }
 
 export interface AddItemResult {
@@ -77,6 +87,101 @@ export interface AddItemResult {
 }
 
 type CartWithItems = Cart & { items: CartItem[] };
+
+const MAX_CART_ITEM_QUANTITY = 99;
+
+function roundCurrencyAmount(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function toMoneyCents(value: number): number {
+  return Math.round(value * 100);
+}
+
+function parseSnapshotPrice(value: unknown): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric <= 0) return undefined;
+  return roundCurrencyAmount(numeric);
+}
+
+function normalizePositiveIntegerLimit(value: number | undefined): number | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) return undefined;
+  return value;
+}
+
+/**
+ * Resuelve la cantidad confirmada y el motivo de ajuste para una línea disponible durante la fusión.
+ * Precedencia cuando coinciden límites (después de OUT_OF_STOCK):
+ *   - Si ambos límites reducen la cantidad, prevalece el más restrictivo.
+ *   - En empate, prevalece COMMERCE_POLICY sobre STOCK_LIMIT.
+ */
+function resolveMergeQuantityCap(params: {
+  requestedQuantity: number;
+  commercePolicyLimit?: number;
+  stockLimit?: number;
+}): { confirmedQuantity: number; reason?: 'COMMERCE_POLICY' | 'STOCK_LIMIT' } {
+  const { requestedQuantity } = params;
+  const effectiveStockLimit = Math.min(
+    MAX_CART_ITEM_QUANTITY,
+    normalizePositiveIntegerLimit(params.stockLimit) ?? MAX_CART_ITEM_QUANTITY,
+  );
+  const effectiveCommerceLimit = normalizePositiveIntegerLimit(params.commercePolicyLimit);
+
+  const commerceBinds =
+    effectiveCommerceLimit !== undefined && effectiveCommerceLimit < requestedQuantity;
+  const stockBinds = effectiveStockLimit < requestedQuantity;
+
+  if (commerceBinds && stockBinds) {
+    if (effectiveCommerceLimit <= effectiveStockLimit) {
+      return { confirmedQuantity: effectiveCommerceLimit, reason: 'COMMERCE_POLICY' };
+    }
+    return { confirmedQuantity: effectiveStockLimit, reason: 'STOCK_LIMIT' };
+  }
+  if (commerceBinds) {
+    return { confirmedQuantity: effectiveCommerceLimit, reason: 'COMMERCE_POLICY' };
+  }
+  if (stockBinds) {
+    return { confirmedQuantity: effectiveStockLimit, reason: 'STOCK_LIMIT' };
+  }
+  return { confirmedQuantity: requestedQuantity };
+}
+
+/**
+ * Detecta cambios de precio unitario tras revalidación con G6 para líneas que permanecen en el carrito.
+ * Cuando el SKU existe en ambos carritos, prioriza el snapshot anónimo (último precio visto antes del login)
+ * y usa el snapshot previo del titular como respaldo si el anónimo ya coincidía con el vigente.
+ */
+function detectMergePriceChange(params: {
+  sku: string;
+  anonUnitPrice: unknown;
+  existingUnitPrice?: unknown;
+  validQuote?: CommerceQuote;
+}): MergePriceChangeDto | undefined {
+  const { sku, anonUnitPrice, existingUnitPrice, validQuote } = params;
+  if (!validQuote) return undefined;
+
+  const confirmedUnitPrice = roundCurrencyAmount(validQuote.amount);
+  const confirmedCents = toMoneyCents(confirmedUnitPrice);
+  const anonPrevious = parseSnapshotPrice(anonUnitPrice);
+  const existingPrevious = parseSnapshotPrice(existingUnitPrice);
+
+  let previousUnitPrice: number | undefined;
+  if (anonPrevious !== undefined && toMoneyCents(anonPrevious) !== confirmedCents) {
+    previousUnitPrice = anonPrevious;
+  } else if (existingPrevious !== undefined && toMoneyCents(existingPrevious) !== confirmedCents) {
+    previousUnitPrice = existingPrevious;
+  }
+
+  if (previousUnitPrice === undefined) return undefined;
+
+  return {
+    sku,
+    previousUnitPrice,
+    confirmedUnitPrice,
+    currency: validQuote.currency,
+  };
+}
 
 @Injectable()
 export class CartService {
@@ -630,15 +735,24 @@ export class CartService {
   }
 
   /**
-   * TASK-F020-BE-001 / TASK-F020-DB-001: Fusionar carrito anónimo al iniciar sesión (F-020)
+   * TASK-F020-BE-001 / TASK-F020-DB-001: Fusionar carrito anónimo al iniciar sesión (F-020 / O-007)
    */
   async mergeAnonymousCart(params: {
     customerId: string;
     sessionHash?: string;
     revalidatedQuotes?: ReadonlyMap<string, CommerceQuote>;
     outOfStockSkus?: ReadonlySet<string>;
+    commercePolicyLimits?: ReadonlyMap<string, number>;
+    stockLimits?: ReadonlyMap<string, number>;
   }): Promise<CartMergeResultDto> {
-    const { customerId, sessionHash, revalidatedQuotes, outOfStockSkus } = params;
+    const {
+      customerId,
+      sessionHash,
+      revalidatedQuotes,
+      outOfStockSkus,
+      commercePolicyLimits,
+      stockLimits,
+    } = params;
     if (!customerId) {
       throw new UnauthorizedException({ code: 'UNAUTHENTICATED' });
     }
@@ -652,6 +766,7 @@ export class CartService {
         version: userCart?.version ?? 0,
         merged: false,
         adjustments: [],
+        priceChanges: [],
       };
     }
 
@@ -674,6 +789,7 @@ export class CartService {
           version: userCart?.version ?? 0,
           merged: false,
           adjustments: [],
+          priceChanges: [],
         };
       }
 
@@ -696,6 +812,7 @@ export class CartService {
       }
 
       const adjustments: MergeAdjustmentDto[] = [];
+      const priceChanges: MergePriceChangeDto[] = [];
 
       // 3. Fusionar cada ítem del carrito anónimo al carrito del usuario (RN-F020-02)
       for (const anonItem of anonymousCart.items) {
@@ -711,29 +828,45 @@ export class CartService {
             ? quote
             : undefined;
 
+        const requestedQuantity = (existingItem?.quantity ?? 0) + anonItem.quantity;
+
+        // Precedencia máxima: OUT_OF_STOCK prima sobre COMMERCE_POLICY y STOCK_LIMIT.
         if (outOfStockSkus?.has(anonItem.sku)) {
           adjustments.push({
             sku: anonItem.sku,
-            requestedQuantity: (existingItem?.quantity ?? 0) + anonItem.quantity,
+            requestedQuantity,
             confirmedQuantity: existingItem?.quantity ?? 0,
-            reason: 'STOCK_LIMIT',
+            reason: 'OUT_OF_STOCK',
           });
           continue;
         }
 
+        const { confirmedQuantity, reason } = resolveMergeQuantityCap({
+          requestedQuantity,
+          commercePolicyLimit: commercePolicyLimits?.get(anonItem.sku),
+          stockLimit: stockLimits?.get(anonItem.sku),
+        });
+
+        if (reason) {
+          adjustments.push({
+            sku: anonItem.sku,
+            requestedQuantity,
+            confirmedQuantity,
+            reason,
+          });
+        }
+
+        const priceChange = detectMergePriceChange({
+          sku: anonItem.sku,
+          anonUnitPrice: anonItem.unitPriceSnapshot,
+          existingUnitPrice: existingItem?.unitPriceSnapshot,
+          validQuote,
+        });
+        if (priceChange) {
+          priceChanges.push(priceChange);
+        }
+
         if (existingItem) {
-          const requestedQuantity = existingItem.quantity + anonItem.quantity;
-          const confirmedQuantity = Math.min(99, requestedQuantity);
-
-          if (requestedQuantity > 99) {
-            adjustments.push({
-              sku: anonItem.sku,
-              requestedQuantity,
-              confirmedQuantity: 99,
-              reason: 'STOCK_LIMIT',
-            });
-          }
-
           await tx.cartItem.update({
             where: { id: existingItem.id },
             data: {
@@ -756,7 +889,7 @@ export class CartService {
               sku: anonItem.sku,
               productId: anonItem.productId,
               variantId: anonItem.variantId,
-              quantity: anonItem.quantity,
+              quantity: confirmedQuantity,
               unitPriceSnapshot: validQuote
                 ? new Prisma.Decimal(validQuote.amount)
                 : anonItem.unitPriceSnapshot,
@@ -792,6 +925,7 @@ export class CartService {
         version: updatedUserCart.version,
         merged: true,
         adjustments,
+        priceChanges,
       };
     });
   }
