@@ -12,16 +12,37 @@ export const SOURCE_CONTRACTS = [
 export const CONTRACTED_CART_ROUTES = [
   {
     sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}',
-    publicOperation: 'DELETE /v1/carts/current/items/{sku}',
+    publicOperation: 'DELETE /carts/current/items/{sku}',
   },
   {
     sourceOperation: 'POST /api/v1/carts/current/merge-anonymous',
-    publicOperation: 'POST /v1/carts/current/merge-anonymous',
+    publicOperation: 'POST /carts/current/merge-anonymous',
   },
   {
     sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist',
-    publicOperation: 'POST /v1/carts/current/items/{sku}/move-to-wishlist',
+    publicOperation: 'POST /carts/current/items/{sku}/move-to-wishlist',
   },
+];
+
+export const CART_ROUTE_ALIASES = [
+  { sourceOperation: 'GET /api/v1/carts/current', sourcePath: '/api/v1/carts', publicPath: '/carts' },
+  { sourceOperation: 'GET /api/v1/carts/current', sourcePath: '/api/cart/current', publicPath: '/cart/current' },
+  { sourceOperation: 'GET /api/v1/carts/current', sourcePath: '/api/cart', publicPath: '/cart' },
+  { sourceOperation: 'POST /api/v1/carts/current/items', sourcePath: '/api/v1/carts/items', publicPath: '/carts/items' },
+  { sourceOperation: 'POST /api/v1/carts/current/items', sourcePath: '/api/cart/current/items', publicPath: '/cart/current/items' },
+  { sourceOperation: 'POST /api/v1/carts/current/items', sourcePath: '/api/cart/items', publicPath: '/cart/items' },
+  { sourceOperation: 'PATCH /api/v1/carts/current/items/{sku}', sourcePath: '/api/v1/carts/items/{sku}', publicPath: '/carts/items/{sku}' },
+  { sourceOperation: 'PATCH /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/current/items/{sku}', publicPath: '/cart/current/items/{sku}' },
+  { sourceOperation: 'PATCH /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/items/{sku}', publicPath: '/cart/items/{sku}' },
+  { sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}', sourcePath: '/api/v1/carts/items/{sku}', publicPath: '/carts/items/{sku}' },
+  { sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/current/items/{sku}', publicPath: '/cart/current/items/{sku}' },
+  { sourceOperation: 'DELETE /api/v1/carts/current/items/{sku}', sourcePath: '/api/cart/items/{sku}', publicPath: '/cart/items/{sku}' },
+  { sourceOperation: 'POST /api/v1/carts/current/merge-anonymous', sourcePath: '/api/v1/carts/merge-anonymous', publicPath: '/carts/merge-anonymous' },
+  { sourceOperation: 'POST /api/v1/carts/current/merge-anonymous', sourcePath: '/api/cart/current/merge-anonymous', publicPath: '/cart/current/merge-anonymous' },
+  { sourceOperation: 'POST /api/v1/carts/current/merge-anonymous', sourcePath: '/api/cart/merge-anonymous', publicPath: '/cart/merge-anonymous' },
+  { sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist', sourcePath: '/api/v1/carts/items/{sku}/move-to-wishlist', publicPath: '/carts/items/{sku}/move-to-wishlist' },
+  { sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist', sourcePath: '/api/cart/current/items/{sku}/move-to-wishlist', publicPath: '/cart/current/items/{sku}/move-to-wishlist' },
+  { sourceOperation: 'POST /api/v1/carts/current/items/{sku}/move-to-wishlist', sourcePath: '/api/cart/items/{sku}/move-to-wishlist', publicPath: '/cart/items/{sku}/move-to-wishlist' },
 ];
 
 export const BLOCKED_ROUTES = [];
@@ -34,7 +55,7 @@ export const OPENAPI_METHODS = new Set([
 
 const ROOT = process.cwd();
 const CONTRACTS_DIR = join(ROOT, 'docs', 'contratos');
-const OUTPUT_FILE = join(ROOT, 'docs', 'apim', 'marketplace-bff-v1.subset.openapi.yaml');
+const OUTPUT_FILE = join(ROOT, 'docs', 'apim', 'marketplace-bff-v1.openapi.yaml');
 
 function parseYamlKey(line, indentation) {
   const spaces = ' '.repeat(indentation);
@@ -216,12 +237,43 @@ function rewriteReferenceString(reference, sourceRenames) {
 function rewriteJsonReferences(value, sourceRenames) {
   if (Array.isArray(value)) return value.map((entry) => rewriteJsonReferences(entry, sourceRenames));
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [
+  const rewritten = Object.fromEntries(Object.entries(value).map(([key, entry]) => [
     key,
     key === '$ref' && typeof entry === 'string'
       ? rewriteReferenceString(entry, sourceRenames)
-      : rewriteJsonReferences(entry, sourceRenames),
+      : key === 'security' && Array.isArray(entry)
+        ? entry.map((requirement) => Object.fromEntries(Object.entries(requirement).map(([name, scopes]) => [
+          sourceRenames.get(`securitySchemes/${name}`) ?? name,
+          rewriteJsonReferences(scopes, sourceRenames),
+        ])))
+        : rewriteJsonReferences(entry, sourceRenames),
   ]));
+  if (Array.isArray(rewritten.type)) {
+    const types = rewritten.type.filter((type) => type !== 'null');
+    if (rewritten.type.length - types.length !== 1 || types.length !== 1) {
+      throw new Error(`No se puede representar el tipo OpenAPI 3.1 en 3.0.3: ${JSON.stringify(rewritten.type)}`);
+    }
+    rewritten.type = types[0];
+    rewritten.nullable = true;
+  }
+  if (Object.hasOwn(rewritten, 'const')) {
+    if (Array.isArray(rewritten.enum) && !rewritten.enum.some((value) => JSON.stringify(value) === JSON.stringify(rewritten.const))) {
+      throw new Error(`El valor const no coincide con enum en OpenAPI 3.0.3: ${JSON.stringify(rewritten.const)}`);
+    }
+    rewritten.enum = [rewritten.const];
+    delete rewritten.const;
+  }
+  for (const keyword of ['anyOf', 'oneOf']) {
+    const alternatives = rewritten[keyword];
+    if (!Array.isArray(alternatives) || !alternatives.some((alternative) => alternative?.type === 'null')) continue;
+    const nonNull = alternatives.filter((alternative) => alternative?.type !== 'null');
+    if (nonNull.length !== 1 || typeof nonNull[0].type !== 'string') {
+      throw new Error(`No se puede representar ${keyword} con null en OpenAPI 3.0.3`);
+    }
+    delete rewritten[keyword];
+    return { ...nonNull[0], ...rewritten, nullable: true };
+  }
+  return rewritten;
 }
 
 function rewriteYamlReferences(text, sourceRenames) {
@@ -234,6 +286,10 @@ function rewriteYamlReferences(text, sourceRenames) {
     const newRef = `#/components/${section}/${newName.replaceAll('~', '~0').replaceAll('/', '~1')}`;
     const escaped = oldRef.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     result = result.replace(new RegExp(`${escaped}(?=$|[\\s\\"',})\\]])`, 'g'), newRef);
+    if (section === 'securitySchemes') {
+      const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      result = result.replace(new RegExp(`^(\\s*-\\s*)${escapedName}(?=\\s*:)`, 'gm'), `$1${newName}`);
+    }
   }
   return result;
 }
@@ -297,9 +353,28 @@ function yamlMapEntry(key, value, indentation) {
 }
 
 function publicPathFor(path) {
-  if (path === '/api/v1') return '/v1';
-  if (path.startsWith('/api/v1/')) return path.slice('/api'.length);
+  const rootRoutes = new Map([
+    ['/', '/'],
+    ['/health', '/health'],
+    ['/ready', '/ready'],
+    ['/live', '/live'],
+    ['/docs', '/docs'],
+    ['/docs/specs', '/docs/specs'],
+    ['/docs/specs/{file}', '/docs/specs/{file}'],
+    ['/metrics', '/metrics'],
+  ]);
+  if (rootRoutes.has(path)) return rootRoutes.get(path);
+  if (path === '/api/v1') return '/';
+  if (path.startsWith('/api/v1/')) return path.slice('/api/v1'.length);
+  if (path === '/api/cart' || path.startsWith('/api/cart/')) return path.slice('/api'.length);
   return undefined;
+}
+
+function defaultBackendPathFor(publicPath) {
+  if (publicPath === '/' || ['/health', '/ready', '/live', '/docs', '/metrics'].includes(publicPath) ||
+      publicPath === '/docs/specs' || publicPath.startsWith('/docs/specs/')) return publicPath;
+  if (publicPath === '/cart' || publicPath.startsWith('/cart/')) return `/api${publicPath}`;
+  return `/api/v1${publicPath}`;
 }
 
 function methodsInYamlBlock(block) {
@@ -347,6 +422,205 @@ function mapPathKeyLine(line, publicPath) {
   return `  ${quote(publicPath)}:${line.slice(colon + 1)}`;
 }
 
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function errorResponse(description) {
+  return {
+    description,
+    content: {
+      'application/json': {
+        schema: {
+          type: 'object',
+          required: ['error'],
+          properties: { error: { type: 'string' } },
+        },
+      },
+    },
+  };
+}
+
+function metricsErrorResponse(description) {
+  return {
+    description,
+    content: {
+      'application/json': {
+        schema: {
+          type: 'object',
+          required: ['code', 'message'],
+          properties: { code: { type: 'string' }, message: { type: 'string' } },
+        },
+      },
+    },
+  };
+}
+
+function readinessOperation(operation, operationId, route, summary) {
+  const result = clone(operation);
+  result.operationId = operationId;
+  result.summary = summary;
+  result.description = 'Comprueba la disponibilidad de la API y su dependencia PostgreSQL.';
+  result['x-backend-path'] = route;
+  return result;
+}
+
+function operationalOperations(sources, renames) {
+  const h3 = sources.find(({ id }) => id === 'h3');
+  const sourceReadiness = h3?.document.paths['/health']?.get;
+  if (!sourceReadiness) throw new Error('Falta GET /health en el contrato fuente H3');
+  const readiness = rewriteJsonReferences(sourceReadiness, renames.get('h3'));
+  const readinessResponse = readinessOperation(readiness, 'readinessRoot', '/', 'Comprobar disponibilidad en la ruta raíz');
+  const readyResponse = readinessOperation(readiness, 'readinessReady', '/ready', 'Comprobar readiness del servicio');
+  const simpleError = errorResponse('Error al servir la documentación o métricas.');
+  const internalError = metricsErrorResponse('Token operativo ausente o inválido, o métricas no configuradas.');
+
+  return [
+    {
+      sourcePath: '/',
+      operation: readinessResponse,
+      file: 'src/health/health.controller.ts',
+    },
+    {
+      sourcePath: '/ready',
+      operation: readyResponse,
+      file: 'src/health/health.controller.ts',
+    },
+    {
+      sourcePath: '/live',
+      file: 'src/health/health.controller.ts',
+      operation: {
+        operationId: 'liveness',
+        tags: ['System'],
+        summary: 'Comprobar que el proceso está activo',
+        'x-backend-path': '/live',
+        responses: {
+          '200': {
+            description: 'Proceso activo',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['status', 'service', 'timestamp'],
+                  properties: {
+                    status: { type: 'string', enum: ['UP'] },
+                    service: { type: 'string' },
+                    timestamp: { type: 'string', format: 'date-time' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    {
+      sourcePath: '/docs',
+      file: 'src/docs/docs.controller.ts',
+      operation: {
+        operationId: 'apiDocumentationPage',
+        tags: ['Operational'],
+        summary: 'Abrir la documentación interactiva de la API',
+        'x-backend-path': '/docs',
+        responses: {
+          '200': {
+            description: 'Página HTML de Swagger UI',
+            content: { 'text/html': { schema: { type: 'string' } } },
+          },
+        },
+      },
+    },
+    {
+      sourcePath: '/docs/specs',
+      file: 'src/docs/docs.controller.ts',
+      operation: {
+        operationId: 'listApiSpecifications',
+        tags: ['Operational'],
+        summary: 'Listar contratos OpenAPI disponibles',
+        'x-backend-path': '/docs/specs',
+        responses: {
+          '200': {
+            description: 'Contratos disponibles en el entorno',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    required: ['name', 'url'],
+                    properties: { name: { type: 'string' }, url: { type: 'string' } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    {
+      sourcePath: '/docs/specs/{file}',
+      file: 'src/docs/docs.controller.ts',
+      operation: {
+        operationId: 'getApiSpecification',
+        tags: ['Operational'],
+        summary: 'Obtener un contrato OpenAPI disponible',
+        'x-backend-path': '/docs/specs/{file}',
+        parameters: [
+          {
+            name: 'file',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*\\.(?:ya?ml|json)$' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Contenido del contrato solicitado',
+            content: {
+              'application/json': { schema: { type: 'string' } },
+              'application/yaml': { schema: { type: 'string' } },
+            },
+          },
+          '404': simpleError,
+        },
+      },
+    },
+    {
+      sourcePath: '/metrics',
+      file: 'src/observability/metrics.controller.ts',
+      operation: {
+        operationId: 'getInternalMetrics',
+        tags: ['Operational'],
+        summary: 'Obtener métricas operativas internas',
+        description: 'Endpoint interno. Requiere el token configurado por el operador; no publicar ni registrar su valor.',
+        'x-backend-path': '/metrics',
+        'x-internal': true,
+        parameters: [
+          {
+            name: 'format',
+            in: 'query',
+            required: false,
+            schema: { type: 'string' },
+            description: 'Use prometheus para solicitar texto Prometheus; otros valores devuelven JSON.',
+          },
+        ],
+        security: [{ metricsToken: [] }],
+        responses: {
+          '200': {
+            description: 'Snapshot de métricas en JSON o formato Prometheus',
+            content: {
+              'application/json': { schema: { type: 'object', additionalProperties: true } },
+              'text/plain': { schema: { type: 'string' } },
+            },
+          },
+          '401': internalError,
+          '503': internalError,
+        },
+      },
+    },
+  ];
+}
+
 export function buildOpenApiArtifact() {
   const sources = readSources();
   const renames = componentRenameMaps(sources);
@@ -357,22 +631,25 @@ export function buildOpenApiArtifact() {
   const sourceSecurityErrors = [];
   const emittedOperations = new Set();
 
-  function appendPath(source, sourcePath, methods, block) {
-    if (sourcePath === '/health' && source.id === 'h3') {
-      sourcePathsOutsideV1.push(`${methods.join(',').toUpperCase()} ${sourcePath}`);
-      return;
+  function appendPath(source, sourcePath, methods, block, metadata = {}) {
+    if (source.id && !sourcePath.startsWith('/api/v1/')) {
+      for (const method of methods) sourcePathsOutsideV1.push(`${method.toUpperCase()} ${sourcePath}`);
     }
-    const publicPath = publicPathFor(sourcePath);
-    if (!publicPath) {
-      sourcePathsOutsideV1.push(`${methods.join(',').toUpperCase()} ${sourcePath}`);
-      return;
-    }
+    const publicPath = metadata.publicPath ?? publicPathFor(sourcePath);
+    if (!publicPath) throw new Error(`Ruta fuente sin mapeo público: ${sourcePath}`);
     if (methods.length === 0) throw new Error(`${source.file} ${sourcePath} no contiene operaciones`);
     for (const method of methods) {
       const key = `${method.toUpperCase()} ${sourcePath}`;
       if (emittedOperations.has(key)) throw new Error(`Operacion duplicada en fuentes: ${key}`);
       emittedOperations.add(key);
-      operationSources.push({ method: method.toUpperCase(), sourcePath, publicPath, file: source.file });
+      operationSources.push({
+        method: method.toUpperCase(),
+        sourcePath,
+        publicPath,
+        file: source.file,
+        kind: metadata.kind ?? 'contract',
+        ...(metadata.sourceOperations?.[method] ? { sourceOperation: metadata.sourceOperations[method] } : {}),
+      });
     }
     pathBlocks.push(block);
   }
@@ -392,13 +669,8 @@ export function buildOpenApiArtifact() {
         let block = filterBlockedYamlMethods(entry.lines, entry.key);
         const sourcePath = entry.key;
         const publicPath = publicPathFor(sourcePath);
-        if (sourcePath === '/health' && source.id === 'h3') {
-          appendPath(source, sourcePath, methods, []);
-          continue;
-        }
         if (!publicPath) {
-          appendPath(source, sourcePath, methods, []);
-          continue;
+          throw new Error(`Ruta fuente sin mapeo público: ${sourcePath}`);
         }
         block[0] = mapPathKeyLine(block[0], publicPath);
         block = addInheritedYamlSecurity(block, inheritedSecurity);
@@ -429,20 +701,18 @@ export function buildOpenApiArtifact() {
     for (const [sourcePath, originalPathItem] of Object.entries(source.document.paths)) {
       const methods = allowedMethods(sourcePath, methodsInJsonPathItem(originalPathItem));
       if (methods.length === 0) continue;
-      if (sourcePath === '/health' && source.id === 'h3') {
-        appendPath(source, sourcePath, methods, []);
-        continue;
-      }
       const publicPath = publicPathFor(sourcePath);
       if (!publicPath) {
-        appendPath(source, sourcePath, methods, []);
-        continue;
+        throw new Error(`Ruta fuente sin mapeo público: ${sourcePath}`);
       }
-      const pathItem = rewriteJsonReferences(filterBlockedJsonMethods(originalPathItem, methods), sourceRenames);
+      const pathItem = rewriteJsonReferences(clone(filterBlockedJsonMethods(originalPathItem, methods)), sourceRenames);
       if (source.document.security !== undefined && source.document.security.length > 0) {
         for (const method of methods) {
           if (pathItem[method].security === undefined) pathItem[method].security = source.document.security;
         }
+      }
+      if (sourcePath !== defaultBackendPathFor(publicPath)) {
+        for (const method of methods) pathItem[method]['x-backend-path'] = sourcePath;
       }
       const block = yamlMapEntry(publicPath, pathItem, 2).split('\n');
       appendPath(source, sourcePath, methods, block);
@@ -459,9 +729,90 @@ export function buildOpenApiArtifact() {
     }
   }
 
-  const contractedOperations = operationSources.filter(({ sourcePath }) => sourcePath.startsWith('/api/v1/'));
-  if (contractedOperations.length !== 41) {
-    throw new Error(`Se esperaban 41 operaciones bajo /api/v1 y se encontraron ${contractedOperations.length}`);
+  const h3 = sources.find(({ id }) => id === 'h3');
+  const aliasPaths = new Map();
+  for (const alias of CART_ROUTE_ALIASES) {
+    const separator = alias.sourceOperation.indexOf(' ');
+    const method = alias.sourceOperation.slice(0, separator).toLowerCase();
+    const canonicalPath = alias.sourceOperation.slice(separator + 1);
+    const originalOperation = h3?.document.paths[canonicalPath]?.[method];
+    if (!originalOperation) throw new Error(`Falta la operacion fuente del alias: ${alias.sourceOperation}`);
+    const operation = rewriteJsonReferences(clone(originalOperation), renames.get('h3'));
+    const aliasName = alias.publicPath
+      .replace(/^\/v1\/?/, '')
+      .replace(/[{}]/g, '')
+      .split('/')
+      .filter(Boolean)
+      .map((part) => `${part[0].toUpperCase()}${part.slice(1)}`)
+      .join('') || 'Root';
+    operation.operationId = `${operation.operationId ?? method}Deprecated${aliasName}`;
+    operation.deprecated = true;
+    operation['x-backend-path'] = alias.sourcePath;
+    operation.description = [
+      operation.description,
+      `Alias heredado obsoleto; ruta real del backend: ${alias.sourcePath}.`,
+    ].filter(Boolean).join('\n\n');
+    const entry = aliasPaths.get(alias.publicPath) ?? {
+      sourcePath: alias.sourcePath,
+      pathItem: {},
+      sourceOperations: {},
+    };
+    if (entry.sourcePath !== alias.sourcePath || entry.pathItem[method]) {
+      throw new Error(`Alias duplicado o inconsistente: ${method.toUpperCase()} ${alias.publicPath}`);
+    }
+    entry.pathItem[method] = operation;
+    entry.sourceOperations[method] = alias.sourceOperation;
+    aliasPaths.set(alias.publicPath, entry);
+  }
+  for (const [publicPath, alias] of aliasPaths) {
+    const methods = Object.keys(alias.pathItem);
+    const block = yamlMapEntry(publicPath, alias.pathItem, 2).split('\n');
+    appendPath(
+      { file: 'src/cart/cart.controller.ts' },
+      alias.sourcePath,
+      methods,
+      block,
+      { kind: 'alias', publicPath, sourceOperations: alias.sourceOperations },
+    );
+  }
+
+  for (const route of operationalOperations(sources, renames)) {
+    const publicPath = publicPathFor(route.sourcePath);
+    if (!publicPath) throw new Error(`Ruta operativa sin mapeo público: ${route.sourcePath}`);
+    const block = yamlMapEntry(publicPath, { get: route.operation }, 2).split('\n');
+    appendPath(
+      { file: route.file },
+      route.sourcePath,
+      ['get'],
+      block,
+      { kind: 'operational', publicPath },
+    );
+  }
+
+  const securitySchemes = componentSections.get('securitySchemes') ?? [];
+  if (securitySchemes.some((entry) => parseYamlKey(entry.split('\n')[0], 4)?.key === 'metricsToken')) {
+    throw new Error('El esquema securitySchemes/metricsToken ya está definido por una fuente');
+  }
+  securitySchemes.push(yamlMapEntry('metricsToken', {
+    type: 'apiKey',
+    in: 'header',
+    name: 'x-metrics-token',
+    description: 'Token operativo configurado en METRICS_API_KEY; el valor es secreto y no se documenta.',
+  }, 4));
+  componentSections.set('securitySchemes', securitySchemes);
+
+  const contractedOperations = operationSources.filter(({ kind, sourcePath }) =>
+    kind === 'contract' && sourcePath.startsWith('/api/v1/'));
+  const aliasOperations = operationSources.filter(({ kind }) => kind === 'alias');
+  const generatedOperationalOperations = operationSources.filter(({ kind }) => kind === 'operational');
+  if (contractedOperations.length !== 42) {
+    throw new Error(`Se esperaban 42 operaciones de negocio bajo /api/v1 y se encontraron ${contractedOperations.length}`);
+  }
+  if (aliasOperations.length !== 18) {
+    throw new Error(`Se esperaban 18 operaciones alias del carrito y se encontraron ${aliasOperations.length}`);
+  }
+  if (operationSources.length !== 68 || generatedOperationalOperations.length !== 7) {
+    throw new Error(`Se esperaban 68 operaciones totales (42 negocio, 18 aliases, 8 operativas); se encontraron ${operationSources.length}`);
   }
   const contractedOperationKeys = new Set(contractedOperations.map(({ method, sourcePath }) => `${method} ${sourcePath}`));
   for (const { sourceOperation } of CONTRACTED_CART_ROUTES) {
@@ -477,8 +828,8 @@ export function buildOpenApiArtifact() {
   const pathsText = pathBlocks.map((block) => {
     const firstLine = block[0];
     const parsed = parseYamlKey(firstLine, 2);
-    if (!parsed || !parsed.key.startsWith('/v1/')) {
-      throw new Error(`Ruta consolidada inválida: ${firstLine}`);
+    if (!parsed || !parsed.key.startsWith('/') || parsed.key === '/v1' || parsed.key.startsWith('/v1/')) {
+      throw new Error(`Path inválido o duplicado con el sufijo APIM: ${firstLine}`);
     }
     if (outputPaths.has(parsed.key)) throw new Error(`Ruta duplicada al consolidar: ${parsed.key}`);
     outputPaths.add(parsed.key);
@@ -497,23 +848,45 @@ export function buildOpenApiArtifact() {
     ? BLOCKED_ROUTES.map(({ operation }) => `  - ${quote(operation)}`).join('\n')
     : '  []';
   const sourceText = SOURCE_CONTRACTS.map(({ file }) => `  - ${quote(`docs/contratos/${file}`)}`).join('\n');
+  const inventorySources = [
+    ...SOURCE_CONTRACTS.map(({ file }) => `docs/contratos/${file}`),
+    'src/cart/cart.controller.ts',
+    'src/docs/docs.controller.ts',
+    'src/health/health.controller.ts',
+    'src/orders/orders.controller.ts',
+    'src/orders/reorder.service.ts',
+    'src/observability/metrics.controller.ts',
+  ].map((source) => `  - ${quote(source)}`).join('\n');
+  const allOperations = operationSources;
+  const operationalOperationCount = allOperations.length - contractedOperations.length - aliasOperations.length;
   const output = [
-    'openapi: 3.1.0',
+    'openapi: 3.0.3',
     'info:',
-    '  title: "Marketplace BFF APIM /v1 - contracted subset"',
-    '  version: "1.0.0"',
+    '  title: "Marketplace BFF - complete APIM route contract"',
+    '  version: "2.0.0"',
     '  description: >-',
-    '    Import candidate containing only the 41 documented /api/v1 operations from the five source contracts.',
-    '    This is a contracted subset of the BFF, not the complete BFF contract. It has no backend server URL.',
-    '    It does not configure, import, or deploy an APIM API or backend.',
-    'x-artifact-scope: "contracted-subset-of-bff-not-complete-contract"',
+    '    Complete inventory of 68 backend method/path combinations: 42 business operations,',
+    '    18 deprecated cart aliases, and 8 operational routes. Paths are relative to the',
+    '    configured APIM API URL suffix v1; x-backend-path documents exceptional routing.',
+    '    Import into the existing API only with the companion routing policy candidate.',
+    'servers:',
+    '  - url: "https://g1-marketplace-backend.onrender.com"',
+    '    description: "Confirmed backend origin; the APIM policy rewrites operation paths."',
+    'x-apim-api-id: "marketplace-api"',
+    'x-apim-api-url-suffix: "v1"',
+    'x-artifact-scope: "complete-backend-route-inventory"',
+    'x-operation-inventory:',
+    `  business: ${contractedOperations.length}`,
+    `  deprecated-cart-aliases: ${aliasOperations.length}`,
+    `  operational: ${operationalOperationCount}`,
     'x-source-contracts:',
     sourceText,
+    'x-route-inventory-sources:',
+    inventorySources,
     'x-excluded-source-routes:',
-    '  - "GET /health"',
+    '  []',
     'x-blocked-uncontracted-bff-routes:',
     blockedText,
-    'x-backend-host-configured: false',
     ...(sourceSecurityErrors.length > 0
       ? ['x-source-security-errors:', sourceSecurityErrors.join('\n')]
       : []),
@@ -528,6 +901,7 @@ export function buildOpenApiArtifact() {
     output,
     operationSources,
     contractedOperations,
+    allOperations,
     sourcePathsOutsideV1,
     componentSections,
     renames,
@@ -536,7 +910,7 @@ export function buildOpenApiArtifact() {
 }
 
 export function expectedOperationKeys(result) {
-  return result.contractedOperations.map(({ method, publicPath }) => `${method} ${publicPath}`).sort();
+  return result.allOperations.map(({ method, publicPath }) => `${method} ${publicPath}`).sort();
 }
 
 export function outputPathOperations(text) {
