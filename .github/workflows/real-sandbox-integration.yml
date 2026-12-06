@@ -3,6 +3,14 @@ name: REAL Sandbox Integration (BE #298)
 on:
   workflow_dispatch:
     inputs:
+      scope:
+        description: Casos que se ejecutarán
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - g7-jwks
       timeout_ms:
         description: Timeout por petición en ms
         required: false
@@ -23,10 +31,13 @@ jobs:
       G6_SANDBOX_API_KEY: ${{ secrets.G6_SANDBOX_API_KEY }}
       G7_SANDBOX_URL: ${{ secrets.G7_SANDBOX_URL }}
       G7_SANDBOX_TOKEN: ${{ secrets.G7_SANDBOX_TOKEN }}
+      G7_SANDBOX_JWKS_URL: ${{ vars.G7_SANDBOX_JWKS_URL }}
+      G7_SANDBOX_API_KEY: ${{ inputs.scope == 'g7-jwks' && secrets.G7_SANDBOX_API_KEY || '' }}
       G5_SANDBOX_URL: ${{ secrets.G5_SANDBOX_URL }}
       G5_SANDBOX_TOKEN: ${{ secrets.G5_SANDBOX_TOKEN }}
       G2_SANDBOX_URL: ${{ secrets.G2_SANDBOX_URL }}
       G2_SANDBOX_TOKEN: ${{ secrets.G2_SANDBOX_TOKEN }}
+      REAL_SANDBOX_SCOPE: ${{ inputs.scope }}
       REAL_SANDBOX_TIMEOUT_MS: ${{ inputs.timeout_ms }}
       REAL_SANDBOX_REPORT_JSON: artifacts/real-sandbox-report.json
       REAL_SANDBOX_REPORT_MD: artifacts/real-sandbox-report.md
