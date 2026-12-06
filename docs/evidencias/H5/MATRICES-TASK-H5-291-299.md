@@ -1,6 +1,6 @@
 # H5 · matrices de integración y trazabilidad (#291 / #299)
 
-**Corte:** 24/11/2026 · **Propósito:** plan verificable y estado offline. No se invocaron APIs de negocio, sandboxes ni despliegues; ninguna celda `LOCAL` o `PIN` acredita integración REAL.
+**Corte inicial:** 24/11/2026 · **Propósito:** plan verificable y estado offline. Las actualizaciones al final enlazan la evidencia posterior. Las celdas `LOCAL` y `PIN` conservan el alcance de sus pruebas.
 
 ## Fuentes fijadas y leyenda
 
@@ -133,3 +133,92 @@ Pruebas de Backend ejecutadas sobre la base `b77b757` más los cambios de este c
 - Receptor HTTP de #320, **2/2**. `npm run test:e2e -- --runTestsByPath test/shipment-webhook-correlation.e2e-spec.ts`.
 
 Las tres ejecuciones son locales. Usaron fixtures o dobles y no contactaron a los proveedores.
+
+## Seguimiento de P2 del 05/12/2026
+
+Cotejo en GitHub y revisión del código de `develop` en [`2fbbf9a`](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/2fbbf9adf5665502881af156e86f41d78a219e2b).
+
+| Issue | Estado de la evidencia | Dato que falta para incorporar el resultado a la matriz |
+|---|---|---|
+| [#298](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/298) | **SIN EJECUTAR** en Actions para G6, G7, G5 y G2. El workflow manual está en `main`. Cubre lectura de catálogo en G6, JWKS y rechazo sin JWT en G7, y disponibilidad y rechazo sin JWT en G5/G2. [Workflow](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/workflows/real-sandbox-integration.yml) | Empezar con el primer sandbox que se confirme. Registrar entorno, versión de contrato, operación, código HTTP e ID de correlación por caso. G5 y G2 requieren casos separados para acreditar sus operaciones de negocio. |
+| [#316](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/316) | **LOCAL**. El preflight con PostgreSQL 16 en `a57035c` comprobó invalidación de sesiones, purga de los datos del titular, preservación del historial de checkout y aislamiento de la cuenta de control. Las unitarias cubren también baja y cambio de rol. [Preflight local](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/316#issuecomment-7206400461) | Evidencia de publicación desde G7, recepción en Marketplace y efecto observado por cada evento en el entorno de QA. |
+| [#320](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/320) | **Cerrada** el 06/12/2026 a las 03:39:02 UTC. En `90013`, Ventas confirmó el reintento automático `503 → 200` con el mismo `eventId`. En `00109` se cotejó el recorrido **Despacho → Ventas → Marketplace**. El reenvío controlado obtuvo HTTP `200` con `outcome=duplicate` y el inbox conservó una fila. | [Evidencia de cierre revisada por Saire](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/320#issuecomment-7450862379). |
+
+Validación de este corte en el entorno local con dobles. `node --test scripts/verify-real-sandboxes.test.mjs scripts/h5-matrices.test.mjs` pasó **8/8**.
+
+### Cotejo de #320 con Ventas para el pedido de prueba PED-2026-90013
+
+Horas del 27/11/2026 en UTC. Las llegadas a Ventas corresponden a la confirmación de Michael Orosco compartida por Diego. Los resultados de Marketplace se cotejaron con [el informe de #435](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/blob/e906e064462ae2520f2b95f737537f905d787f3f/docs/evidencias/H5/informe-po-392-27nov.md#32-reintento-idempotente-del-webhook-de-ventas).
+
+| Hora UTC | Tramo | Resultado |
+|---|---|---|
+| 18:13:15 | Despacho → Ventas | Ventas recibió `EN_CAMINO` (`e359d48f…`) y lo mapeó a `DESPACHADO`. |
+| 18:13:17.856 | Ventas → Marketplace | El primer intento de `DESPACHADO` (`bd6997af-7e55-4211-a422-ded2f49b307a`) obtuvo `503`. |
+| 18:13:23.317 | Ventas → Marketplace | Ventas reintentó automáticamente con el mismo `eventId`. Marketplace devolvió `200 accepted` y verificó una fila en el inbox. |
+| 18:13:46 | Despacho → Ventas | Ventas recibió `ENTREGADO` (`95d8efef…`) y lo mapeó a `ENTREGADO`. |
+| 18:13:49.187 | Ventas → Marketplace | `ENTREGADO` (`fec559bb-8d93-438f-9861-344b72be2275`) obtuvo `200 accepted` al primer intento. |
+
+Para este pedido, el tramo Ventas → Marketplace se cotejó por `eventId` y hora. Los identificadores de correlación de la tabla del 02/12 son de Marketplace. Ventas incorporó su correlación por intento el 03/12 y señaló el caso `00109` como ejemplo posterior. Ventas confirmó que ninguno de los avisos se repitió después de ser aceptado.
+
+### Cotejo de #320 entre Despacho, Ventas y Marketplace para el pedido PED-2026-00109
+
+Horas del 04/12/2026 en UTC (03/12 en Lima). El cotejo usa el extracto sanitizado del outbox de G2 compartido por Michael Orosco, la recepción registrada por Ventas y los logs de aplicación de [Marketplace en Render](https://dashboard.render.com/web/srv-db05v0navr4c73e9mnug/logs). En el primer tramo, G2 y Ventas enlazan cada evento por su `idEvento`. En el segundo, Ventas y Marketplace coinciden por `eventId` y `correlationId`. Marketplace registró `shipment_webhook_processed`, `outcome=accepted` y un HTTP `200` en la ventana de cada aviso.
+
+| Aviso | Outbox de Despacho | Recepción en Ventas | `eventId` de Ventas → Marketplace | `correlationId` del intento | Marketplace |
+|---|---|---|---|---|---|
+| `DESPACHADO` | `EN_CAMINO`, `b8c05a42-8798-4c03-a64e-215197c39d8e`. Generado 02:37:53, envío confirmado 02:38:14.93. | 02:38:14, mapeado a `DESPACHADO`. | `7912cb54-ac7e-43c0-9839-d497c6112804` | `g5-h05-0033e95e-dd09-4f11-af53-d72fdcf26e00` | Aceptado al primer intento, 02:38:15.752. |
+| `ENTREGADO` | `ENTREGADO`, `ee874f04-1dae-4308-88c9-63b53d6d92ba`. Generado 02:44:06, envío confirmado 02:44:16.13. | 02:44:15, mapeado a `ENTREGADO`. | `20744c0c-05b2-415b-9a52-01b07b768c66` | `g5-h05-250bf0b6-b22e-4a6d-84f5-87c7790bb9cf` | Aceptado al primer intento, 02:44:20.137. |
+
+El outbox de G2 dejó ambos eventos como `ENVIADO` al primer intento. Ese estado acredita una respuesta de la clase `2xx`. El outbox no guarda el código exacto ni envía una cabecera de correlación separada en este recorrido.
+
+Ventas marca el aviso como entregado al recibir un `2xx`. Para la prueba pendiente, Jim autorizó usar el receptor desplegado con el acuerdo H-05 y un evento sintético ya aceptado. La prueba consiste en una sola repetición del mismo `eventId`, sin provocar fallos en Render. Michael opera la repetición desde Ventas si está disponible.
+
+Antes de dar la señal de reenvío, confirmar el `eventId` sintético y verificar con una consulta de solo lectura que existe una fila para ese `event_id` en `shipment_event_inbox`. Después, registrar HTTP `200`, `duplicate: true`, `eventId`, `correlationId`, hora UTC y el conteo final. El resultado esperado es **1 fila antes y 1 después**. Saire revisa la evidencia para el cierre. [Cobertura local del duplicado](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/blob/2fbbf9adf5665502881af156e86f41d78a219e2b/test/shipment-webhook-correlation.e2e-spec.ts#L74-L104)
+
+Michael confirmó que el `PED-2026-00109` y el aviso `DESPACHADO` son sintéticos de QA. El pedido se creó con una cuenta de pruebas, pago simulado y despacho de prueba.
+
+### Validación del duplicado de #320
+
+Reenvío autorizado del aviso sintético ya aceptado `7912cb54-ac7e-43c0-9839-d497c6112804` al receptor de Marketplace desplegado en Render. Ventas programó un solo reenvío con el mismo evento y payload a las `01:45:44 UTC` del 06/12/2026. Las horas del reporte de Ventas se normalizaron desde GMT−5 y se cotejaron con [los logs del receptor](https://dashboard.render.com/web/srv-db05v0navr4c73e9mnug/logs).
+
+| Hora UTC | Observación | Evidencia |
+|---|---|---|
+| 01:38:46.107 | Conteo previo de `shipment_event_inbox` filtrado por `event_id`. | **1 fila**, consulta de solo lectura en Render PostgreSQL. |
+| 01:46:09 | Ventas reportó un primer intento sin respuesta. | `g5-h05-c7e40e09-436d-421d-bd96-e6d5f2700576`. Los logs de Marketplace consultados no contienen un procesamiento con ese ID. |
+| 01:46:17.977 | Marketplace procesó el reintento automático con `outcome=duplicate`. El acceso HTTP se registró a las 01:46:17.978 con estado `200`. | `g5-h05-675a8b09-1b77-493c-993e-6feaef9895eb`. El código del receptor transforma ese resultado en `data.duplicate: true`. [Implementación del receptor](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/blob/2fbbf9adf5665502881af156e86f41d78a219e2b/src/webhooks/ventas/shipment-webhook.service.ts#L69-L76) |
+| 01:53:52.820 | Conteo posterior con el mismo filtro. | **1 fila**, consulta de solo lectura en Render PostgreSQL. |
+
+Ventas confirmó la recepción del `2xx` del intento automático. El caso acredita la detección del duplicado y la persistencia de una sola fila para ese evento. [Evidencia y solicitud de revisión a Saire](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/320#issuecomment-7449561599)
+
+### Evidencia complementaria para la revisión de #320
+
+- **Despacho y Ventas.** Las tablas de `00109` y `90013` recogen los extractos sanitizados compartidos por Michael. Para `00109` constan la emisión en el outbox de Despacho, la recepción en Ventas y la aceptación en Marketplace. En Despacho → Ventas el identificador común es `idEvento`. En Ventas → Marketplace coincide el par `eventId` y `correlationId` de cada aviso desde el 03/12.
+- **Dos correlaciones para el reintento del 27/11.** El `503` quedó con `5580e7a6-1d31-447d-8aa0-205d354b84c0` y el `200` con `46afff8f-c550-426b-ba61-532791c2d9fd`. Son identificadores de Marketplace para dos solicitudes distintas. Se enlazan por el mismo `eventId` `bd6997af-7e55-4211-a422-ded2f49b307a`, el pedido de prueba y la secuencia UTC confirmada por Ventas. Ventas aún no registraba una correlación por intento en ese corte. [Informe de #435](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/blob/e906e064462ae2520f2b95f737537f905d787f3f/docs/evidencias/H5/informe-po-392-27nov.md#32-reintento-idempotente-del-webhook-de-ventas)
+- **Negativo en el receptor desplegado.** El 26/11 a las 16:26 UTC, el control con credencial ausente o incorrecta devolvió `401 WEBHOOK_UNAUTHORIZED` y no creó filas. Request IDs `09bc0254-3a0f-409b-8317-a6509fd603c6` y `440ac45f-452b-402d-a545-7152840cdf31`. El `400` con un mensaje inválido tiene cobertura E2E local. [Registro primario de #318](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/318#issuecomment-7202913749) · [Prueba local de negativo](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/blob/2fbbf9adf5665502881af156e86f41d78a219e2b/test/shipment-webhook-correlation.e2e-spec.ts#L107-L130)
+- **Timeout y recuperación en integración.** El 26/11 Ventas reportó que el primer intento agotó el tiempo de espera y que el reintento automático entregó los eventos. Marketplace verificó siete eventos únicos en el inbox. El 27/11, para `PED-2026-90012`, el primer intento quedó sin respuesta a las 05:32:08 UTC y el reintento a las 05:32:20 UTC con el mismo `eventId` dejó una fila. Son observaciones del entorno desplegado. Una prueba con un umbral de timeout inducido y medido requeriría un escenario separado. [Timeout reportado en #318](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/318#issuecomment-7202913749) · [Traza de #435](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/blob/e906e064462ae2520f2b95f737537f905d787f3f/docs/evidencias/H5/informe-po-392-27nov.md#32-reintento-idempotente-del-webhook-de-ventas)
+
+### Insumos de G5 para checkout, evaluación postentrega y lectura de pedidos
+
+Fuente de las trazas y condiciones de G5: respuesta de Michael Orosco compartida por Diego. Los pedidos y pagos de los casos descritos son de prueba.
+
+| Issue | Evidencia o insumo confirmado | Siguiente verificación de G1 |
+|---|---|---|
+| [Frontend #102](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/102) | El 04/12/2026 en UTC, Ventas registró `PED-2026-00110` como `CREADO` a las 02:10:39 y `PAGADO` a las 02:10:45. Pago simulado confirmado, S/ 94.90. El mismo pedido y total figuran en la UI de Marketplace. Para `PED-2026-00115`, Ventas registró `CREADO` a las 02:35:23 y `ANULADO` a las 02:35:28 por `PAGO_NO_COMPLETADO`, con pago rechazado. [Evidencia de UI y logs](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/69#issuecomment-7417836903) | Incorporar los casos de éxito y rechazo. Completar el recorrido asignado con cupón, doble clic, timeout, recuperación y F-034 asíncrona. |
+| [Backend #197](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/197) | G5 confirmó que `PED-2026-00109` quedó `ENTREGADO` y sigue sin CSAT en Postventa. Su API usa `POST /api/v2/csat` y el segundo envío devuelve `409 CSAT_ALREADY_SUBMITTED`. En `90013` ya se observó ese rechazo tras registrar puntaje 5. | La consulta de solo lectura a G1 no encontró un prompt del `00109` en `post_delivery_prompts`. Verificar cómo se habilita el prompt antes de probar desde Marketplace. Una llamada directa a Postventa cubre solo el caso del proveedor. Michael puede verificar el registro después de la prueba. |
+| [Backend #298](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/298) | G5 autorizó `GET /api/v1/pedidos/PED-2026-00110` en `https://g5-api-gateway.onrender.com` con el token de la cuenta QA A de G7. Se espera `200 PAGADO` para la titular, `403` con otra cuenta y `401` sin token. G5 usa su Render compartido con pedidos sintéticos. | El runner vigente de G5 cubre disponibilidad y rechazo sin JWT. La lectura funcional autorizada requiere una ejecución específica y su propio reporte con entorno, SHA, HTTP y correlación. |
+
+**Comprobación REAL de G5 sin token, 06/12/2026 04:02:44 UTC.** Una llamada directa al GET autorizado del pedido sintético `00110` devolvió `401 Unauthorized`. La respuesta incluyó el mismo `X-Correlation-Id` enviado, `g1-298-5ae65e16-b6d1-44db-be1f-cb2cef0228e4`. Quedan por ejecutar los casos autenticados `200 PAGADO` y `403` y la corrida en Actions.
+
+### Corte actualizado de despliegues y P2 del 06/12/2026
+
+Actualización tras los cortes en [`984caaa`](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/984caaa) (`develop`, PR #523), [`d89622c`](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/d89622c) (`main`, PR #524), [`f123ce7`](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/f123ce7) (PR #522 en Render `dep-dcaesk3rjlhs739ofef0`) y Frontend `main` [`4ebc1ae`](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/commit/4ebc1aedee88f4c4ce0633ebd207d296db61efe1) (`https://g1-marketplace-frontend.vercel.app`):
+
+| Tramo / Issue | Estado al 06/12/2026 | Evidencia observada / límite |
+|---|---|---|
+| [BE #320](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/320) (`F-035`) | **Cerrada (REAL parcial en webhook)** | Acreditados `DESPACHADO` / `ENTREGADO` en `00109`, reintento `503 → 200` en `90013`, duplicado `200` (`outcome=duplicate`, 1 fila en inbox) y `401 WEBHOOK_UNAUTHORIZED`. |
+| [FE #103](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/103) (`F-032` / `F-035`) | **REAL parcial en despliegue** (`05:43 UTC`) | En `4ebc1ae` + `f123ce7`: `GET /api/orders/PED-2026-00109/tracking` devolvió `401` sin sesión, `403 ORDERS_ACCESS_DENIED` con cuenta no titular, `404 ORDER_NOT_FOUND` para pedido inexistente y `200` en `/mis-pedidos/PED-2026-00109/seguimiento`. Quedan pendientes el positivo titular UI de `F-032` y la captura de buzón de `F-035`. |
+| [BE #214](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/214) / `F-016`, `F-020`, `F-021`, `F-028`, `F-037` | **REAL parcial en producción** (`04:22–05:12 UTC`) | En `4ebc1ae` + `f123ce7` (`dep-dcaesk3rjlhs739ofef0`): carrito (`201 ITEM_CREATED` / `404 SKU_NOT_AVAILABLE`), fusión al iniciar sesión (`201`, `merged: true`), `move-to-wishlist` (`201`, `wishlistCreated: true`), `GET /api/orders/me` (`200 REAL`) y `GET /api/wishlist` (`200 OK`). Pendiente prueba `429` y cobertura completa `F-036`–`F-040` con cuentas A/B. |
+| [FE #102](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/102) (`F-022`–`F-027`, `F-034`) | **BLOCKED en alta de dirección G7** (`05:32 UTC`) | En producción (`4ebc1ae`), `GET /api/checkout/delivery-addresses` devolvió `200 []`, pero `POST /api/checkout/delivery-addresses` devolvió `503 ADDRESS_SERVICE_UNAVAILABLE` hacia G7, bloqueando la creación de pedido propio para el E2E de checkout/F-034 y para generar pedido propio en FE #103. |
+| [BE #298](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/298) y [BE #316](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/316) | **BLOCKED por coordinación externa** | `#298` tiene `401 Unauthorized` directo en `00110` (`G5`), pero `200`/`403` de G5, el JWKS de G7 en Actions y las reacciones `usuario.*` de `#316` siguen pendientes de URLs, secretos y ventana de G7/sandboxes. |
+
+Las filas de `#291` y `#299` anteriores no acreditan cierre automático de estas funcionalidades: los casos no ejecutados permanecen marcados como `LOCAL`, `PIN`, `GAP` o `BLOCKED` hasta registrar sus corridas finales y revisión independiente en GitHub.
