@@ -7,7 +7,7 @@ export interface CurrentCartLine {
 
 export type ReorderEligibility =
   | { status: 'AVAILABLE'; maxAdditionalQuantity: number }
-  | { status: 'NOT_AVAILABLE' | 'OUT_OF_STOCK' | 'COMMERCE_DATA_UNAVAILABLE' };
+  | { status: 'NOT_AVAILABLE' | 'OUT_OF_STOCK' | 'STOCK_LIMIT' | 'COMMERCE_DATA_UNAVAILABLE' };
 
 export interface ReorderPlan {
   toAdd: Array<{ sku: string; quantity: number }>;

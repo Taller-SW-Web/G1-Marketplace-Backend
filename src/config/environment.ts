@@ -1,10 +1,11 @@
 import { G5_FIXTURE_ENV, parseG5CheckoutFixture } from './checkout-g5-fixture';
+import { isG7TokenPath, isValidG7ApimSubscriptionKey } from '../auth/g7-apim';
 
 export function validateEnvironment(config: Record<string, unknown>): Record<string, unknown> {
   for (const flag of [
     'WISHLIST_G6_APPROVED', 'WISHLIST_G6_QUANTITY_APPROVED',
     'CHECKOUT_G6_INTEGRATION_APPROVED', 'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED',
-    'CHECKOUT_G6_READONLY_APPROVED',
+    'CHECKOUT_G6_READONLY_APPROVED', 'CHECKOUT_G6_MULTILINE_ENABLED',
     'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED',
   ]) {
     if (!['true', 'false'].includes(String(config[flag] ?? 'false'))) throw new Error(`${flag} must be true or false`);
@@ -98,6 +99,12 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     if (String(config[name]) === 'true' && authEnabled !== 'true') throw new Error(`${name} requires AUTH_ENABLED=true`);
   }
   if (!['true', 'false'].includes(authEnabled)) throw new Error('AUTH_ENABLED must be true or false');
+  const usesG7ClientCredentials = config.PRODUCTOS_AUTH_MODE === 'client-credentials'
+    || config.WISHLIST_COMMERCE_AUTH_MODE === 'client-credentials';
+  if ((authEnabled === 'true' || usesG7ClientCredentials)
+    && !isValidG7ApimSubscriptionKey(config.G7_APIM_SUBSCRIPTION_KEY)) {
+    throw new Error('G7_APIM_SUBSCRIPTION_KEY is required for G7 requests');
+  }
   if (String(config.G7_INTROSPECTION_ENABLED) === 'true') {
     if (typeof config.G7_SERVICE_CLIENT_ID !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(config.G7_SERVICE_CLIENT_ID)) {
       throw new Error('G7_SERVICE_CLIENT_ID is required for introspection');
@@ -151,6 +158,18 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   }
   const checkoutSalesSource = String(config.CHECKOUT_SALES_SOURCE ?? 'mock');
   if (!['mock', 'g5'].includes(checkoutSalesSource)) throw new Error('CHECKOUT_SALES_SOURCE must be mock or g5');
+  const checkoutCommerceSource = String(config.CHECKOUT_COMMERCE_SOURCE ?? 'mock');
+  if (!['mock', 'g6', 'g6-checkout'].includes(checkoutCommerceSource)) {
+    throw new Error('CHECKOUT_COMMERCE_SOURCE must be mock, g6 or g6-checkout');
+  }
+  const g2ShippingQuotesApproved = String(config.G2_SHIPPING_QUOTES_INTEGRATION_APPROVED ?? 'false');
+  const g2ShippingQuotesTimeoutMs = Number(config.G2_SHIPPING_QUOTES_TIMEOUT_MS ?? 5000);
+  if (!['true', 'false'].includes(g2ShippingQuotesApproved)) {
+    throw new Error('G2_SHIPPING_QUOTES_INTEGRATION_APPROVED must be true or false');
+  }
+  if (!Number.isInteger(g2ShippingQuotesTimeoutMs) || g2ShippingQuotesTimeoutMs < 100 || g2ShippingQuotesTimeoutMs > 30_000) {
+    throw new Error('G2_SHIPPING_QUOTES_TIMEOUT_MS must be an integer between 100 and 30000');
+  }
   const g5Approved = String(config.G5_SALES_INTEGRATION_APPROVED ?? 'false');
   const g5ProductFallback = String(config.G5_CONTRACT_PRODUCT_FALLBACK_ENABLED ?? 'false');
   if (!['true', 'false'].includes(g5Approved) || !['true', 'false'].includes(g5ProductFallback)) {
@@ -159,7 +178,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   if (g5ProductFallback === 'true' && checkoutSalesSource !== 'g5') {
     throw new Error('G5 contract product fallback requires CHECKOUT_SALES_SOURCE=g5');
   }
-  const g5TestFixture = parseG5CheckoutFixture(config[G5_FIXTURE_ENV]);
+  const g5TestFixture = checkoutCommerceSource === 'g6-checkout' ? undefined : parseG5CheckoutFixture(config[G5_FIXTURE_ENV]);
   if (g5TestFixture && (checkoutSalesSource !== 'g5' || g5ProductFallback === 'true')) {
     throw new Error(`${G5_FIXTURE_ENV} requires G5 checkout without the contract product fallback`);
   }
@@ -179,16 +198,17 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   }
   const checkoutG6Source = String(config.CHECKOUT_G6_SOURCE ?? 'mock');
   if (!['mock', 'real'].includes(checkoutG6Source)) throw new Error('CHECKOUT_G6_SOURCE must be mock or real');
-  const checkoutCommerceSource = String(config.CHECKOUT_COMMERCE_SOURCE ?? 'mock');
-  if (!['mock', 'g6'].includes(checkoutCommerceSource)) throw new Error('CHECKOUT_COMMERCE_SOURCE must be mock or g6');
   const checkoutG6ReadOnlyApproved = String(config.CHECKOUT_G6_READONLY_APPROVED ?? 'false');
-  if (checkoutCommerceSource === 'g6' && (nodeEnv === 'production' || useMocks !== 'true')) {
-    if (
-      checkoutG6ReadOnlyApproved !== 'true' ||
-      String(config.PRODUCTOS_PRICE_INTEGRATION_APPROVED ?? 'false') !== 'true' ||
-      String(config.PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED ?? 'false') !== 'true'
-    ) {
-      throw new Error('G6 read-only checkout in non-mock/production requires CHECKOUT_G6_READONLY_APPROVED=true and explicit price/availability approvals');
+  const checkoutG6MultilineEnabled = String(config.CHECKOUT_G6_MULTILINE_ENABLED ?? 'false');
+  if (checkoutG6MultilineEnabled === 'true' && (checkoutCommerceSource !== 'g6-checkout' || useMocks === 'true')) {
+    throw new Error('CHECKOUT_G6_MULTILINE_ENABLED requires g6-checkout with USE_MOCKS=false');
+  }
+  if (['g6', 'g6-checkout'].includes(checkoutCommerceSource) && (nodeEnv === 'production' || useMocks !== 'true')) {
+    if ((checkoutCommerceSource === 'g6' && checkoutG6ReadOnlyApproved !== 'true') ||
+        (checkoutCommerceSource === 'g6-checkout' && String(config.CHECKOUT_G6_INTEGRATION_APPROVED ?? 'false') !== 'true') ||
+        String(config.PRODUCTOS_PRICE_INTEGRATION_APPROVED ?? 'false') !== 'true' ||
+        String(config.PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED ?? 'false') !== 'true') {
+      throw new Error('G6 checkout requires explicit checkout, price and availability approvals');
     }
     if (
       config.PRODUCTOS_COMMERCE_CONTRACT_VERSION !== '0.7.0-rc.3' ||
@@ -196,8 +216,9 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     ) {
       throw new Error('G6 read-only checkout requires the pinned 0.7.0-rc.3 commerce contract');
     }
-    if (!String(config.CHECKOUT_G6_SKU ?? '').trim() || !String(config.CHECKOUT_G6_PRODUCT_ID ?? '').trim()) {
-      throw new Error('G6 read-only checkout requires CHECKOUT_G6_SKU and CHECKOUT_G6_PRODUCT_ID');
+    if (checkoutG6MultilineEnabled !== 'true' &&
+        (!String(config.CHECKOUT_G6_SKU ?? '').trim() || !String(config.CHECKOUT_G6_PRODUCT_ID ?? '').trim())) {
+      throw new Error('Single-SKU G6 checkout requires CHECKOUT_G6_SKU and CHECKOUT_G6_PRODUCT_ID');
     }
     let productosUrl: URL;
     try { productosUrl = new URL(String(config.PRODUCTOS_BASE_URL ?? '')); }
@@ -210,7 +231,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     try { g7TokenUrl = new URL(String(config.G7_TOKEN_URL ?? '')); }
     catch { throw new Error('G7_TOKEN_URL is required for G6 read-only checkout'); }
     if (g7TokenUrl.protocol !== 'https:' || g7TokenUrl.username || g7TokenUrl.password ||
-        g7TokenUrl.pathname !== '/api/v1/auth/token' || g7TokenUrl.search || g7TokenUrl.hash) {
+        !isG7TokenPath(g7TokenUrl.pathname) || g7TokenUrl.search || g7TokenUrl.hash) {
       throw new Error('G7_TOKEN_URL must target the G7 token endpoint over HTTPS');
     }
     if (String(config.PRODUCTOS_AUTH_MODE ?? '') !== 'client-credentials' ||
@@ -228,6 +249,43 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     CHECKOUT_G6_PRICE_APPROVED: String(config.CHECKOUT_G6_PRICE_APPROVED ?? 'false'),
     CHECKOUT_G6_QUANTITY_APPROVED: String(config.CHECKOUT_G6_QUANTITY_APPROVED ?? 'false'),
   };
+  for (const flag of ['PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED', 'PRODUCTOS_PROMOTIONS_SCOPE_APPROVED']) {
+    if (!['true', 'false'].includes(String(config[flag] ?? 'false'))) throw new Error(`${flag} must be true or false`);
+  }
+  if (checkoutCommerceSource === 'g6-checkout') {
+    if (checkoutSalesSource !== 'g5' || checkoutG6Source !== 'real') {
+      throw new Error('G6 checkout requires G5 sales and real G6 price/quantity');
+    }
+    if (config.CATALOG_INTEGRATION_APPROVED !== 'true' ||
+        config.PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED !== 'true' ||
+        config.PRODUCTOS_PROMOTIONS_SCOPE_APPROVED !== 'true') {
+      throw new Error('G6 checkout requires explicit promotion integration and scope approvals');
+    }
+  }
+  if (g2ShippingQuotesApproved === 'true' && checkoutCommerceSource !== 'g6-checkout') {
+    throw new Error('G2 shipping quote approval requires CHECKOUT_COMMERCE_SOURCE=g6-checkout');
+  }
+  if (checkoutCommerceSource === 'g6-checkout' && useMocks !== 'true') {
+    if (g2ShippingQuotesApproved !== 'true') {
+      throw new Error('Real G6 checkout requires explicit G2 shipping quote approval');
+    }
+    const g7ServiceClientId = config.G7_SERVICE_CLIENT_ID;
+    const g7ServiceClientSecret = config.G7_SERVICE_CLIENT_SECRET;
+    if (typeof g7ServiceClientId !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/u.test(g7ServiceClientId) ||
+        typeof g7ServiceClientSecret !== 'string' || g7ServiceClientSecret.length < 32 ||
+        g7ServiceClientSecret.length > 1024 || /[\r\n\0]/u.test(g7ServiceClientSecret)) {
+      throw new Error('G2 shipping quotes require the existing G7 service credentials with the approved quote grant');
+    }
+    let dispatchUrl: URL;
+    try { dispatchUrl = new URL(String(config.G2_DISPATCH_API_URL ?? '')); }
+    catch { throw new Error('G2_DISPATCH_API_URL is required for real G6 shipping quotes'); }
+    const localDispatch = nodeEnv !== 'production' && dispatchUrl.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(dispatchUrl.hostname);
+    if ((dispatchUrl.protocol !== 'https:' && !localDispatch) || dispatchUrl.username || dispatchUrl.password ||
+        dispatchUrl.pathname.replace(/\/$/u, '') !== '/api/v1' || dispatchUrl.search || dispatchUrl.hash) {
+      throw new Error('G2_DISPATCH_API_URL must be an HTTPS /api/v1 base URL');
+    }
+  }
   if (checkoutG6Source === 'real') {
     if (useMocks === 'true' || Object.values(checkoutG6Flags).some((value) => value !== 'true')) {
       throw new Error('G6 checkout requires USE_MOCKS=false and explicit approval for pricing and quantity verification');
@@ -251,13 +309,16 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     const localTokenIssuer = nodeEnv !== 'production' && g7TokenUrl.protocol === 'http:' &&
       ['localhost', '127.0.0.1'].includes(g7TokenUrl.hostname);
     if ((g7TokenUrl.protocol !== 'https:' && !localTokenIssuer) || g7TokenUrl.username || g7TokenUrl.password ||
-        g7TokenUrl.pathname !== '/api/v1/auth/token' || g7TokenUrl.search || g7TokenUrl.hash) {
+        !isG7TokenPath(g7TokenUrl.pathname) || g7TokenUrl.search || g7TokenUrl.hash) {
       throw new Error('G7_TOKEN_URL must target the G7 token endpoint over HTTPS');
     }
     if (String(config.WISHLIST_COMMERCE_AUTH_MODE ?? 'client-credentials') !== 'client-credentials' ||
         typeof config.PRODUCTOS_CLIENT_SECRET !== 'string' || config.PRODUCTOS_CLIENT_SECRET.length < 32 ||
         config.PRODUCTOS_CLIENT_SECRET.length > 1024 || /[\r\n\0]/u.test(config.PRODUCTOS_CLIENT_SECRET)) {
       throw new Error('G6 checkout requires private client-credentials configuration');
+    }
+    if (!isValidG7ApimSubscriptionKey(config.G7_APIM_SUBSCRIPTION_KEY)) {
+      throw new Error('G7_APIM_SUBSCRIPTION_KEY is required for G6 checkout');
     }
     const productosTimeout = Number(config.PRODUCTOS_TIMEOUT_MS ?? 3000);
     if (!Number.isInteger(productosTimeout) || productosTimeout < 100 || productosTimeout > 5000) {
@@ -282,6 +343,88 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
       throw new Error('VENTAS_BASE_URL must be an HTTPS origin without credentials or path');
     }
   }
+  const reorderEnabled = String(config.REORDER_ENABLED ?? 'false').toLowerCase();
+  const reorderSource = String(config.REORDER_SOURCE ?? 'mock');
+  const reorderG6Flags = {
+    REORDER_G6_INTEGRATION_APPROVED: String(config.REORDER_G6_INTEGRATION_APPROVED ?? 'false'),
+    REORDER_G6_PRICE_APPROVED: String(config.REORDER_G6_PRICE_APPROVED ?? 'false'),
+    REORDER_G6_QUANTITY_APPROVED: String(config.REORDER_G6_QUANTITY_APPROVED ?? 'false'),
+  };
+  if (!['true', 'false'].includes(reorderEnabled)) throw new Error('REORDER_ENABLED must be true or false');
+  if (!['mock', 'g6'].includes(reorderSource)) throw new Error('REORDER_SOURCE must be mock or g6');
+  if (Object.values(reorderG6Flags).some((value) => !['true', 'false'].includes(value))) {
+    throw new Error('REORDER_G6 approval flags must be true or false');
+  }
+  if (reorderSource === 'mock') {
+    if (Object.values(reorderG6Flags).some((value) => value === 'true')) {
+      throw new Error('REORDER_G6 approvals require REORDER_SOURCE=g6');
+    }
+    if (reorderEnabled === 'true' && (nodeEnv !== 'test' || ordersSource !== 'mock')) {
+      throw new Error('REORDER_SOURCE=mock is only enabled for tests with ORDERS_SOURCE=mock');
+    }
+  } else {
+    if (nodeEnv === 'test' || reorderEnabled !== 'true' || ordersSource !== 'real' || useMocks === 'true' ||
+        authEnabled !== 'true' || g5Approved !== 'true' || Object.values(reorderG6Flags).some((value) => value !== 'true')) {
+      throw new Error('G6 reorder requires real G5 orders/auth, USE_MOCKS=false, REORDER_ENABLED and separate F-031 approvals');
+    }
+    if (config.REORDER_G6_CONTRACT_VERSION !== '0.7.0-rc.3' ||
+        config.REORDER_G6_CONTRACT_BLOB !== 'e094988f0f0d92a7a4241c1dc30a5e50d9ff709a') {
+      throw new Error('G6 reorder requires the pinned 0.7.0-rc.3 commerce contract');
+    }
+    if (String(config.WISHLIST_COMMERCE_AUTH_MODE ?? 'client-credentials') !== 'client-credentials' ||
+        typeof config.PRODUCTOS_CLIENT_SECRET !== 'string' || config.PRODUCTOS_CLIENT_SECRET.length < 32 ||
+        config.PRODUCTOS_CLIENT_SECRET.length > 1024 || /[\r\n\0]/u.test(config.PRODUCTOS_CLIENT_SECRET)) {
+      throw new Error('G6 reorder requires a dedicated G7 client-credentials grant');
+    }
+    let productosUrl: URL;
+    try { productosUrl = new URL(String(config.PRODUCTOS_BASE_URL ?? '')); }
+    catch { throw new Error('PRODUCTOS_BASE_URL is required for G6 reorder'); }
+    if (productosUrl.protocol !== 'https:' || productosUrl.username || productosUrl.password ||
+        productosUrl.pathname !== '/' || productosUrl.search || productosUrl.hash) {
+      throw new Error('PRODUCTOS_BASE_URL must be an HTTPS origin for G6 reorder');
+    }
+    let tokenUrl: URL;
+    try { tokenUrl = new URL(String(config.G7_TOKEN_URL ?? '')); }
+    catch { throw new Error('G7_TOKEN_URL is required for G6 reorder'); }
+    if (tokenUrl.protocol !== 'https:' || tokenUrl.username || tokenUrl.password ||
+        !isG7TokenPath(tokenUrl.pathname) || tokenUrl.search || tokenUrl.hash) {
+      throw new Error('G7_TOKEN_URL must target G7 client-credentials over HTTPS');
+    }
+    const reorderG6Timeout = Number(config.PRODUCTOS_TIMEOUT_MS ?? 3000);
+    if (!Number.isInteger(reorderG6Timeout) || reorderG6Timeout < 100 || reorderG6Timeout > 5000) {
+      throw new Error('PRODUCTOS_TIMEOUT_MS must be between 100 and 5000 for G6 reorder');
+    }
+  }
+  const ordersTrackingSource = String(config.ORDERS_TRACKING_SOURCE ?? 'g5-inbox');
+  const g2TrackingApproved = String(config.G2_TRACKING_INTEGRATION_APPROVED ?? 'false');
+  const g2TrackingTimeoutMs = Number(config.G2_TRACKING_TIMEOUT_MS ?? 5000);
+  if (!['g5-inbox', 'g2'].includes(ordersTrackingSource)) throw new Error('ORDERS_TRACKING_SOURCE must be g5-inbox or g2');
+  if (!['true', 'false'].includes(g2TrackingApproved)) throw new Error('G2_TRACKING_INTEGRATION_APPROVED must be true or false');
+  if (!Number.isInteger(g2TrackingTimeoutMs) || g2TrackingTimeoutMs < 100 || g2TrackingTimeoutMs > 30_000) {
+    throw new Error('G2_TRACKING_TIMEOUT_MS must be an integer between 100 and 30000');
+  }
+  if (ordersTrackingSource === 'g2') {
+    if (g2TrackingApproved !== 'true' || ordersSource !== 'real' || useMocks === 'true' || authEnabled !== 'true' || nodeEnv === 'test') {
+      throw new Error('G2 tracking requires ORDERS_SOURCE=real, AUTH_ENABLED=true, USE_MOCKS=false and explicit G2 approval');
+    }
+    const clientId = config.G7_DISPATCH_CLIENT_ID;
+    const clientSecret = config.G7_DISPATCH_CLIENT_SECRET;
+    if (typeof clientId !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/u.test(clientId) ||
+        typeof clientSecret !== 'string' || clientSecret.length < 32 || clientSecret.length > 1024 || /[\r\n\0]/u.test(clientSecret)) {
+      throw new Error('G2 tracking requires dedicated G7 dispatch client credentials from the private secret manager');
+    }
+    let dispatchUrl: URL;
+    try { dispatchUrl = new URL(String(config.G2_DISPATCH_API_URL ?? '')); }
+    catch { throw new Error('G2_DISPATCH_API_URL is required for G2 tracking'); }
+    const localDispatch = nodeEnv !== 'production' && dispatchUrl.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(dispatchUrl.hostname);
+    if ((dispatchUrl.protocol !== 'https:' && !localDispatch) || dispatchUrl.username || dispatchUrl.password ||
+        dispatchUrl.pathname.replace(/\/$/u, '') !== '/api/v1' || dispatchUrl.search || dispatchUrl.hash) {
+      throw new Error('G2_DISPATCH_API_URL must be an HTTPS /api/v1 base URL');
+    }
+  } else if (g2TrackingApproved === 'true') {
+    throw new Error('G2 tracking approval requires ORDERS_TRACKING_SOURCE=g2');
+  }
   return {
     ...config, PORT: port, H3_SANDBOX_ENABLED: sandbox, CORS_ORIGINS: origins, AUTH_ENABLED: authEnabled,
     NODE_ENV: nodeEnv, USE_MOCKS: useMocks === 'true', HTTP_TIMEOUT_MS: httpTimeoutMs, ...salesTimeouts,
@@ -293,8 +436,17 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     CHECKOUT_SALES_SOURCE: checkoutSalesSource, G5_SALES_INTEGRATION_APPROVED: g5Approved,
     CHECKOUT_G6_SOURCE: checkoutG6Source, CHECKOUT_COMMERCE_SOURCE: checkoutCommerceSource,
     CHECKOUT_G6_READONLY_APPROVED: checkoutG6ReadOnlyApproved, ...checkoutG6Flags,
+    CHECKOUT_G6_MULTILINE_ENABLED: checkoutG6MultilineEnabled,
     G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: g5ProductFallback,
     ORDERS_SOURCE: ordersSource,
+    REORDER_ENABLED: reorderEnabled === 'true',
+    REORDER_SOURCE: reorderSource,
+    ...reorderG6Flags,
+    ORDERS_TRACKING_SOURCE: ordersTrackingSource,
+    G2_TRACKING_INTEGRATION_APPROVED: g2TrackingApproved,
+    G2_TRACKING_TIMEOUT_MS: g2TrackingTimeoutMs,
+    G2_SHIPPING_QUOTES_INTEGRATION_APPROVED: g2ShippingQuotesApproved,
+    G2_SHIPPING_QUOTES_TIMEOUT_MS: g2ShippingQuotesTimeoutMs,
     CATALOG_CACHE_TTL_MS: catalogCacheTtlMs,
     AUTH_ISSUER: config.AUTH_ISSUER ?? (authEnabled === 'true' ? `${String(config.G7_API_URL).replace(/\/$/, '')}/auth` : nodeEnv === 'production' ? '' : 'http://127.0.0.1:4010'),
     AUTH_JWKS_URL: config.AUTH_JWKS_URL ?? (authEnabled === 'true' ? `${String(config.G7_API_URL).replace(/\/$/, '')}/auth/.well-known/jwks.json` : nodeEnv === 'production' ? '' : 'http://127.0.0.1:4010/jwks'),

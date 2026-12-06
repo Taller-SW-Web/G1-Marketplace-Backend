@@ -11,6 +11,7 @@ import { createPublicKey, verify as verifySignature } from 'node:crypto';
 import { AuthenticatedRequest, CheckoutPrincipal } from './auth.types';
 import { verifySandboxToken } from '../identity/sandbox-token';
 import { G7IntrospectionService } from '../auth/g7-introspection.service';
+import { g7ApimSubscriptionHeaders } from '../auth/g7-apim';
 import { SecurityUserReactionService } from '../security-events/security-user-reaction.service';
 
 interface JwtHeader {
@@ -172,7 +173,17 @@ export class AuthGuard implements CanActivate {
     let jwks = this.cachedKeys;
     if (refresh || !jwks || Date.now() - this.keysFetchedAt > JWKS_CACHE_MS) {
       try {
+        const endpoint = new URL(jwksUrl);
+        const apiBaseUrl = this.config.get<string>('G7_API_URL');
+        const apiBase = apiBaseUrl ? new URL(apiBaseUrl) : undefined;
+        const basePath = apiBase?.pathname.replace(/\/$/u, '');
+        const isG7ApimEndpoint = apiBase !== undefined && basePath !== undefined &&
+          endpoint.origin === apiBase.origin && endpoint.pathname.startsWith(`${basePath}/`);
         const response = await fetch(jwksUrl, {
+          ...(isG7ApimEndpoint ? {
+            headers: g7ApimSubscriptionHeaders(this.config.get('G7_APIM_SUBSCRIPTION_KEY')),
+            redirect: 'error' as const,
+          } : {}),
           signal: AbortSignal.timeout(this.config.get<number>('HTTP_TIMEOUT_MS', 3000)),
         });
         if (!response.ok) throw new Error('JWKS request failed');

@@ -1,6 +1,6 @@
 # F-023 — Resumen de compra y envío: trazabilidad y evidencia local
 
-**Corte:** rama documental `task-f023-doc-001-calcular-y-mostrar-resumen-de`, base evaluada `f17896d7ee24876ffd33db1bb7dd91d65623ed37` (2026-11-26). Esta ficha registra evidencia local; no acredita integración REAL ni despliegue.
+**Corte local histórico (26/11/2026):** base evaluada `f17896d7ee24876ffd33db1bb7dd91d65623ed37`. La actualización del 06/12/2026 registra por separado la evidencia posterior y el alcance aceptado de #119; no presenta la ejecución local como prueba de integración o despliegue.
 
 ## Fuentes de alcance y diseño
 
@@ -22,21 +22,26 @@
 | Una respuesta tardía no debe reemplazar otra cotización, incluso con ID reutilizado | `src/checkout/checkout.service.spec.ts` | Prueba de concurrencia local, sin proveedor real. |
 | Contrato HTTP, autenticación/ownership y errores | `test/checkout.e2e-spec.ts` (alcance de PR #236); pruebas de regresión de checkout | Evidencia histórica de PR; el comando de esta ficha no volvió a ejecutar E2E. |
 
-## Ejecución reproducible en este corte
+## Ejecución reproducible del corte local
 
 - `npm run test:unit -- --runTestsByPath src/checkout/checkout.service.spec.ts src/checkout/quotes.service.spec.ts src/checkout/external/mock-http.adapter.spec.ts` — **3 suites, 54 pruebas aprobadas**.
 - `npm run typecheck` — **aprobado**.
 - Configuración: worktree local, Node/npm del entorno, dobles/fixtures; sin llamadas a APIs externas ni servicios compartidos.
-- SHA de base evaluada: `f17896d7ee24876ffd33db1bb7dd91d65623ed37`. La ficha se agrega en la rama de documentación; sus cambios aún no tienen SHA de commit.
+- La evidencia histórica quedó versionada en la [PR documental #426](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/426).
 
-## Decisiones y estado de gates
+## Operación y errores del resumen
 
-- El cliente no es autoridad de importes, líneas del carrito ni coste/plazo de envío; la cotización debe corresponder al snapshot y dirección vigentes.
-- Fallo, expiración o contexto incoherente no equivale a envío gratuito ni autoriza preparar checkout con cotización vencida.
-- Adaptadores/pruebas locales MOCK no prueban I-01/I-06 ni el snapshot conjunto autoritativo de FE+BE.
-- [INT #119](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/119), [QA Backend #120](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/120) y [QA Frontend #62](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/62) continúan siendo gates separados. La integración REAL, timeout autorizado, revisión independiente y despliegue probado no están acreditados por esta ejecución.
-- La evidencia existente documenta implementación y regresiones locales. No se declara terminada la función ni cerrados los gates por el hecho de que las PR estén mergeadas.
+- Según el [contrato Checkout del BFF](../../contratos/checkout-h4.openapi.yaml), `POST /api/v1/checkout/quotes` usa el carrito vigente del titular, `cartVersion` y una dirección propia. El cliente no fija importes, líneas ni coste/plazo de envío.
+- Un carrito que cambió devuelve `409 CART_CHANGED`; una dirección que no se encuentra para el titular, `404 ADDRESS_NOT_FOUND`. Si la cotización ya no está vigente, el flujo que la usa devuelve `409 QUOTE_EXPIRED` y exige cotizar de nuevo.
+- Para cotización exacta de envío, el contrato prevé `409 NO_SHIPPING_COVERAGE` o `409 SHIPPING_QUOTE_NOT_EXACT` según el caso y `503 QUOTE_UNAVAILABLE` ante un fallo o timeout de Despacho. Un fallo no se presenta como envío gratis ni habilita avanzar con una cotización inválida. Esto describe el contrato, no una prueba de timeout real.
+
+## Evidencia posterior y alcance del cierre (06/12/2026)
+
+- **QA funcional y seguridad:** [FE #62](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/62#issuecomment-7197768745) cerró la QA de UI con dobles (cambio de dirección, expiración, carrito obsoleto y error sin mostrar envío gratis). [Backend #120](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/120#issuecomment-7462787525) cerró la QA de scope, titularidad e importes en entorno propio, con revisión de CI y ZAP. Ninguna sustituye la homologación de proveedores.
+- **Despacho:** la [PR #499](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/499) implementó la cotización exacta G2 y está incluida en el [despliegue de `d89622c`](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/47683096815). La publicación del código no demuestra que se ejecutara una cotización real con G2.
+- **Integración parcial acreditada:** [#119 cerró por alcance aceptado](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/119#issuecomment-7463100353). La [ventana del 03/12](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/119#issuecomment-7463061017) acredita el recorrido real G1 ↔ Ventas: positivo `PAGADO` y rechazo `PAGO_NO_COMPLETADO`. El pago es simulado por diseño; esa ventana usó envío fijo y no prueba la cotización G2.
+- **Fuera del cierre:** siguen sin acreditarse la homologación desplegada I-01 (Productos/G6), la cotización real I-06 (Despacho/G2) y el timeout técnico de F-023. El cierre de #119 remite a #291, #298, #123 y #158 para seguimiento. No se declara terminada la integración F-023 ni validado el snapshot autoritativo conjunto.
 
 ## Revisión
 
-Revisión independiente de esta ficha y cotejo con las fuentes vigentes: **pendiente**. Registrar revisor, comentario/hallazgos y retest cuando ocurran; no inferir aprobación de revisiones históricas de otras PR.
+Revisión independiente de esta actualización para [#121](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/121): **pendiente**. Cotejar fuentes, enlaces y alcance de la evidencia; la revisión documental no libera los gates de integración pendientes.

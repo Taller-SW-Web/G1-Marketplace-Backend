@@ -681,7 +681,7 @@ const document = {
             type: 'string',
             minLength: 1,
             maxLength: 100,
-            description: 'Sólo compatibilidad de fixtures en BFF_MODE=mock; producción requiere sku. Si se envían ambos campos, sku tiene precedencia. Los productos con variantes requieren el SKU elegido.',
+            description: 'Identificador del producto en catálogo. En productos simples sin sku el servidor resuelve el sku_base en G6 (o fixture en BFF_MODE=mock). Los productos con variantes requieren el SKU elegido.',
           },
           quantity: {
             type: 'integer',
@@ -797,6 +797,12 @@ const document = {
         required: ['sku', 'quantity'],
         properties: {
           sku: { type: 'string', example: 'AERO-42-BLK' },
+          productId: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 100,
+            description: 'Identificador de producto de catálogo validado en servidor cuando está asociado a la línea.',
+          },
           product: {
             type: 'object',
             additionalProperties: false,

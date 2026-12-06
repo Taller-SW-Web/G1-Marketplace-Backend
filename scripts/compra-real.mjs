@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 // cotización y revalidación MOCK (fixture CHECKOUT_G5_TEST_FIXTURE). El accessToken de la
 // cuenta A sale del flujo de G7 y vive solo en memoria: nunca se imprime ni se escribe.
 export const DEFAULT_BFF = 'https://g1-marketplace-backend.onrender.com';
-export const DEFAULT_G7 = 'https://g7-auth-service.onrender.com/api/v1';
+export const DEFAULT_G7 = 'https://g7-seguridad-apim.azure-api.net/seguridad/v1';
 export const LIMITS = { G7: 6, BFF: 20 };
 const MAX_OPERATION_READS = 4;
 const MAX_WAIT_SECONDS = 120;
@@ -59,6 +59,10 @@ export function configure(env = process.env, argv = process.argv.slice(2)) {
   } else if ([bff, g7].some((url) => url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname))) {
     throw new ConfigurationError('MOCK solo admite servicios locales por HTTP.');
   }
+  const apimSubscriptionKey = mode === 'real' ? required(env, 'G7_APIM_SUBSCRIPTION_KEY') : undefined;
+  if (apimSubscriptionKey && /[\u0000-\u001f\u007f]/u.test(apimSubscriptionKey)) {
+    throw new ConfigurationError('G7_APIM_SUBSCRIPTION_KEY no es válida.');
+  }
 
   const unknown = argv.filter((arg) => arg !== '--hasta-preparacion');
   if (unknown.length) throw new ConfigurationError('Opción desconocida: ' + unknown[0]);
@@ -86,7 +90,7 @@ export function configure(env = process.env, argv = process.argv.slice(2)) {
   const bffSha = env.BUY_BFF_SHA?.trim() || null;
   if (bffSha && !/^[0-9a-f]{7,40}$/i.test(bffSha)) throw new ConfigurationError('BUY_BFF_SHA debe ser un SHA de git.');
   return {
-    mode: mode.toUpperCase(), bffBase: bff.origin + '/api/v1', bffOrigin: bff.origin, g7Base, untilPreparation,
+    mode: mode.toUpperCase(), bffBase: bff.origin + '/api/v1', bffOrigin: bff.origin, g7Base, apimSubscriptionKey, untilPreparation,
     expected: { sku, unitPriceCents: cents(env, 'BUY_UNIT_PRICE_CENTS', 1), shippingCents: cents(env, 'BUY_SHIPPING_CENTS', 0) },
     addressLabel: env.BUY_ADDRESS_LABEL?.trim() || null, bffSha, account, contact,
   };
@@ -127,6 +131,7 @@ export async function run(config, { request = fetch, ask = askConsole, sleep = d
   const rows = [];
   const notes = [];
   const sensitive = new Set([config.account.password, config.account.email,
+    config.apimSubscriptionKey,
     ...Object.entries(config.contact ?? {}).filter(([name]) => name !== 'documentType').map(([, value]) => value)]
     .filter((value) => typeof value === 'string' && value.length >= 4));
   const counts = { G7: 0, BFF: 0 };
@@ -152,6 +157,7 @@ export async function run(config, { request = fetch, ask = askConsole, sleep = d
     counts[system] += 1;
     const requestId = randomUUID();
     const headers = { Accept: 'application/json', 'X-Request-Id': requestId };
+    if (system === 'G7' && config.apimSubscriptionKey) headers['Ocp-Apim-Subscription-Key'] = config.apimSubscriptionKey;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (bearer) headers.Authorization = 'Bearer ' + bearer;
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;

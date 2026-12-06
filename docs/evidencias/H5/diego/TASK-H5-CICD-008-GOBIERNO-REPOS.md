@@ -118,6 +118,20 @@ El 1 de diciembre de 2026 se relanzó únicamente el job obligatorio `backend (2
 
 GitHub volvió a habilitar el merge cuando terminó el check y registró la fusión a las 20:40:44 UTC. Las tres consultas incluyen el estado de cada check requerido y su enlace. [Registro JSON](capturas-gobierno/be288-check-unico-pr459.json) · [Commit de merge](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/commit/3d9f7deb728d19b585c2ead0c9adcaa17327e848)
 
-### Evidencia pendiente de configuración y Frontend
+### Pendientes del corte inicial
 
 Queda pendiente la prueba de Frontend desde `main` con espera de aprobación y el SHA publicado en Vercel. Andrés aprobó el workflow de Frontend #196. Falta confirmar el destino del hook y si existe un despliegue automático de producción en paralelo antes de ejecutar la prueba. También queda adjuntar las capturas de la protección clásica de `main` y los entornos `production` para los dos repositorios. La API permitió verificar su configuración en el corte anterior. [Frontend PR #196](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/196)
+
+## Actualización del 2 de diciembre de 2026
+
+Las capturas de Settings quedaron [adjuntas en #288](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/288#issuecomment-7326924216). Después del ajuste solicitado por Jim se retiró la revisión manual del entorno `production` en ambos repositorios. Se conservó la restricción a ramas protegidas y la aprobación obligatoria en la PR.
+
+Las capturas del 2 de diciembre muestran el dominio público asignado a un despliegue marcado `Production · Current`, con estado `Ready` y origen `main`. El detalle identifica un redeploy del merge de [Frontend #195](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/pull/195), cuyo SHA en GitHub es `cee49260358252ab63bd59589503ab9743275877`.
+
+[Listado de despliegues](capturas-gobierno/be288-vercel-production-ready.jpg) · [Detalle del despliegue](capturas-gobierno/be288-vercel-production-details.jpg)
+
+### Verificación del SHA de producción
+
+El registro de GitHub para `7d8766e067217248ed8f2e6d1ebec56be0e1c374` pasó a `success` el 2 de diciembre a las 21:28 UTC y a `inactive` el 3 de diciembre a las 04:32 UTC. Actions ejecutó el Deploy Hook y verificó la disponibilidad del dominio con HTTP 200. Sigue pendiente una evidencia de Vercel que muestre el dominio de producción, el despliegue activo y su SHA en el mismo corte. [Registro de GitHub](https://api.github.com/repos/Taller-SW-Web/G1-Marketplace-Frontend/deployments/8238366802) · [Historial de estados](https://api.github.com/repos/Taller-SW-Web/G1-Marketplace-Frontend/deployments/8238366802/statuses) · [Job de Actions](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/actions/runs/46933750909/job/143784318279)
+
+El registro de producción más reciente consultado en GitHub corresponde a `1fe3bfc` y figura como `success` desde el 4 de diciembre a las 19:47 UTC. Ese estado corresponde a GitHub Actions. [Registro de GitHub](https://api.github.com/repos/Taller-SW-Web/G1-Marketplace-Frontend/deployments/8295767055) · [Historial de estados](https://api.github.com/repos/Taller-SW-Web/G1-Marketplace-Frontend/deployments/8295767055/statuses)

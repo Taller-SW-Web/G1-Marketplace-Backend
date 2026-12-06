@@ -3,21 +3,26 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Cart, CartItem, CartState, Prisma } from '@prisma/client';
 import { CommerceQuote } from '../catalog/wishlist-catalog';
+import { ApiError } from '../http/api-error';
+import { lockCartOwner } from './cart-owner-lock';
 
 export interface AddCartParams {
   sessionHash?: string;
   customerId?: string;
   sku: string;
+  productId?: string;
   quantity?: number;
 }
 
 export interface CartItemDto {
   sku: string;
+  productId?: string;
   quantity: number;
   product?: {
     slug: string;
@@ -121,7 +126,9 @@ export class CartService {
       cart = await tx.cart.create({
         data: {
           customerId: customerId ?? null,
-          anonymousSessionHash: sessionHash ?? null,
+          // Authenticated requests may still carry the anonymous cart cookie.
+          // A cart must have exactly one owner, as enforced by carts_owner_required_chk.
+          anonymousSessionHash: customerId ? null : sessionHash ?? null,
           state: CartState.ACTIVE,
           currency: 'PEN',
           version: 1,
@@ -136,13 +143,15 @@ export class CartService {
   /**
    * TASK-F016-BE-001: Agregar ítem al carrito en transacción segura
    */
-  async addItemToCart(params: AddCartParams): Promise<AddItemResult> {
-    return this.prisma.$transaction((tx) => this.addItemInTransaction(tx, params));
+  async addItemToCart(
+    params: AddCartParams,
+    quote?: (sku: string, totalQuantity: number) => Promise<CommerceQuote>,
+  ): Promise<AddItemResult> {
+    return this.prisma.$transaction((tx) => this.addItemInTransaction(tx, params, quote));
   }
 
   async lockOwner(tx: Prisma.TransactionClient, params: { customerId?: string; sessionHash?: string }): Promise<void> {
-    const owner = params.customerId ? `customer:${params.customerId}` : `session:${params.sessionHash}`;
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`cart:${owner}`}, 0))::text`;
+    await lockCartOwner(tx, params);
   }
 
   async getActiveItemQuantity(params: { customerId: string; sku: string }): Promise<number> {
@@ -151,6 +160,68 @@ export class CartService {
       select: { quantity: true },
     });
     return item?.quantity ?? 0;
+  }
+
+  async getCurrentItemQuantity(params: {
+    sessionHash?: string;
+    customerId?: string;
+    sku: string;
+  }): Promise<number | null> {
+    const trimmedSku = params.sku?.trim();
+    if (!trimmedSku) return null;
+    let cartId: string | null = null;
+    if (params.customerId) {
+      const authCart = await this.prisma.cart.findFirst({
+        where: { customerId: params.customerId, state: CartState.ACTIVE },
+        select: { id: true },
+      });
+      cartId = authCart?.id ?? null;
+      if (!cartId && params.sessionHash) {
+        const anonCart = await this.prisma.cart.findFirst({
+          where: { anonymousSessionHash: params.sessionHash, customerId: null, state: CartState.ACTIVE },
+          select: { id: true },
+        });
+        cartId = anonCart?.id ?? null;
+      }
+    } else if (params.sessionHash) {
+      const anonCart = await this.prisma.cart.findFirst({
+        where: { anonymousSessionHash: params.sessionHash, state: CartState.ACTIVE },
+        select: { id: true },
+      });
+      cartId = anonCart?.id ?? null;
+    }
+    if (!cartId) return null;
+    const item = await this.prisma.cartItem.findUnique({
+      where: { cartId_sku: { cartId, sku: trimmedSku } },
+      select: { quantity: true },
+    });
+    return item?.quantity ?? null;
+  }
+
+  async getActiveItemForCustomer(customerId: string, sku: string): Promise<{ productId: string | null } | null> {
+    const trimmedSku = sku?.trim();
+    if (!customerId || !trimmedSku) return null;
+    const item = await this.prisma.cartItem.findFirst({
+      where: { sku: trimmedSku, cart: { customerId, state: CartState.ACTIVE } },
+      select: { productId: true },
+    });
+    return item ? { productId: item.productId } : null;
+  }
+
+  async getAnonymousCartItems(sessionHash: string): Promise<Array<{ sku: string; productId: string | null }>> {
+    if (!sessionHash) return [];
+    const cart = await this.prisma.cart.findFirst({
+      where: { anonymousSessionHash: sessionHash, state: CartState.ACTIVE },
+      select: { items: { select: { sku: true, productId: true } } },
+    });
+    return cart?.items ?? [];
+  }
+
+  private normalizeProductId(value?: string): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > 100 || /[\u0000-\u001f\u007f]/u.test(trimmed)) return undefined;
+    return trimmed;
   }
 
   async addItemInTransaction(tx: Prisma.TransactionClient, params: AddCartParams,
@@ -197,6 +268,8 @@ export class CartService {
       throw new ConflictException({ code: 'COMMERCE_DATA_UNAVAILABLE', message: 'Cotización no válida' });
     }
 
+    const normalizedProductId = this.normalizeProductId(params.productId);
+
     if (existingItem) {
       const newQuantity = existingItem.quantity + parsedQty;
       if (newQuantity > 99) {
@@ -208,19 +281,31 @@ export class CartService {
 
       await tx.cartItem.update({
         where: { id: existingItem.id },
-        data: { quantity: newQuantity, ...(commercial ? {
-          unitPriceSnapshot: new Prisma.Decimal(commercial.amount), priceVersion: String(commercial.version), quotedAt: new Date(),
-        } : {}) },
+        data: {
+          quantity: newQuantity,
+          ...(!existingItem.productId && normalizedProductId ? { productId: normalizedProductId } : {}),
+          ...(commercial ? {
+            unitPriceSnapshot: new Prisma.Decimal(commercial.amount), priceVersion: String(commercial.version), quotedAt: new Date(),
+          } : {}),
+        },
       });
     } else {
+      // Un producto nuevo solo entra al carrito con un precio vigente confirmado: no existe precio de respaldo.
+      if (!commercial) {
+        throw new ServiceUnavailableException({
+          code: 'COMMERCE_DATA_UNAVAILABLE',
+          message: 'No pudimos confirmar el precio de este producto',
+        });
+      }
       isCreated = true;
       await tx.cartItem.create({
         data: {
           cartId: cart.id,
           sku: sku.trim(),
+          ...(normalizedProductId ? { productId: normalizedProductId } : {}),
           quantity: parsedQty,
-          unitPriceSnapshot: new Prisma.Decimal(commercial?.amount ?? 89.9), // MOCK Hito 3
-          priceVersion: String(commercial?.version ?? 1),
+          unitPriceSnapshot: new Prisma.Decimal(commercial.amount),
+          priceVersion: String(commercial.version),
           quotedAt: new Date(),
         },
       });
@@ -240,6 +325,7 @@ export class CartService {
         version: updatedCart.version,
         items: updatedCart.items.map((it) => ({
           sku: it.sku,
+          ...(it.productId ? { productId: it.productId } : {}),
           quantity: it.quantity,
           unitPrice: it.unitPriceSnapshot
             ? {
@@ -354,6 +440,7 @@ export class CartService {
       version: updatedCart.version,
       items: updatedCart.items.map((it) => ({
         sku: it.sku,
+        ...(it.productId ? { productId: it.productId } : {}),
         quantity: it.quantity,
         unitPrice: it.unitPriceSnapshot
           ? {
@@ -526,6 +613,7 @@ export class CartService {
       version: cart.version,
       items: cart.items.map((it) => ({
         sku: it.sku,
+        ...(it.productId ? { productId: it.productId } : {}),
         quantity: it.quantity,
         unitPrice: it.unitPriceSnapshot
           ? {
@@ -547,8 +635,10 @@ export class CartService {
   async mergeAnonymousCart(params: {
     customerId: string;
     sessionHash?: string;
+    revalidatedQuotes?: ReadonlyMap<string, CommerceQuote>;
+    outOfStockSkus?: ReadonlySet<string>;
   }): Promise<CartMergeResultDto> {
-    const { customerId, sessionHash } = params;
+    const { customerId, sessionHash, revalidatedQuotes, outOfStockSkus } = params;
     if (!customerId) {
       throw new UnauthorizedException({ code: 'UNAUTHENTICATED' });
     }
@@ -566,6 +656,8 @@ export class CartService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      await this.lockOwner(tx, { customerId });
+
       // 1. Buscar carrito anónimo activo
       const anonymousCart = await tx.cart.findFirst({
         where: { anonymousSessionHash: sessionHash, state: CartState.ACTIVE },
@@ -608,6 +700,26 @@ export class CartService {
       // 3. Fusionar cada ítem del carrito anónimo al carrito del usuario (RN-F020-02)
       for (const anonItem of anonymousCart.items) {
         const existingItem = userCart.items.find((it) => it.sku === anonItem.sku);
+        const quote = revalidatedQuotes?.get(anonItem.sku);
+        const validQuote =
+          quote &&
+          Number.isFinite(quote.amount) &&
+          quote.amount > 0 &&
+          quote.currency === userCart.currency &&
+          Number.isSafeInteger(quote.version) &&
+          quote.version >= 0
+            ? quote
+            : undefined;
+
+        if (outOfStockSkus?.has(anonItem.sku)) {
+          adjustments.push({
+            sku: anonItem.sku,
+            requestedQuantity: (existingItem?.quantity ?? 0) + anonItem.quantity,
+            confirmedQuantity: existingItem?.quantity ?? 0,
+            reason: 'STOCK_LIMIT',
+          });
+          continue;
+        }
 
         if (existingItem) {
           const requestedQuantity = existingItem.quantity + anonItem.quantity;
@@ -626,6 +738,14 @@ export class CartService {
             where: { id: existingItem.id },
             data: {
               quantity: confirmedQuantity,
+              ...(!existingItem.productId && anonItem.productId ? { productId: anonItem.productId } : {}),
+              ...(validQuote
+                ? {
+                    unitPriceSnapshot: new Prisma.Decimal(validQuote.amount),
+                    priceVersion: String(validQuote.version),
+                    quotedAt: new Date(),
+                  }
+                : {}),
               updatedAt: new Date(),
             },
           });
@@ -637,9 +757,11 @@ export class CartService {
               productId: anonItem.productId,
               variantId: anonItem.variantId,
               quantity: anonItem.quantity,
-              unitPriceSnapshot: anonItem.unitPriceSnapshot,
-              priceVersion: anonItem.priceVersion,
-              quotedAt: anonItem.quotedAt,
+              unitPriceSnapshot: validQuote
+                ? new Prisma.Decimal(validQuote.amount)
+                : anonItem.unitPriceSnapshot,
+              priceVersion: validQuote ? String(validQuote.version) : anonItem.priceVersion,
+              quotedAt: validQuote ? new Date() : anonItem.quotedAt,
             },
           });
         }
@@ -682,8 +804,9 @@ export class CartService {
     customerId: string;
     sku: string;
     expectedVersion?: number;
+    requireStoredProductId?: boolean;
   }): Promise<MoveToWishlistResultDto> {
-    const { customerId, sku, expectedVersion } = params;
+    const { customerId, sku, expectedVersion, requireStoredProductId = false } = params;
 
     if (!customerId) {
       throw new UnauthorizedException({
@@ -737,7 +860,17 @@ export class CartService {
         });
       }
 
-      const productId = existingItem.productId || existingItem.sku.replace(/^SKU-/, 'PRD-');
+      let productId = existingItem.productId?.trim() || '';
+      if (!productId) {
+        if (requireStoredProductId) {
+          throw new ApiError(
+            404,
+            'PRODUCT_NOT_AVAILABLE',
+            'No se puede mover a favoritos sin identificador de producto de catálogo.',
+          );
+        }
+        productId = existingItem.sku.replace(/^SKU-/, 'PRD-');
+      }
 
       // RN-F021-03 / RN-F021-04: Verificar o insertar en WishlistItem a nivel productId
       let wishlistCreated = false;

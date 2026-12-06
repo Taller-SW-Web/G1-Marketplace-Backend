@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { performance } from 'node:perf_hooks';
+import { httpMetricsRegistry } from '../observability/http-metrics.registry';
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/u;
 const SAFE_METHOD = /^[A-Z]{1,16}$/u;
@@ -56,6 +57,7 @@ export function createAccessLogMiddleware(
       };
 
       try {
+        httpMetricsRegistry.record(event.method, event.route, event.status ?? 0, event.elapsedMs);
         writeLog(JSON.stringify(event));
       } catch {
         // Observability must not turn a completed request into an application error.

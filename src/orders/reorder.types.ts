@@ -2,7 +2,7 @@ import { CommerceQuote } from '../catalog/wishlist-catalog';
 
 export type ReorderSkuCheck =
   | { status: 'AVAILABLE'; maxAdditionalQuantity: number; quote: CommerceQuote }
-  | { status: 'NOT_AVAILABLE' | 'OUT_OF_STOCK' };
+  | { status: 'NOT_AVAILABLE' | 'OUT_OF_STOCK' | 'STOCK_LIMIT' };
 
 export interface ReorderCommerceProvider {
   checkSku(input: { sku: string; requestedQuantity: number; currentQuantity: number }): Promise<ReorderSkuCheck>;
