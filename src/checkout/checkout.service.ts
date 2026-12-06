@@ -144,7 +144,9 @@ export class CheckoutService {
     const address = addresses.find((item) => item.addressId === input.addressId);
     if (!address) throw new NotFoundException({ error: { code: 'ADDRESS_NOT_FOUND' } });
 
-    const lines = cart.items.map((item) => ({ sku: item.sku, quantity: item.quantity }));
+    const lines = cart.items.map(({ sku, quantity, productId }) => ({
+      sku, quantity, ...(productId ? { productId } : {}),
+    }));
     let quote: CheckoutQuote;
     try {
       quote = await this.gateway.createQuote({
