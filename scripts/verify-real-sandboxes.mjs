@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 60_000;
 const SYNTHETIC_ORDER_CODE = 'PED-2099-00000';
+const G7_APIM_JWKS_PATH = '/seguridad/v1/auth/.well-known/jwks.json';
 
 function validateOrigin(rawUrl) {
   if (!rawUrl?.trim()) return null;
@@ -74,7 +75,26 @@ function buildModuleSpecs(env = process.env) {
   ];
 }
 
-async function runCheck(baseUrl, check, { token, apiKey, correlationId, timeoutMs, fetchImpl }) {
+function buildG7JwksSpec(env) {
+  return {
+    module: 'G7',
+    name: 'Seguridad / JWKS por APIM',
+    baseUrl: env.G7_SANDBOX_JWKS_URL,
+    urlVariable: 'G7_SANDBOX_JWKS_URL',
+    apiKey: env.G7_SANDBOX_API_KEY,
+    apiKeyHeader: 'Ocp-Apim-Subscription-Key',
+    checks: [{
+      id: 'G7-APIM-JWKS',
+      label: 'JWKS público de G7 por APIM',
+      path: G7_APIM_JWKS_PATH,
+      expectedStatuses: [200],
+      omitToken: true,
+      validateJwks: true,
+    }],
+  };
+}
+
+async function runCheck(baseUrl, check, { token, apiKey, apiKeyHeader = 'api-key', correlationId, timeoutMs, fetchImpl }) {
   const target = new URL(check.path, baseUrl);
   const headers = {
     Accept: 'application/json',
@@ -84,7 +104,7 @@ async function runCheck(baseUrl, check, { token, apiKey, correlationId, timeoutM
     headers.Authorization = `Bearer ${token.trim()}`;
   }
   if (apiKey?.trim()) {
-    headers['api-key'] = apiKey.trim();
+    headers[apiKeyHeader] = apiKey.trim();
   }
 
   const startedAt = Date.now();
@@ -117,9 +137,16 @@ async function runCheck(baseUrl, check, { token, apiKey, correlationId, timeoutM
     response.headers?.get?.('x-correlation-id') === correlationId ||
     response.headers?.get?.('x-request-id') === correlationId;
 
-  await response.body?.cancel?.().catch(() => {});
-
-  const passed = check.expectedStatuses.includes(response.status);
+  let passed = check.expectedStatuses.includes(response.status);
+  let reason;
+  if (passed && check.validateJwks) {
+    const jwks = await response.json().catch(() => null);
+    passed = Array.isArray(jwks?.keys) && jwks.keys.length > 0 &&
+      jwks.keys.every((key) => typeof key?.kty === 'string' && key.kty.trim().length > 0);
+    if (!passed) reason = 'INVALID_JWKS';
+  } else {
+    await response.body?.cancel?.().catch(() => {});
+  }
   return {
     id: check.id,
     label: check.label,
@@ -130,6 +157,7 @@ async function runCheck(baseUrl, check, { token, apiKey, correlationId, timeoutM
     latencyMs,
     correlationEchoed: Boolean(echoedCorrelation),
     passed,
+    ...(reason ? { reason } : {}),
   };
 }
 
@@ -138,29 +166,31 @@ export async function runRealSandboxSuite({
   fetchImpl = fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   correlationId = `h5-298-${randomUUID()}`,
+  scope = env.REAL_SANDBOX_SCOPE?.trim() || 'all',
 } = {}) {
-  const specs = buildModuleSpecs(env);
+  if (!['all', 'g7-jwks'].includes(scope)) throw new Error('Alcance de integración no reconocido.');
+  const specs = scope === 'g7-jwks' ? [buildG7JwksSpec(env)] : buildModuleSpecs(env);
   const timestampUtc = new Date().toISOString();
   const modules = [];
 
   for (const spec of specs) {
     const originCheck = validateOrigin(spec.baseUrl);
-    if (!originCheck) {
-      modules.push({
-        module: spec.module,
-        name: spec.name,
-        source: 'NO_DISPONIBLE',
-        reason: `Variable ${spec.module}_SANDBOX_URL no configurada`,
-        checks: [],
-      });
-      continue;
+    let configError = originCheck?.error;
+    if (!originCheck) configError = `Variable ${spec.urlVariable ?? `${spec.module}_SANDBOX_URL`} no configurada`;
+    if (!configError && scope === 'g7-jwks') {
+      const { pathname, search, hash, protocol } = originCheck.url;
+      if (pathname !== G7_APIM_JWKS_PATH || search || hash || !['https:', 'http:'].includes(protocol)) {
+        configError = 'INVALID_G7_JWKS_URL';
+      } else if (!spec.apiKey?.trim()) {
+        configError = 'Variable G7_SANDBOX_API_KEY no configurada';
+      }
     }
-    if (originCheck.error) {
+    if (configError) {
       modules.push({
         module: spec.module,
         name: spec.name,
         source: 'NO_DISPONIBLE',
-        reason: originCheck.error,
+        reason: configError,
         checks: [],
       });
       continue;
@@ -172,6 +202,7 @@ export async function runRealSandboxSuite({
         await runCheck(originCheck.url, check, {
           token: spec.token,
           apiKey: spec.apiKey,
+          apiKeyHeader: spec.apiKeyHeader,
           correlationId,
           timeoutMs,
           fetchImpl,
@@ -194,6 +225,7 @@ export async function runRealSandboxSuite({
   return {
     task: 'TASK-H5-TEST-009',
     issue: 'BE #298',
+    scope,
     timestampUtc,
     correlationId,
     piiIncluded: false,
@@ -206,6 +238,7 @@ export function formatMarkdownReport(report) {
     `# Reporte de Integración REAL contra Sandboxes (${report.issue} / ${report.task})`,
     '',
     `- **Fecha UTC:** \`${report.timestampUtc}\``,
+    `- **Alcance:** \`${report.scope}\``,
     `- **Correlation ID:** \`${report.correlationId}\``,
     `- **PII / Secretos incluidos:** \`false\` (salida sanitizada)`,
     '',
@@ -219,7 +252,7 @@ export function formatMarkdownReport(report) {
       continue;
     }
     const detail = mod.checks
-      .map((c) => `${c.id}: ${c.status} (HTTP ${c.httpStatus ?? 'N/A'}, ${c.latencyMs}ms, corr=${c.correlationEchoed})`)
+      .map((c) => `${c.id}: ${c.status} (HTTP ${c.httpStatus ?? 'N/A'}, ${c.latencyMs}ms, corr=${c.correlationEchoed})${c.reason ? ` · ${c.reason}` : ''}`)
       .join('<br>');
     lines.push(`| ${mod.module} | ${mod.name} | \`${mod.source}\` | \`${mod.status}\` | ${detail} |`);
   }
