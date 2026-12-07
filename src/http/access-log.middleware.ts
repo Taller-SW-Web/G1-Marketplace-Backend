@@ -8,6 +8,7 @@ const SAFE_METHOD = /^[A-Z]{1,16}$/u;
 export interface AccessLogRequest {
   method?: string;
   requestId?: string;
+  serverRequestId?: string;
   route?: { path?: unknown };
 }
 
@@ -43,6 +44,7 @@ export function createAccessLogMiddleware(
     response.on('finish', () => {
       const event = {
         event: 'http_access',
+        serverRequestId: request.serverRequestId,
         requestId: typeof request.requestId === 'string' && SAFE_REQUEST_ID.test(request.requestId)
           ? request.requestId
           : 'unknown',

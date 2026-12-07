@@ -68,7 +68,7 @@ export class CheckoutController {
       this.accessToken(request),
       input,
       sessionHash,
-      request.requestId,
+      request.serverRequestId,
     );
     return { data: quote };
   }

@@ -19,6 +19,7 @@ const SAFE_REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/u;
 export interface RequestWithRequestId {
   headers?: Record<string, string | string[] | undefined>;
   requestId?: string;
+  serverRequestId?: string;
 }
 
 export interface HeaderResponse {
@@ -36,12 +37,14 @@ export function requestIdMiddleware(
   next: () => void,
 ): void {
   const raw = request.headers?.['x-request-id'];
+  const serverRequestId = randomUUID();
   const candidate = Array.isArray(raw) ? raw[0] : raw;
   const requestId =
     typeof candidate === 'string' && SAFE_REQUEST_ID.test(candidate)
       ? candidate
-      : randomUUID();
+      : serverRequestId;
   request.requestId = requestId;
+  request.serverRequestId = serverRequestId;
   response.setHeader(REQUEST_ID_HEADER, requestId);
   next();
 }

@@ -35,10 +35,11 @@ export class G2ShippingQuotesProvider {
           !lines.every((line) => line.sku.trim() && Number.isInteger(line.quantity) && line.quantity > 0)) throw new Error();
       url = new URL(`${base.href.replace(/\/$/u, '')}/cotizaciones`);
     } catch {
-      throw new ProviderError(503, 'G2_SHIPPING_PROVIDER_UNAVAILABLE');
+      throw new ProviderError(503, 'G2_SHIPPING_PROVIDER_UNAVAILABLE', undefined, { kind: 'configuration' });
     }
 
     const token = await this.tokenProvider.getAccessToken();
+    const signal = AbortSignal.timeout(timeoutMs);
     let response: Response;
     try {
       response = await fetch(url, {
@@ -53,16 +54,25 @@ export class G2ShippingQuotesProvider {
           destino: { distrito: input.address.district },
           lineas: lines.map(({ sku, quantity }) => ({ sku, cantidad: quantity })),
         }),
-        redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
+        redirect: 'error', cache: 'no-store', signal,
       });
     } catch {
-      throw new ProviderError(503, 'G2_SHIPPING_PROVIDER_UNAVAILABLE');
+      throw new ProviderError(503, 'G2_SHIPPING_PROVIDER_UNAVAILABLE', undefined, {
+        kind: signal.aborted ? 'timeout' : 'transport',
+      });
     }
-    if (response.status !== 200) throw new ProviderError(503, 'G2_SHIPPING_PROVIDER_UNAVAILABLE');
+    if (response.status !== 200) {
+      throw new ProviderError(503, 'G2_SHIPPING_PROVIDER_UNAVAILABLE', undefined, {
+        kind: 'http_response', httpStatus: response.status,
+      });
+    }
 
     let payload: unknown;
     try { payload = await response.json(); } catch {
-      throw new ProviderError(503, 'G2_SHIPPING_INVALID_RESPONSE');
+      throw new ProviderError(503, 'G2_SHIPPING_INVALID_RESPONSE', undefined, {
+        kind: signal.aborted ? 'timeout' : 'invalid_response',
+        httpStatus: response.status,
+      });
     }
     if (!isRecord(payload)) throw new ProviderError(503, 'G2_SHIPPING_INVALID_RESPONSE');
     if (payload.coberturaDisponible === false) throw new ProviderError(409, 'NO_SHIPPING_COVERAGE');

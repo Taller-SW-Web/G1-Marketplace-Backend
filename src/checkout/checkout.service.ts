@@ -131,7 +131,7 @@ export class CheckoutService {
     accessToken: string,
     input: CreateQuoteDto,
     sessionHash?: string,
-    requestId?: string,
+    serverRequestId?: string,
   ): Promise<CheckoutQuote> {
     const cart = await this.findActiveCart(customerId, sessionHash);
     if (!cart) this.fail(409, 'CART_NOT_FOUND');
@@ -142,7 +142,7 @@ export class CheckoutService {
     try {
       addresses = await this.gateway.listAddresses(customerId, accessToken);
     } catch (error) {
-      this.logQuoteFailure('delivery_addresses', error, requestId);
+      this.logQuoteFailure('delivery_addresses', error, serverRequestId);
       this.throwProviderError(error, 'ADDRESS_SERVICE_UNAVAILABLE');
     }
     const address = addresses.find((item) => item.addressId === input.addressId);
@@ -160,7 +160,7 @@ export class CheckoutService {
         lines,
       }, customerId);
     } catch (error) {
-      this.logQuoteFailure('quote', error, requestId);
+      this.logQuoteFailure('quote', error, serverRequestId);
       this.throwProviderError(error, 'QUOTE_UNAVAILABLE');
     }
     try {
@@ -171,7 +171,7 @@ export class CheckoutService {
         lines,
       }, 'QUOTE_UNAVAILABLE');
     } catch (error) {
-      this.logQuoteFailure('quote_validation', error, requestId);
+      this.logQuoteFailure('quote_validation', error, serverRequestId);
       throw error;
     }
 
@@ -1396,7 +1396,7 @@ export class CheckoutService {
   private logQuoteFailure(
     operation: 'delivery_addresses' | 'quote' | 'quote_validation',
     error: unknown,
-    requestId?: string,
+    serverRequestId?: string,
   ): void {
     if (error instanceof ProviderError && error.status < 500) return;
     const code = error instanceof ProviderError && /^[A-Z][A-Z0-9_]{0,63}$/u.test(error.code)
@@ -1406,11 +1406,12 @@ export class CheckoutService {
       : code.startsWith('G6_') ? 'G6' : undefined;
     this.logger.warn(JSON.stringify({
       event: 'checkout_quote_failed',
-      requestId: requestId && /^[A-Za-z0-9._-]{1,64}$/u.test(requestId) ? requestId : undefined,
+      serverRequestId,
       operation,
       provider,
       code,
-      providerStatus: error instanceof ProviderError ? error.status : undefined,
+      failureKind: error instanceof ProviderError ? error.diagnostic?.kind : undefined,
+      providerHttpStatus: error instanceof ProviderError ? error.diagnostic?.httpStatus : undefined,
     }));
   }
 

@@ -4,6 +4,7 @@ import request from 'supertest';
 import { CheckoutController } from '../src/checkout/checkout.controller';
 import { CheckoutService } from '../src/checkout/checkout.service';
 import { NotFoundFilter } from '../src/http/not-found.filter';
+import { requestIdMiddleware } from '../src/http/request-id.middleware';
 import { AuthGuard } from '../src/security/auth.guard';
 import { validationExceptionFactory } from '../src/http/validation-exception.factory';
 
@@ -35,6 +36,7 @@ describe('CheckoutController (e2e)', () => {
       })
       .compile();
     app = moduleRef.createNestApplication();
+    app.use(requestIdMiddleware);
     app.useGlobalPipes(new ValidationPipe({
       transform: true,
       whitelist: true,
@@ -102,6 +104,7 @@ describe('CheckoutController (e2e)', () => {
       .post('/api/v1/checkout/quotes')
       .set('Authorization', 'Bearer e2e-token')
       .set('Cookie', 'cart_session=checkout-session-hash-123456')
+      .set('X-Request-Id', 'client-supplied-id')
       .send(quoteInput)
       .expect(200);
 
@@ -111,7 +114,9 @@ describe('CheckoutController (e2e)', () => {
       'e2e-token',
       quoteInput,
       'checkout-session-hash-123456',
+      expect.stringMatching(/^[0-9a-f-]{36}$/u),
     );
+    expect(response.headers['x-request-id']).toBe('client-supplied-id');
   });
 
   it('rejects client-supplied quote amounts and lines before calling the service', async () => {

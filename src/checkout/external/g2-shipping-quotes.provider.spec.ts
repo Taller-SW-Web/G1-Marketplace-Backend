@@ -98,7 +98,23 @@ describe('G2ShippingQuotesProvider (synthetic HTTP contract)', () => {
 
     fetchSpy.mockReset();
     fetchSpy.mockResolvedValueOnce(grant()).mockResolvedValueOnce(new Response('', { status: 503 }));
-    await expect(provider().quote(input)).rejects.toMatchObject({ code: 'G2_SHIPPING_PROVIDER_UNAVAILABLE' });
+    await expect(provider().quote(input)).rejects.toMatchObject({
+      code: 'G2_SHIPPING_PROVIDER_UNAVAILABLE',
+      diagnostic: { kind: 'http_response', httpStatus: 503 },
+    });
+  });
+
+  it('distinguishes a timeout from another transport failure without an HTTP status', async () => {
+    fetchSpy.mockResolvedValueOnce(grant()).mockRejectedValueOnce(new TypeError('connection failed'));
+    await expect(provider().quote(input)).rejects.toHaveProperty('diagnostic', { kind: 'transport' });
+
+    fetchSpy.mockReset();
+    fetchSpy.mockResolvedValueOnce(grant()).mockImplementationOnce(async (_url, options) =>
+      new Promise((_resolve, reject) => {
+        const signal = options.signal as AbortSignal;
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }));
+    await expect(provider().quote(input)).rejects.toHaveProperty('diagnostic', { kind: 'timeout' });
   });
 
   it('never requests G2 outside the approved full G6 checkout or in mock mode', async () => {
