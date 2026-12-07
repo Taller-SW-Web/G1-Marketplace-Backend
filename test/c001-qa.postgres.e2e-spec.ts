@@ -78,8 +78,8 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
     ]);
     expect(results.map(result => result.status)).toEqual([200, 200]);
     expect(getOrder.mock.calls).toEqual([
-      [orderId, 'qa-bearer-placeholder', expect.any(Number)],
-      [orderId, 'qa-bearer-placeholder', expect.any(Number)],
+      [orderId, 'qa-bearer-placeholder', expect.any(Number), operationId],
+      [orderId, 'qa-bearer-placeholder', expect.any(Number), operationId],
     ]);
     const persisted = await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operationId } });
     expect(persisted).toMatchObject({ state: 'SUCCEEDED', confirmationEmailEncrypted: null });
@@ -196,8 +196,8 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
     expect(createOrder).not.toHaveBeenCalled();
     expect(getOrder.mock.calls).toEqual([
       [orderId, 'qa-bearer-placeholder', expect.any(Number)],
-      [orderId, 'qa-bearer-placeholder', expect.any(Number)],
-      [orderId, 'qa-bearer-placeholder'],
+      [orderId, 'qa-bearer-placeholder', expect.any(Number), operationId],
+      [orderId, 'qa-bearer-placeholder', undefined, operationId],
     ]);
     const deliveries = await queue.findMany({ where: { type: C001, customerId } });
     expect(deliveries).toHaveLength(1);

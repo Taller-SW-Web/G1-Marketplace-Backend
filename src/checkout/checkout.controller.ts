@@ -66,20 +66,21 @@ export class CheckoutController {
     const requestId = request.requestId ?? randomUUID();
     const sessionHash = this.cartSession(request);
     const quote = await this.checkout.createQuote(this.customerId(request), this.accessToken(request), input, sessionHash);
+    const lines = Array.isArray(quote.lines) ? quote.lines : [];
     const snapshotHash = diagnosticFingerprint({
       quoteId: quote.quoteId,
-      lines: quote.lines.map(({ sku, quantity, unitPrice }) => ({ sku, quantity, unitPrice })),
+      lines: lines.map(({ sku, quantity, unitPrice }) => ({ sku, quantity, unitPrice })),
       subtotal: quote.subtotal, discount: quote.discount, shipping: quote.shipping, total: quote.total,
       shippingSource: quote.sources?.shipping,
     });
     qaDiagnostic('checkout_quote_finished', { requestId, correlationId: diagnosticCorrelation(quote.quoteId), outcome: 'success',
       pricingSource: quote.sources?.pricing ?? 'unknown', shippingSource: quote.sources?.shipping ?? 'unknown',
-      inventorySource: quote.sources?.inventoryRevalidation ?? 'unknown', lineCount: quote.lines.length,
+      inventorySource: quote.sources?.inventoryRevalidation ?? 'unknown', lineCount: lines.length,
       snapshotHash,
       couponValid: quote.couponValidation?.valid ?? null,
       benefitApplied: Boolean(quote.selectedBenefit),
-      subtotalAmount: quote.subtotal.amount, discountAmount: quote.discount.amount, shippingAmount: quote.shipping.amount,
-      totalAmount: quote.total.amount, currency: quote.total.currency, quoteExpiresAt: quote.expiresAt });
+      subtotalAmount: quote.subtotal?.amount ?? 0, discountAmount: quote.discount?.amount ?? 0, shippingAmount: quote.shipping?.amount ?? 0,
+      totalAmount: quote.total?.amount ?? 0, currency: quote.total?.currency ?? 'unknown', quoteExpiresAt: quote.expiresAt ?? 'unknown' });
     return { data: quote };
   }
 
