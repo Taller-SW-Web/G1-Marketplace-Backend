@@ -7,7 +7,7 @@ import type { ProductPriceResponseDTO } from './product-price.dto';
 import { AVAILABILITY_ERROR_CODES } from './product-availability.errors';
 import { PRICE_ERROR_CODES } from './product-price.errors';
 import type { CatalogFetch, CatalogEnvironment } from './types';
-import { qaDiagnostic } from '../observability/qa-diagnostic-log';
+import { diagnosticCorrelation, qaDiagnostic } from '../observability/qa-diagnostic-log';
 
 export const G6_COMMERCE_PIN = {
   version: '0.7.0-rc.3',
@@ -123,7 +123,7 @@ export function createG6CommerceAdapter(
       method: 'GET',
       operation: kind,
       status: response.status,
-      requestCorrelationId: correlationId,
+      requestCorrelationId: diagnosticCorrelation(correlationId),
     }));
 
     if (!response.ok) {
