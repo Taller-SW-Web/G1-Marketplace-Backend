@@ -170,7 +170,7 @@ jobs:
               const spec = name.endsWith(".json") ? JSON.parse(fs.readFileSync(file, "utf8")) : yaml.load(fs.readFileSync(file, "utf8"));
               if (!spec || !spec.openapi || !spec.paths) continue;
               const target = new URL(process.env.TARGET_URL);
-              if (['127.0.0.1', 'localhost'].includes(target.hostname)) target.hostname = 'host.docker.internal';
+              if (["127.0.0.1", "localhost"].includes(target.hostname)) target.hostname = "host.docker.internal";
               spec.servers = [{ url: target.href.replace(/\/$/u, '') }];
               fs.writeFileSync(path.join("zap-wrk/openapi", name), name.endsWith(".json") ? JSON.stringify(spec) : yaml.dump(spec));
             }
