@@ -259,7 +259,7 @@ describe('MarketplaceGateway with axios-mock-adapter fixtures', () => {
         distrito: 'Miraflores', direccion: 'Av. Test 12', referencia: 'Puerta azul',
       },
       pago: { metodoPago: 'SIMULADO', moneda: 'PEN', subtotal: 129.9, descuentoCupon: 0, costoEnvio: 10, total: 139.9 },
-    }, '33333333-3333-4333-8333-333333333333');
+    }, '33333333-3333-4333-8333-333333333333', undefined, '22222222-2222-4222-8222-222222222222');
     expect(JSON.stringify(g5Sales.createOrder.mock.calls[0])).not.toContain('synthetic-customer-token');
   });
 

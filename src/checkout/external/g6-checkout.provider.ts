@@ -5,6 +5,7 @@ import { ProviderError } from './provider-error';
 import { createG6Auth } from '../../catalog/g6-auth';
 import type { CatalogEnvironment, CatalogFetch } from '../../catalog/types';
 import type { QuoteLine } from '../checkout.types';
+import { qaDiagnostic } from '../../observability/qa-diagnostic-log';
 
 export const CHECKOUT_G6_PIN = {
   version: '0.7.0-rc.3',
@@ -97,6 +98,9 @@ export class G6CheckoutProvider {
     if (!authorization) throw unavailable('G6_CHECKOUT_AUTH_UNAVAILABLE');
     const method = body === undefined ? 'GET' : 'POST';
     const url = new URL(`/api/v1${path}`, base);
+    const correlationId = randomUUID();
+    const startedAt = Date.now();
+    qaDiagnostic('provider_call_started', { provider: 'G6', operation, mode: 'REAL', consumer, correlationId });
     let response: Response;
     try {
       response = await fetch(url, {
@@ -104,7 +108,7 @@ export class G6CheckoutProvider {
         headers: {
           Accept: 'application/json',
           Authorization: authorization,
-          'X-Correlation-Id': randomUUID(),
+          'X-Correlation-Id': correlationId,
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -115,9 +119,11 @@ export class G6CheckoutProvider {
       });
     } catch (error: unknown) {
       const name = isRecord(error) && typeof error.name === 'string' ? error.name : '';
+      qaDiagnostic('provider_call_finished', { provider: 'G6', operation, consumer, correlationId, outcome: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'uncertain', durationMs: Date.now() - startedAt });
       throw unavailable(name === 'TimeoutError' || name === 'AbortError' ? 'G6_CHECKOUT_TIMEOUT' : 'G6_CHECKOUT_UNAVAILABLE',
         name === 'TimeoutError' || name === 'AbortError' ? 504 : 503);
     }
+    qaDiagnostic('provider_call_finished', { provider: 'G6', operation, consumer, correlationId, outcome: response.ok ? 'http_success' : 'http_failure', httpStatus: response.status, durationMs: Date.now() - startedAt });
     if (!response.ok) {
       if (operation === 'price' && response.status === 404) throw unavailable('G6_PRICE_NOT_AVAILABLE', 409);
       if (response.status === 429) throw unavailable('G6_CHECKOUT_RATE_LIMITED', 503);
@@ -151,11 +157,16 @@ export class G6CheckoutProvider {
     if (payload.valid_until != null && Date.parse(payload.valid_until as string) <= now) {
       throw unavailable('G6_PRICE_EXPIRED', 409);
     }
-    return {
+    const result = {
       amount: payload.precio_oferta ?? payload.precio_regular,
-      currency: 'PEN',
+      currency: 'PEN' as const,
       version: payload.price_version as number,
     };
+    qaDiagnostic('provider_result', { provider: 'G6', operation: 'price', consumer, outcome: 'price_validated',
+      priceAmount: result.amount, currency: result.currency, priceVersion: result.version,
+      priceOrigin: payload.origen as string, validFrom: payload.valid_from as string,
+      validUntil: payload.valid_until == null ? null : payload.valid_until as string });
+    return result;
   }
 
   async verifyQuantities(lines: QuoteLine[], consumer: G6ReadConsumer = 'checkout'): Promise<G6CheckoutRevalidation> {
@@ -182,6 +193,8 @@ export class G6CheckoutProvider {
       results.set(item.sku, item);
     }
     let available = true;
+    let availableLineCount = 0;
+    let unavailableLineCount = 0;
     for (const line of lines) {
       const item = results.get(line.sku);
       if (!item || item.requested_quantity !== line.quantity ||
@@ -189,8 +202,12 @@ export class G6CheckoutProvider {
         throw unavailable('G6_INVENTORY_INVALID_RESPONSE', 502);
       }
       if (item.result === 'INDETERMINADO') throw unavailable('G6_INVENTORY_UNDETERMINED', 503);
-      if (item.result === 'INSUFICIENTE') available = false;
+      if (item.result === 'INSUFICIENTE') { available = false; unavailableLineCount += 1; }
+      else availableLineCount += 1;
     }
+    qaDiagnostic('provider_result', { provider: 'G6', operation: 'inventory', consumer,
+      outcome: 'inventory_validated', available, itemCount: payload.items.length, quotedAt: payload.evaluated_at,
+      availableLineCount, unavailableLineCount });
     return { available, revalidatedAt: payload.evaluated_at };
   }
 }

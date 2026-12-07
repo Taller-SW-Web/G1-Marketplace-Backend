@@ -2,6 +2,9 @@ import { G5_FIXTURE_ENV, parseG5CheckoutFixture } from './checkout-g5-fixture';
 import { isG7TokenPath, isValidG7ApimSubscriptionKey } from '../auth/g7-apim';
 
 export function validateEnvironment(config: Record<string, unknown>): Record<string, unknown> {
+  if (!['true', 'false'].includes(String(config.QA_DIAGNOSTIC_LOGS_ENABLED ?? 'false'))) {
+    throw new Error('QA_DIAGNOSTIC_LOGS_ENABLED must be true or false');
+  }
   for (const flag of [
     'WISHLIST_G6_APPROVED', 'WISHLIST_G6_QUANTITY_APPROVED',
     'CHECKOUT_G6_INTEGRATION_APPROVED', 'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED',
@@ -427,6 +430,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
   }
   return {
     ...config, PORT: port, H3_SANDBOX_ENABLED: sandbox, CORS_ORIGINS: origins, AUTH_ENABLED: authEnabled,
+    QA_DIAGNOSTIC_LOGS_ENABLED: String(config.QA_DIAGNOSTIC_LOGS_ENABLED ?? 'false') === 'true',
     NODE_ENV: nodeEnv, USE_MOCKS: useMocks === 'true', HTTP_TIMEOUT_MS: httpTimeoutMs, ...salesTimeouts,
     SECURITY_EVENTS_ENABLED: securityEventsEnabled === 'true',
     SECURITY_EVENTS_PREFETCH: securityEventsPrefetch,

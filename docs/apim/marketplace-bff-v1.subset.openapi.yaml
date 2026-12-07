@@ -1426,7 +1426,7 @@ paths:
       "operationId": "mergeAnonymousCart"
       "tags": ["Cart"]
       "summary": "F-020: fusionar el carrito anónimo al iniciar sesión"
-      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false."
+      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] informa OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; informa STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem. No se promete COMMERCE_POLICY ni un límite de stock por SKU sin una fuente contractual. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false."
       "security": [{"bearerAuth":[]}]
       "parameters": [{"name":"Cookie","in":"header","required":false,"schema":{"type":"string"},"description":"Cookie de sesión anónima; se usa cart_session si está presente."}]
       "responses":
@@ -3041,11 +3041,11 @@ components:
           "minimum": 1
         "confirmedQuantity":
           "type": "integer"
-          "minimum": 1
+          "minimum": 0
           "maximum": 99
         "reason":
           "type": "string"
-          "enum": ["STOCK_LIMIT","COMMERCE_POLICY"]
+          "enum": ["OUT_OF_STOCK","STOCK_LIMIT"]
     "CartMoveToWishlistResponse":
       "type": "object"
       "additionalProperties": false

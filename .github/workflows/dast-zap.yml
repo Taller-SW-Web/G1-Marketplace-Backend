@@ -160,6 +160,16 @@ jobs:
       - name: Importar contratos OpenAPI y ejecutar ZAP API Scan en modo seguro
         run: |
           mkdir -p zap-wrk/openapi
+          docker_host_gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+          if [[ ! "$docker_host_gateway" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            echo "::error::No se pudo determinar el gateway IPv4 de Docker para ZAP."
+            exit 1
+          fi
+          zap_target_override=$(TARGET_URL="$TARGET_URL" DOCKER_HOST_GATEWAY="$docker_host_gateway" node -e '
+            const target = new URL(process.env.TARGET_URL);
+            if (["127.0.0.1", "localhost"].includes(target.hostname)) target.hostname = process.env.DOCKER_HOST_GATEWAY;
+            process.stdout.write(target.origin);
+          ')
           node -e '
             const fs = require("node:fs");
             const path = require("node:path");
@@ -181,10 +191,10 @@ jobs:
             name=$(basename "$spec")
             echo "Importando y escaneando $name en modo seguro"
             set +e
-            docker run --rm --network host \
+            docker run --rm \
               -v "${{ github.workspace }}/zap-wrk:/zap/wrk:rw" \
               -t ghcr.io/zaproxy/zaproxy:stable \
-              zap-api-scan.py -t "/zap/wrk/openapi/$name" -f openapi -S \
+              zap-api-scan.py -t "/zap/wrk/openapi/$name" -f openapi -S -O "$zap_target_override" \
                 -r "/zap/wrk/zap-api-$name.html" -J "/zap/wrk/zap-api-$name.json"
             rc=$?
             set -e

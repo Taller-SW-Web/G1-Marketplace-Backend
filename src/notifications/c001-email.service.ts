@@ -7,6 +7,7 @@ import { removePurchasedCartItems } from '../checkout/purchased-cart-items';
 import { PrismaService } from '../prisma/prisma.service';
 import { deliverCommercialMail, type CommercialMailTransport } from './commercial-mail-delivery';
 import { createConfiguredCommercialMailTransport } from './commercial-mail-transport';
+import { qaDiagnostic } from '../observability/qa-diagnostic-log';
 
 const ORDER_CONFIRMATION = NotificationDeliveryType.ORDER_CONFIRMATION;
 const ORDER_ID = /^PED-\d{4}-\d{5}$/u;
@@ -165,6 +166,7 @@ export async function processC001EmailDelivery(queue: Queue, settings: C001Email
   };
   const row = await queue.findFirst({ where: pending, orderBy: { createdAt: 'asc' } });
   if (!row) return { status: 'idle' } as const;
+  const correlationId = deliveryTag(row.id);
 
   const snapshot = row.confirmationSnapshot;
   const to = openDeliveryRecipient(settings, row);
@@ -178,9 +180,11 @@ export async function processC001EmailDelivery(queue: Queue, settings: C001Email
       where: { id: row.id, ...pending },
       data: { state: NotificationDeliveryState.SUPPRESSED },
     });
-    return quarantine.count === 1
-      ? { status: 'invalid_snapshot', deliveryId: row.id } as const
-      : { status: 'contended' } as const;
+    if (quarantine.count === 1) {
+      qaDiagnostic('c001_delivery_state', { flow: 'C-001', correlationId, state: 'SUPPRESSED', outcome: 'invalid_snapshot' });
+      return { status: 'invalid_snapshot', deliveryId: row.id } as const;
+    }
+    return { status: 'contended' } as const;
   }
   const lastAttemptAt = new Date(Math.max(Date.now(), row.createdAt.getTime() + 1));
   // The claim commits before the provider call. An uncertain attempt is never sent again automatically.
@@ -188,7 +192,11 @@ export async function processC001EmailDelivery(queue: Queue, settings: C001Email
     where: { id: row.id, ...pending },
     data: { attemptCount: 1, lastAttemptAt },
   });
-  if (claim.count !== 1) return { status: 'contended' } as const;
+  if (claim.count !== 1) {
+    qaDiagnostic('c001_delivery_state', { flow: 'C-001', correlationId, state: 'PENDING', outcome: 'claim_contended' });
+    return { status: 'contended' } as const;
+  }
+  qaDiagnostic('c001_delivery_state', { flow: 'C-001', correlationId, state: 'PENDING', outcome: 'attempt_claimed', attemptCount: 1 });
 
   const webOrigin = settings.webOrigin;
   const orderUrl = new URL(`/mis-pedidos/${row.externalOrderId}`, webOrigin).href;
@@ -201,8 +209,15 @@ export async function processC001EmailDelivery(queue: Queue, settings: C001Email
   }, to, { marketplaceOrigin: webOrigin, orderUrl, trackingUrl: orderUrl, supportUrl: orderUrl }, transport, deliveryTag(row.id))
     .catch(() => null);
 
-  if (receipt?.status !== 'accepted') return { status: 'unconfirmed', deliveryId: row.id } as const;
-  if (!await recordAcceptance(queue, row.id, lastAttemptAt, receipt.messageId)) return { status: 'contended' } as const;
+  if (receipt?.status !== 'accepted') {
+    qaDiagnostic('c001_delivery_state', { flow: 'C-001', correlationId, state: 'PENDING', outcome: 'unconfirmed' });
+    return { status: 'unconfirmed', deliveryId: row.id } as const;
+  }
+  if (!await recordAcceptance(queue, row.id, lastAttemptAt, receipt.messageId)) {
+    qaDiagnostic('c001_delivery_state', { flow: 'C-001', correlationId, state: 'PENDING', outcome: 'acceptance_write_contended' });
+    return { status: 'contended' } as const;
+  }
+  qaDiagnostic('c001_delivery_state', { flow: 'C-001', correlationId, state: 'SENT', outcome: 'provider_accepted', httpStatus: receipt.httpStatus });
   return { status: 'sent', deliveryId: row.id, httpStatus: receipt.httpStatus } as const;
 }
 
@@ -224,16 +239,27 @@ export async function reconcileC001EmailDelivery(
   lookup: (tag: string, attemptedAt: Date) => Promise<string | null>,
 ) {
   if (!UUID.test(id)) return 'invalid_delivery';
+  const correlationId = deliveryTag(id);
   const row = await queue.findFirst({ where: { ...unconfirmed, id }, select: { lastAttemptAt: true } });
-  if (!row?.lastAttemptAt) return 'not_pending';
+  if (!row?.lastAttemptAt) {
+    qaDiagnostic('c001_reconciliation_finished', { flow: 'C-001', correlationId, outcome: 'not_pending' });
+    return 'not_pending';
+  }
   let messageId: string | null;
   try {
     messageId = await lookup(deliveryTag(id), row.lastAttemptAt);
   } catch {
+    qaDiagnostic('c001_reconciliation_finished', { flow: 'C-001', correlationId, outcome: 'lookup_unavailable' });
     return 'lookup_unavailable';
   }
-  if (!messageId) return 'unconfirmed';
-  return await recordAcceptance(queue, id, row.lastAttemptAt, messageId) ? 'reconciled' : 'contended';
+  if (!messageId) {
+    qaDiagnostic('c001_reconciliation_finished', { flow: 'C-001', correlationId, outcome: 'unconfirmed' });
+    return 'unconfirmed';
+  }
+  const reconciled = await recordAcceptance(queue, id, row.lastAttemptAt, messageId);
+  qaDiagnostic('c001_reconciliation_finished', { flow: 'C-001', correlationId, state: reconciled ? 'SENT' : 'PENDING',
+    outcome: reconciled ? 'reconciled' : 'contended' });
+  return reconciled ? 'reconciled' : 'contended';
 }
 
 @Injectable()
