@@ -195,7 +195,6 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
     }
     expect(createOrder).not.toHaveBeenCalled();
     expect(getOrder.mock.calls).toEqual([
-      [orderId, 'qa-bearer-placeholder', expect.any(Number)],
       [orderId, 'qa-bearer-placeholder', expect.any(Number), operationId],
       [orderId, 'qa-bearer-placeholder', undefined, operationId],
     ]);
