@@ -69,6 +69,9 @@ describe('H3 cart and wishlist OpenAPI operation coverage', () => {
     expect(contract.paths['/api/v1/carts/current/merge-anonymous'].post.description).toContain(
       'G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU',
     );
+    expect(contract.paths['/api/v1/carts/current/merge-anonymous'].post.description).toContain(
+      'OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99',
+    );
     expect(apimSubset).toContain('"enum": ["OUT_OF_STOCK","STOCK_LIMIT"]');
     expect(apimSubset).toContain('"minimum": 0');
     expect(contract.components.schemas.CartMergePriceChange.properties).toHaveProperty('sku');
