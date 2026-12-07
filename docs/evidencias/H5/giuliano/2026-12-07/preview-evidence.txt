@@ -1,0 +1,23 @@
+F-033 · Previsualización local del renderer de correo · 2026-12-07
+
+Código: commit local d85f1f588f0773294092299c7263b54bb093f8e7, cherry-pick de 82f6107 sobre origin/develop 662460b7370f5a3abfcc0ec778fa0ef1bfd21779. La rama no se publicó.
+
+Las capturas se generaron al renderizar HTML sintético desde `renderTransactionalEmail` y escribirlo en una pestaña temporal `about:blank` del navegador. No son capturas de Gmail ni Outlook, ni de un correo recibido. El fixture usa el ID sintético `DEMO-EMAIL-001` y un nombre de producto de 248 caracteres. No se usó correo, PII, token, secreto o servicio externo; no se envió ningún mensaje.
+
+| Captura | Viewport CSS | Ancho cliente/documento/cuerpo | `<img>` | Resultado |
+|---|---:|---:|---:|---|
+| `email-320.png` | 320 × 1500 | 320 px | 0 | Sin desbordamiento horizontal; marca textual visible |
+| `email-390.png` | 390 × 1500 | 390 px | 0 | Sin desbordamiento horizontal; marca textual visible |
+| `email-600.png` | 600 × 1500 | 600 px | 0 | Sin desbordamiento horizontal; marca textual visible |
+
+El renderer no emite elementos `<img>`, así que la plantilla no muestra un icono de imagen rota cuando las imágenes están bloqueadas; la marca se conserva como texto. El resumen usa tabla fija y reglas de ajuste de palabras largas. Las capturas muestran el contenido completo y el CTA.
+
+Verificaciones locales:
+- TypeScript focal de `email-template.ts` y `email-template.spec.ts`: exit 0.
+- Jest normal: no pudo cargar `@swc/core` (`Failed to load native binding`), antes de inicializar la suite; 0 suites y 0 tests.
+- Fallback ejecutable: compilé los mismos dos archivos TS a JS en `/tmp` y ejecuté la spec compilada con Jest `transform: {}`: 1 suite, 7 tests PASS. Esto no acredita el transformador SWC ni CI.
+- `git show --check` del commit de código: limpio.
+
+El preview de Chrome local no arrancó por permisos del contenedor (`setsockopt: Operation not permitted`). El navegador MCP bloqueó `file:` y la creación de contexto aislado; la vista previa se hizo inyectando el HTML sintético en una pestaña temporal `about:blank`. Se cerró esa pestaña; la pestaña de catálogo preexistente quedó intacta.
+
+Pendiente de #82: desplegar el fix en staging y revisar el correo C-001 realmente recibido en el cliente QA, con imágenes habilitadas/bloqueadas y capturas sanitizadas en móvil y escritorio. Esta evidencia local no sustituye esa revisión.
