@@ -19,8 +19,16 @@ export interface C001EmailSettings {
 }
 
 type Operation = Prisma.CheckoutOperationGetPayload<object>;
-type Queue = PrismaService['notificationDelivery'];
+type Queue = Pick<PrismaService['notificationDelivery'], 'findFirst' | 'updateMany'>;
 export const C001_DELIVERY_VERSION = 'C-001/2.0.0';
+const unconfirmed = {
+  type: ORDER_CONFIRMATION, state: NotificationDeliveryState.PENDING, payloadVersion: C001_DELIVERY_VERSION,
+  attemptCount: 1, sentAt: null, providerMessageId: null,
+};
+
+function deliveryTag(id: string): string {
+  return `c001-${id}`;
+}
 
 export function readC001EmailSettings(env: NodeJS.ProcessEnv): C001EmailSettings | null {
   if (env.C001_EMAIL_ENABLED !== 'true') return null;
@@ -190,19 +198,42 @@ export async function processC001EmailDelivery(queue: Queue, settings: C001Email
     state: 'PAGADO',
     occurredAt: snapshot.completedAt,
     totalCents: snapshot.totalCents,
-  }, to, { marketplaceOrigin: webOrigin, orderUrl, trackingUrl: orderUrl, supportUrl: orderUrl }, transport)
+  }, to, { marketplaceOrigin: webOrigin, orderUrl, trackingUrl: orderUrl, supportUrl: orderUrl }, transport, deliveryTag(row.id))
     .catch(() => null);
 
   if (receipt?.status !== 'accepted') return { status: 'unconfirmed', deliveryId: row.id } as const;
-  await queue.update({
-    where: { id: row.id },
+  if (!await recordAcceptance(queue, row.id, lastAttemptAt, receipt.messageId)) return { status: 'contended' } as const;
+  return { status: 'sent', deliveryId: row.id, httpStatus: receipt.httpStatus } as const;
+}
+
+async function recordAcceptance(queue: Queue, id: string, lastAttemptAt: Date, messageId: string): Promise<boolean> {
+  const { count } = await queue.updateMany({
+    where: { ...unconfirmed, id, lastAttemptAt },
     data: {
       state: NotificationDeliveryState.SENT,
       sentAt: new Date(Math.max(Date.now(), lastAttemptAt.getTime())),
-      providerMessageId: receipt.messageId,
+      providerMessageId: messageId,
     },
   });
-  return { status: 'sent', deliveryId: row.id, httpStatus: receipt.httpStatus } as const;
+  return count === 1;
+}
+
+export async function reconcileC001EmailDelivery(
+  queue: Queue,
+  id: string,
+  lookup: (tag: string, attemptedAt: Date) => Promise<string | null>,
+) {
+  if (!UUID.test(id)) return 'invalid_delivery';
+  const row = await queue.findFirst({ where: { ...unconfirmed, id }, select: { lastAttemptAt: true } });
+  if (!row?.lastAttemptAt) return 'not_pending';
+  let messageId: string | null;
+  try {
+    messageId = await lookup(deliveryTag(id), row.lastAttemptAt);
+  } catch {
+    return 'lookup_unavailable';
+  }
+  if (!messageId) return 'unconfirmed';
+  return await recordAcceptance(queue, id, row.lastAttemptAt, messageId) ? 'reconciled' : 'contended';
 }
 
 @Injectable()
