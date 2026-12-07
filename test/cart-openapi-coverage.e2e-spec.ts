@@ -59,5 +59,16 @@ describe('H3 cart and wishlist OpenAPI operation coverage', () => {
     expect(contract.components.schemas.CartItemSnapshot.properties).toHaveProperty('product');
     expect(contract.components.schemas.CartItemSnapshot.properties).toHaveProperty('availability');
     expect(contract.components.schemas.CartItemSnapshot.properties).toHaveProperty('attention');
+    expect(contract.components.schemas.CartMergeResult.properties).toHaveProperty('priceChanges');
+    expect((contract.components.schemas.CartMergeAdjustment.properties as Record<string, any>).confirmedQuantity.minimum).toBe(0);
+    expect((contract.components.schemas.CartMergeAdjustment.properties as Record<string, any>).reason.enum).toEqual([
+      'OUT_OF_STOCK',
+      'COMMERCE_POLICY',
+      'STOCK_LIMIT',
+    ]);
+    expect(contract.components.schemas.CartMergePriceChange.properties).toHaveProperty('sku');
+    expect(contract.components.schemas.CartMergePriceChange.properties).toHaveProperty('previousUnitPrice');
+    expect(contract.components.schemas.CartMergePriceChange.properties).toHaveProperty('confirmedUnitPrice');
+    expect(contract.components.schemas.CartMergePriceChange.properties).toHaveProperty('currency');
   });
 });

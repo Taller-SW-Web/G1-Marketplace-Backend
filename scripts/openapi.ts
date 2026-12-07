@@ -307,7 +307,7 @@ const document = {
         tags: ['Cart'],
         summary: 'F-020: fusionar el carrito anónimo al iniciar sesión',
         description:
-          'Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.',
+          'Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6 e informa reducciones en adjustments[] (OUT_OF_STOCK > COMMERCE_POLICY > STOCK_LIMIT, con confirmedQuantity=0 si queda fuera de la fusión) y cambios de precio por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.',
         security: [{ bearerAuth: [] }],
         parameters: [
           {
@@ -335,6 +335,7 @@ const document = {
                     version: 4,
                     merged: true,
                     adjustments: [{ sku: 'AERO-42-BLK', requestedQuantity: 105, confirmedQuantity: 99, reason: 'STOCK_LIMIT' }],
+                    priceChanges: [{ sku: 'AERO-42-BLK', previousUnitPrice: 199.9, confirmedUnitPrice: 229, currency: 'PEN' }],
                   },
                 },
               },
@@ -717,12 +718,13 @@ const document = {
       CartMergeResult: {
         type: 'object',
         additionalProperties: false,
-        required: ['cartId', 'version', 'merged', 'adjustments'],
+        required: ['cartId', 'version', 'merged', 'adjustments', 'priceChanges'],
         properties: {
           cartId: { type: 'string', description: 'ID del carrito del titular; vacío si todavía no existe uno.' },
           version: { type: 'integer', minimum: 0 },
           merged: { type: 'boolean' },
           adjustments: { type: 'array', items: { $ref: '#/components/schemas/CartMergeAdjustment' } },
+          priceChanges: { type: 'array', items: { $ref: '#/components/schemas/CartMergePriceChange' } },
         },
       },
       CartMergeAdjustment: {
@@ -732,8 +734,19 @@ const document = {
         properties: {
           sku: { type: 'string', minLength: 1 },
           requestedQuantity: { type: 'integer', minimum: 1 },
-          confirmedQuantity: { type: 'integer', minimum: 1, maximum: 99 },
-          reason: { type: 'string', enum: ['STOCK_LIMIT', 'COMMERCE_POLICY'] },
+          confirmedQuantity: { type: 'integer', minimum: 0, maximum: 99 },
+          reason: { type: 'string', enum: ['OUT_OF_STOCK', 'COMMERCE_POLICY', 'STOCK_LIMIT'] },
+        },
+      },
+      CartMergePriceChange: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['sku', 'previousUnitPrice', 'confirmedUnitPrice', 'currency'],
+        properties: {
+          sku: { type: 'string', minLength: 1 },
+          previousUnitPrice: { type: 'number', minimum: 0 },
+          confirmedUnitPrice: { type: 'number', minimum: 0 },
+          currency: { type: 'string', pattern: '^[A-Z]{3}$', example: 'PEN' },
         },
       },
       CartMoveToWishlistResponse: {

@@ -1,4 +1,4 @@
-import { isEmail } from 'class-validator';
+import { isEmail, isISO8601 } from 'class-validator';
 import type { CommercialMailTransport } from './commercial-mail-delivery';
 
 const DEMO_ADDRESS = /^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9.-]+\.invalid$/iu;
@@ -51,7 +51,7 @@ function createBrevoTransport(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): 
   const timeoutMs = mailTimeout(env);
 
   return {
-    async send({ to, subject, html, text }) {
+    async send({ to, subject, html, text, correlationTag }) {
       if (!isEmail(to)) throw new Error('BREVO_RECIPIENT_INVALID');
       const receipt = await postMail(fetchImpl, BREVO_ENDPOINT, timeoutMs, 'BREVO', {
         sender: { email: from },
@@ -59,12 +59,45 @@ function createBrevoTransport(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): 
         subject,
         htmlContent: html,
         textContent: text,
+        tags: correlationTag ? [correlationTag] : undefined,
       }, { 'api-key': apiKey });
       return {
         messageId: readMessageId(receipt.body, 'messageId', BREVO_MESSAGE_ID, 'BREVO'),
         httpStatus: receipt.httpStatus,
       };
     },
+  };
+}
+
+export function createBrevoAcceptanceLookup(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch) {
+  if (env.MAIL_PROVIDER !== 'brevo' || env.BREVO_ENABLED !== 'true') throw new Error('BREVO_DISABLED');
+  const apiKey = env.BREVO_API_KEY?.trim();
+  if (!apiKey) throw new Error('BREVO_API_KEY_REQUIRED');
+  const timeoutMs = mailTimeout(env);
+  return async (tag: string, attemptedAt: Date): Promise<string | null> => {
+    const now = Date.now();
+    const attempt = attemptedAt.getTime();
+    if (!Number.isFinite(attempt) || attempt > now || now - attempt >= 89 * 86_400_000) return null;
+    const endpoint = new URL('/v3/smtp/statistics/events', BREVO_ENDPOINT);
+    endpoint.search = new URLSearchParams({
+      startDate: attemptedAt.toISOString().slice(0, 10), endDate: new Date(now).toISOString().slice(0, 10),
+      event: 'requests', tags: JSON.stringify([tag]), limit: '2',
+    }).toString();
+    const signal = AbortSignal.timeout(timeoutMs);
+    const response = await fetchImpl(endpoint, {
+      method: 'GET', redirect: 'error', signal, headers: { 'api-key': apiKey, Accept: 'application/json' },
+    });
+    if (response.status !== 200) throw new Error('BREVO_ACTIVITY_UNAVAILABLE');
+    const body: { events?: unknown } | null = await response.json();
+    if (signal.aborted) throw new Error('BREVO_ACTIVITY_UNAVAILABLE');
+    if (!Array.isArray(body?.events) || body.events.length !== 1) return null;
+    const entry = body.events[0] as { event?: unknown; tag?: unknown; date?: unknown; messageId?: unknown } | null;
+    if (entry?.event !== 'requests' || entry.tag !== tag || typeof entry.date !== 'string' ||
+        !isISO8601(entry.date, { strict: true, strictSeparator: true }) || !/(?:Z|[+-]\d{2}:\d{2})$/u.test(entry.date) ||
+        typeof entry.messageId !== 'string' || !BREVO_MESSAGE_ID.test(entry.messageId)) return null;
+    const observed = Date.parse(entry.date);
+    // The activity API may report the time without milliseconds.
+    return observed >= Math.floor(attempt / 1000) * 1000 && observed <= now ? entry.messageId : null;
   };
 }
 
