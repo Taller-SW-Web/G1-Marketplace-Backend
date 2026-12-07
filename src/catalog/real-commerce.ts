@@ -95,10 +95,14 @@ export async function resolveRealSku(
     throw new RealCommerceError('UNAVAILABLE');
   }
 
-  const { productId, hasVariants } = variants.data;
+  const { productId, hasVariants, baseSku } = variants.data;
   const skus = variants.data.variants.map((variant) => variant.sku);
-  // Un producto sin variantes no expone su SKU base en el BFF: no se inventa.
-  if (!hasVariants || skus.length === 0) throw new RealCommerceError('UNAVAILABLE');
+  if (!hasVariants) {
+    if (!baseSku) throw new RealCommerceError('UNAVAILABLE');
+    if (sku !== undefined && sku !== baseSku) throw new RealCommerceError('SKU_MISMATCH');
+    return { productId, sku: baseSku };
+  }
+  if (skus.length === 0) throw new RealCommerceError('UNAVAILABLE');
   if (sku !== undefined) {
     if (!skus.includes(sku)) throw new RealCommerceError('SKU_MISMATCH');
     return { productId, sku };

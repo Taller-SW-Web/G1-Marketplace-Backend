@@ -2209,11 +2209,12 @@ paths:
                 $ref: '#/components/schemas/ProductVariantsResponse'
               examples:
                 productoSimple:
-                  summary: Producto sin variantes
+                  summary: Producto sin variantes con SKU base confirmado
                   value:
                     data:
                       productId: PRD-MOCK-001
                       hasVariants: false
+                      baseSku: SKU-MOCK-001
                       attributes: []
                       variants: []
                 productoVariable:
@@ -5062,12 +5063,21 @@ components:
       type: object
       additionalProperties: false
       required: [productId, hasVariants, attributes, variants]
+      not:
+        required: [baseSku]
+        properties:
+          hasVariants:
+            enum: [true]
       properties:
         productId:
           type: string
           minLength: 1
         hasVariants:
           type: boolean
+        baseSku:
+          type: string
+          minLength: 1
+          description: SKU base confirmado por G6 para un producto sin variantes. Se omite si no está disponible.
         attributes:
           type: array
           items:
