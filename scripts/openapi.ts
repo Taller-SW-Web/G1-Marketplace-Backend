@@ -307,7 +307,7 @@ const document = {
         tags: ['Cart'],
         summary: 'F-020: fusionar el carrito anónimo al iniciar sesión',
         description:
-          'Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6 e informa reducciones en adjustments[] (OUT_OF_STOCK > COMMERCE_POLICY > STOCK_LIMIT, con confirmedQuantity=0 si queda fuera de la fusión) y cambios de precio por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.',
+          'Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.',
         security: [{ bearerAuth: [] }],
         parameters: [
           {
@@ -735,7 +735,7 @@ const document = {
           sku: { type: 'string', minLength: 1 },
           requestedQuantity: { type: 'integer', minimum: 1 },
           confirmedQuantity: { type: 'integer', minimum: 0, maximum: 99 },
-          reason: { type: 'string', enum: ['OUT_OF_STOCK', 'COMMERCE_POLICY', 'STOCK_LIMIT'] },
+          reason: { type: 'string', enum: ['OUT_OF_STOCK', 'STOCK_LIMIT'] },
         },
       },
       CartMergePriceChange: {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-type Operation = { operationId?: string; responses?: Record<string, unknown> };
+type Operation = { operationId?: string; description?: string; responses?: Record<string, unknown> };
 type OpenApiDocument = {
   paths: Record<string, Record<string, Operation>>;
   components: { schemas: Record<string, { properties?: Record<string, unknown> }> };
@@ -11,6 +11,7 @@ const root = join(__dirname, '..');
 const contract = JSON.parse(
   readFileSync(join(root, 'docs/contratos/openapi-h3.json'), 'utf8'),
 ) as OpenApiDocument;
+const apimSubset = readFileSync(join(root, 'docs/apim/marketplace-bff-v1.subset.openapi.yaml'), 'utf8');
 const cartController = readFileSync(join(root, 'src/cart/cart.controller.ts'), 'utf8');
 const wishlistController = readFileSync(join(root, 'src/wishlist/wishlist.controller.ts'), 'utf8');
 
@@ -63,9 +64,16 @@ describe('H3 cart and wishlist OpenAPI operation coverage', () => {
     expect((contract.components.schemas.CartMergeAdjustment.properties as Record<string, any>).confirmedQuantity.minimum).toBe(0);
     expect((contract.components.schemas.CartMergeAdjustment.properties as Record<string, any>).reason.enum).toEqual([
       'OUT_OF_STOCK',
-      'COMMERCE_POLICY',
       'STOCK_LIMIT',
     ]);
+    expect(contract.paths['/api/v1/carts/current/merge-anonymous'].post.description).toContain(
+      'G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU',
+    );
+    expect(contract.paths['/api/v1/carts/current/merge-anonymous'].post.description).toContain(
+      'OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99',
+    );
+    expect(apimSubset).toContain('"enum": ["OUT_OF_STOCK","STOCK_LIMIT"]');
+    expect(apimSubset).toContain('"minimum": 0');
     expect(contract.components.schemas.CartMergePriceChange.properties).toHaveProperty('sku');
     expect(contract.components.schemas.CartMergePriceChange.properties).toHaveProperty('previousUnitPrice');
     expect(contract.components.schemas.CartMergePriceChange.properties).toHaveProperty('confirmedUnitPrice');
