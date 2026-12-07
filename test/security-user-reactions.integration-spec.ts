@@ -193,4 +193,73 @@ postgresSuite('Security user reactions PostgreSQL integration (BE #316)', () => 
     await expect(authGuard.authenticate(tokenBefore)).rejects.toThrow(UnauthorizedException);
     await cleanUser(userA);
   });
+
+  it('discards out-of-order reactivation after block and out-of-order block after newer unblock in PostgreSQL', async () => {
+    const userA = SANDBOX_CUSTOMERS.A;
+    await seedUser(userA, 'SKU-A3', false);
+
+    const blockId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1';
+    const staleUnblockId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2';
+    const newerUnblockId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3';
+    const staleBlockId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee4';
+    const ids = [blockId, staleUnblockId, newerUnblockId, staleBlockId];
+    await prisma.securityUserEventInbox.deleteMany({ where: { eventId: { in: ids } } });
+
+    const t1 = new Date(Date.now() + 20_000).toISOString();
+    const t2 = new Date(Date.now() + 30_000).toISOString();
+    const t3 = new Date(Date.now() + 40_000).toISOString();
+
+    await expect(reactions.handleEvent({
+      eventId: blockId,
+      eventType: 'usuario.bloqueado',
+      version: 1,
+      occurredAt: t2,
+      userId: userA,
+      data: { automatico: false, hasta: null },
+      payloadSha256: 'e'.repeat(64),
+    })).resolves.toBe('recorded');
+
+    // Late unblock from t1 < t2 must not reactivate the blocked user
+    await expect(reactions.handleEvent({
+      eventId: staleUnblockId,
+      eventType: 'usuario.desbloqueado',
+      version: 1,
+      occurredAt: t1,
+      userId: userA,
+      data: { via: 'ADMINISTRADOR' },
+      payloadSha256: 'f'.repeat(64),
+    })).resolves.toBe('stale');
+    expect((await prisma.securityUserState.findUnique({ where: { userId: userA } }))?.status).toBe('BLOCKED');
+    await expect(authGuard.authenticate(issueSandboxToken(userA, jwtSecret))).rejects.toThrow(ForbiddenException);
+
+    // Newer unblock at t3 > t2 restores ACTIVE
+    await expect(reactions.handleEvent({
+      eventId: newerUnblockId,
+      eventType: 'usuario.desbloqueado',
+      version: 1,
+      occurredAt: t3,
+      userId: userA,
+      data: { via: 'ADMINISTRADOR' },
+      payloadSha256: '1'.repeat(64),
+    })).resolves.toBe('recorded');
+    expect((await prisma.securityUserState.findUnique({ where: { userId: userA } }))?.status).toBe('ACTIVE');
+
+    // Re-seed user data and verify an older block from t2 < t3 is discarded
+    await prisma.wishlistItem.create({ data: { customerId: userA, productId: 'prod-after-unblock' } });
+    await expect(reactions.handleEvent({
+      eventId: staleBlockId,
+      eventType: 'usuario.bloqueado',
+      version: 1,
+      occurredAt: t2,
+      userId: userA,
+      data: { automatico: true, hasta: null },
+      payloadSha256: '2'.repeat(64),
+    })).resolves.toBe('stale');
+
+    expect((await prisma.securityUserState.findUnique({ where: { userId: userA } }))?.status).toBe('ACTIVE');
+    expect(await prisma.wishlistItem.count({ where: { customerId: userA } })).toBe(1);
+
+    await prisma.securityUserEventInbox.deleteMany({ where: { eventId: { in: ids } } });
+    await cleanUser(userA);
+  });
 });

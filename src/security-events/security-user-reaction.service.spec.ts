@@ -8,12 +8,13 @@ function makeEvent(
   eventType: SecurityUserEvent['eventType'],
   userId = '11111111-1111-4111-8111-111111111111',
   eventId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  occurredAt = '2026-11-26T15:00:00.000Z',
 ): SecurityUserEvent {
   return {
     eventId,
     eventType,
     version: 1,
-    occurredAt: '2026-11-26T15:00:00.000Z',
+    occurredAt,
     userId,
     data: eventType === 'usuario.roles_cambiados' ? { roles: ['CLIENTE'] } : {},
     payloadSha256: 'a'.repeat(64),
@@ -110,6 +111,57 @@ describe('SecurityUserReactionService', () => {
     expect(tx.securityUserState.upsert).toHaveBeenCalledWith(expect.objectContaining({
       update: expect.objectContaining({ status: 'ACTIVE' }),
     }));
+  });
+
+  it('discards out-of-order usuario.desbloqueado and usuario.reactivado older than the latest event', async () => {
+    const service = new SecurityUserReactionService(prisma, inbox);
+    const newerTime = new Date('2026-11-26T16:00:00.000Z');
+    tx.securityUserState.findUnique.mockResolvedValueOnce({
+      status: 'BLOCKED',
+      invalidatedAt: newerTime,
+      lastEventOccurredAt: newerTime,
+    } as never);
+
+    await expect(service.handleEvent(
+      makeEvent('usuario.desbloqueado', undefined, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '2026-11-26T15:59:59.000Z'),
+    )).resolves.toBe('stale');
+
+    tx.securityUserState.findUnique.mockResolvedValueOnce({
+      status: 'DEACTIVATED',
+      invalidatedAt: newerTime,
+      lastEventOccurredAt: null,
+    } as never);
+
+    await expect(service.handleEvent(
+      makeEvent('usuario.reactivado', undefined, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', '2026-11-26T15:59:59.000Z'),
+    )).resolves.toBe('stale');
+
+    expect(tx.securityUserState.upsert).not.toHaveBeenCalled();
+  });
+
+  it('discards out-of-order usuario.bloqueado older than a newer restoration event without purging data', async () => {
+    const service = new SecurityUserReactionService(prisma, inbox);
+    tx.securityUserState.findUnique.mockResolvedValueOnce({
+      status: 'ACTIVE',
+      invalidatedAt: new Date('2026-11-26T15:00:00.000Z'),
+      lastEventOccurredAt: new Date('2026-11-26T16:00:00.000Z'),
+    } as never);
+
+    await expect(service.handleEvent(
+      makeEvent('usuario.bloqueado', undefined, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', '2026-11-26T15:30:00.000Z'),
+    )).resolves.toBe('stale');
+
+    expect(tx.securityUserState.upsert).not.toHaveBeenCalled();
+    expect(tx.authSession.deleteMany).not.toHaveBeenCalled();
+    expect(tx.wishlistItem.deleteMany).not.toHaveBeenCalled();
+    expect(tx.cart.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('ignores non-state events like usuario.creado without touching security_user_states', async () => {
+    const service = new SecurityUserReactionService(prisma, inbox);
+    await expect(service.handleEvent(makeEvent('usuario.creado'))).resolves.toBe('recorded');
+    expect(tx.securityUserState.findUnique).not.toHaveBeenCalled();
+    expect(tx.securityUserState.upsert).not.toHaveBeenCalled();
   });
 
   it('blocks BLOCKED/DEACTIVATED users and stale ROLE_CHANGED tokens in assertUserAllowed', async () => {

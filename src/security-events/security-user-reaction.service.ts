@@ -7,6 +7,8 @@ import {
   SecurityUserEventInboxService,
 } from './security-user-event-inbox.service';
 
+export type SecurityUserReactionResult = RecordSecurityUserEventResult | 'stale';
+
 const INVALIDATION_STATUS_BY_EVENT: Record<string, string> = {
   'usuario.bloqueado': 'BLOCKED',
   'usuario.eliminado': 'DEACTIVATED',
@@ -22,18 +24,30 @@ export class SecurityUserReactionService {
     @Optional() private readonly config?: ConfigService,
   ) {}
 
-  async handleEvent(event: SecurityUserEvent): Promise<RecordSecurityUserEventResult> {
+  async handleEvent(event: SecurityUserEvent): Promise<SecurityUserReactionResult> {
     return this.prisma.$transaction(async (tx) => {
       const receipt = await this.inbox.recordWithClient(tx, event);
       if (receipt === 'duplicate') return 'duplicate';
 
       const invalidationStatus = INVALIDATION_STATUS_BY_EVENT[event.eventType];
+      const isRestorationEvent =
+        event.eventType === 'usuario.desbloqueado' || event.eventType === 'usuario.reactivado';
+      if (!invalidationStatus && !isRestorationEvent) {
+        return 'recorded';
+      }
+
+      const occurredAt = new Date(event.occurredAt);
+      const existingState = await tx.securityUserState.findUnique({
+        where: { userId: event.userId },
+        select: { status: true, invalidatedAt: true, lastEventOccurredAt: true },
+      });
+      const latestAppliedAt = existingState?.lastEventOccurredAt ?? existingState?.invalidatedAt ?? null;
+      // Discard out-of-order events older than the latest event applied to this user.
+      if (latestAppliedAt && occurredAt.getTime() < latestAppliedAt.getTime()) {
+        return 'stale';
+      }
+
       if (invalidationStatus) {
-        const invalidatedAt = new Date(event.occurredAt);
-        const existingState = await tx.securityUserState.findUnique({
-          where: { userId: event.userId },
-          select: { status: true },
-        });
         // A role change must not downgrade an active BLOCKED or DEACTIVATED restriction.
         const effectiveStatus = event.eventType === 'usuario.roles_cambiados'
           && (existingState?.status === 'BLOCKED' || existingState?.status === 'DEACTIVATED')
@@ -45,13 +59,15 @@ export class SecurityUserReactionService {
           create: {
             userId: event.userId,
             status: effectiveStatus,
-            invalidatedAt,
+            invalidatedAt: occurredAt,
+            lastEventOccurredAt: occurredAt,
             lastEventId: event.eventId,
             lastEventType: event.eventType,
           },
           update: {
             status: effectiveStatus,
-            invalidatedAt,
+            invalidatedAt: occurredAt,
+            lastEventOccurredAt: occurredAt,
             lastEventId: event.eventId,
             lastEventType: event.eventType,
           },
@@ -70,22 +86,22 @@ export class SecurityUserReactionService {
         return 'recorded';
       }
 
-      if (event.eventType === 'usuario.desbloqueado' || event.eventType === 'usuario.reactivado') {
-        await tx.securityUserState.upsert({
-          where: { userId: event.userId },
-          create: {
-            userId: event.userId,
-            status: 'ACTIVE',
-            lastEventId: event.eventId,
-            lastEventType: event.eventType,
-          },
-          update: {
-            status: 'ACTIVE',
-            lastEventId: event.eventId,
-            lastEventType: event.eventType,
-          },
-        });
-      }
+      await tx.securityUserState.upsert({
+        where: { userId: event.userId },
+        create: {
+          userId: event.userId,
+          status: 'ACTIVE',
+          lastEventOccurredAt: occurredAt,
+          lastEventId: event.eventId,
+          lastEventType: event.eventType,
+        },
+        update: {
+          status: 'ACTIVE',
+          lastEventOccurredAt: occurredAt,
+          lastEventId: event.eventId,
+          lastEventType: event.eventType,
+        },
+      });
       return 'recorded';
     });
   }
