@@ -35,6 +35,7 @@ export class G5OrdersProvider implements OrdersProvider {
     }
 
     const page = query.page + 1;
+    let upstreamStatus: number | undefined;
     try {
       const response = await this.get<unknown>(new URL('/api/v1/pedidos/me', base).href, {
         params: {
@@ -49,6 +50,7 @@ export class G5OrdersProvider implements OrdersProvider {
         maxRedirects: 0,
         proxy: false,
       });
+      upstreamStatus = response.status;
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'orders_list', correlationId,
         outcome: 'response_received', httpStatus: response.status, durationMs: Date.now() - startedAt });
       if (response.status !== 200 || !isRecord(response.data) || !Array.isArray(response.data.items) ||
@@ -64,9 +66,11 @@ export class G5OrdersProvider implements OrdersProvider {
         page: { number: query.page, size: query.pageSize, totalElements, totalPages: Math.ceil(totalElements / query.pageSize) },
       };
     } catch (error) {
-      const diagnosticStatus = error instanceof HttpException ? error.getStatus() : (error as AxiosError).response?.status;
+      const diagnosticStatus = upstreamStatus ?? (error as AxiosError).response?.status;
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'orders_list', correlationId,
-        outcome: diagnosticStatus !== undefined && diagnosticStatus < 500 ? 'rejected' : 'uncertain', ...(diagnosticStatus ? { httpStatus: diagnosticStatus } : {}),
+        outcome: upstreamStatus === 200 && error instanceof ServiceUnavailableException ? 'invalid_response' :
+          diagnosticStatus !== undefined && diagnosticStatus < 500 ? 'rejected' : 'uncertain',
+        ...(diagnosticStatus !== undefined ? { httpStatus: diagnosticStatus } : {}),
         durationMs: Date.now() - startedAt });
       if (error instanceof ServiceUnavailableException || error instanceof UnauthorizedException || error instanceof ForbiddenException ||
           error instanceof HttpException && error.getStatus() === 429) throw error;
@@ -91,6 +95,7 @@ export class G5OrdersProvider implements OrdersProvider {
       throw this.unavailable();
     }
     if (!/^PED-\d{4}-\d{5}$/u.test(orderId)) throw new NotFoundException({ error: { code: 'ORDER_NOT_FOUND' } });
+    let upstreamStatus: number | undefined;
     try {
       const response = await this.get<unknown>(new URL(`/api/v1/pedidos/${encodeURIComponent(orderId)}`, base).href, {
         headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}`, 'X-Correlation-Id': correlationId },
@@ -98,6 +103,7 @@ export class G5OrdersProvider implements OrdersProvider {
         maxRedirects: 0,
         proxy: false,
       });
+      upstreamStatus = response.status;
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'order_detail', correlationId,
         outcome: 'response_received', httpStatus: response.status, durationMs: Date.now() - startedAt });
       if (response.status !== 200 || !isRecord(response.data) || !isRecord(response.data.pago)) throw this.unavailable();
@@ -114,9 +120,11 @@ export class G5OrdersProvider implements OrdersProvider {
         createdAt: mapped.createdAt, outcome: 'response_validated' });
       return mapped;
     } catch (error) {
-      const diagnosticStatus = error instanceof HttpException ? error.getStatus() : (error as AxiosError).response?.status;
+      const diagnosticStatus = upstreamStatus ?? (error as AxiosError).response?.status;
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'order_detail', correlationId,
-        outcome: diagnosticStatus !== undefined && diagnosticStatus < 500 ? 'rejected' : 'uncertain', ...(diagnosticStatus ? { httpStatus: diagnosticStatus } : {}),
+        outcome: upstreamStatus === 200 && error instanceof ServiceUnavailableException ? 'invalid_response' :
+          diagnosticStatus !== undefined && diagnosticStatus < 500 ? 'rejected' : 'uncertain',
+        ...(diagnosticStatus !== undefined ? { httpStatus: diagnosticStatus } : {}),
         durationMs: Date.now() - startedAt });
       if (error instanceof ServiceUnavailableException || error instanceof UnauthorizedException ||
           error instanceof ForbiddenException || error instanceof NotFoundException ||

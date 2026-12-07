@@ -1,5 +1,5 @@
 import { BadRequestException, Logger } from '@nestjs/common';
-import { diagnosticFingerprint, qaDiagnostic } from './qa-diagnostic-log';
+import { diagnosticCorrelation, diagnosticFingerprint, qaDiagnostic } from './qa-diagnostic-log';
 import { ApiErrorFilter } from '../http/api-error.filter';
 
 describe('QA diagnostic logging', () => {
@@ -36,13 +36,15 @@ describe('QA diagnostic logging', () => {
     process.env.QA_DIAGNOSTIC_LOGS_ENABLED = 'true';
     const fallback = { catch: jest.fn() } as never;
     const filter = new ApiErrorFilter(fallback);
-    const request = { originalUrl: '/api/v1/checkout/orders?token=private', method: 'POST', requestId: 'qa-request-1' };
+    const requestId = 'Bearer credential-shaped-value';
+    const request = { originalUrl: '/api/v1/checkout/orders?token=private', method: 'POST', requestId };
     const host = {
       switchToHttp: () => ({ getRequest: () => request, getResponse: () => ({ status: jest.fn(), json: jest.fn() }) }),
     } as never;
     filter.catch(new BadRequestException({ error: { code: 'INVALID_CONTACT' } }), host);
-    expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'api_diagnostic_rejection', requestId: 'qa-request-1',
+    expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'api_diagnostic_rejection', requestId: diagnosticCorrelation(requestId),
       route: 'checkout_order', method: 'POST', status: 400, code: 'INVALID_CONTACT', outcome: 'rejected' }));
     expect(log.mock.calls.flat().join(' ')).not.toContain('private');
+    expect(log.mock.calls.flat().join(' ')).not.toContain(requestId);
   });
 });
