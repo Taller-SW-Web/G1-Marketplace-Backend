@@ -56,3 +56,16 @@ Sin `sort` explícito y tamaño 1, las páginas 0 y 1 devolvieron IDs distintos 
 - No hay correlation ID de G6 en las respuestas, por lo que queda pendiente la traza de extremo a extremo y la revisión de esa limitación.
 - La verificación UI en el Preview Vercel no se hizo en esta corrida. El acceso de esta conexión al team de Vercel requiere aprobación del usuario; ya se compartió el enlace de consentimiento de un solo uso.
 - Por esos gates, #49, #53, #57 y #61 siguen incompletas para cierre. La evidencia de resultados positivos/funcionales del corte actual queda preparada para revisión independiente.
+
+## Retest del Preview QA Vercel — 07/12/2026
+
+Esta sección actualiza el estado del párrafo anterior que decía que la UI no se había verificado: el Preview QA sí se abrió y se recorrió el 07/12. La rama de Preview observada fue `qa/c001-staging`, deployment `dpl_9Egyb5uDEeEW2v1Kor2KjcVz6KrZ`, commit `46ae7bcfc3e63b40e71e30d171027abf30c30f0f`, URL [QA Preview](https://g1-marketplace-frontend-7a0kver4e-andres-projects-3859b690.vercel.app/).
+
+- Home devolvió HTTP 200 con `X-Catalog-Source: REAL`, 11 categorías y 1 destacado en la API; request ID `9005c76f-7725-4f32-a583-a118f3eecaa5`. El hero y el CTA se muestran; al activar «Ver todo el catálogo» se abrió `/catalogo` con 50 productos.
+- La UI Home mostró 10 tarjetas de categoría. Cinco quedaron con marcador sin imagen: Calzado, Calzado Black Friday, Equipamiento y Accesorios, Ropa y Zapatillas en Tendencia. La respuesta de `/api/catalog/home` no trae URL de imagen en los objetos de categoría. Queda pendiente resolver si el fallback debe venir de Frontend o de una fuente de imagen homologada; no se reemplazó con imágenes inventadas.
+- En móvil, el menú se abrió y mostró el acceso a cuenta y los enlaces de categorías. Capturas: [Home desktop](../2026-12-07/qa-home-desktop.png), [Home móvil](../2026-12-07/qa-home-mobile.png), [menú móvil](../2026-12-07/qa-menu-mobile.png).
+- El filtro combinado categoría Balones + S/ 40–50 devolvió 1 producto en REAL (request ID `e3282b8b-b262-4b19-920c-f965823c8508`). `NAME_ASC`/`NAME_DESC` devolvieron 200 REAL, y cambiar el orden desde página 2 restableció la consulta a página 1. Buscar `G6 QA Marketplace Desempate` devolvió 2 productos; la búsqueda sin coincidencias devolvió 0 (ambas 200 REAL).
+- El paginador avanzó de página con el botón; la operación por Enter/Espacio no queda confirmada. La inspección aislada de #36 encontró botones HTML nativos y no identificó un bloqueo de teclado, pero el navegador de prueba no pudo arrancar en un entorno que permitiera verificarlo funcionalmente. #36 queda sin verificar en ese punto; no hay un bug de código confirmado.
+- El detalle de producto sigue mostrando «Selecciona una opción para ver el precio» y disponibilidad/precios simulados. La carga REAL del catálogo no demuestra homologación de precio o inventario.
+
+Los casos REAL positivos, vacíos y de interacción anteriores mejoran la evidencia de #28, #30, #32 y #34, pero no liberan los gates controlados de error/timeout de #45, #49, #53, #57 y #61. Siguen faltando una inyección autorizada con G6/OPS y correlation ID de extremo a extremo. La carencia de imágenes de categoría y la homologación de precio también mantienen pendientes #144 y #145.
