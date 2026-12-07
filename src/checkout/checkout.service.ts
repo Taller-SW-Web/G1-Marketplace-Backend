@@ -131,6 +131,7 @@ export class CheckoutService {
     accessToken: string,
     input: CreateQuoteDto,
     sessionHash?: string,
+    requestId?: string,
   ): Promise<CheckoutQuote> {
     const cart = await this.findActiveCart(customerId, sessionHash);
     if (!cart) this.fail(409, 'CART_NOT_FOUND');
@@ -141,6 +142,7 @@ export class CheckoutService {
     try {
       addresses = await this.gateway.listAddresses(customerId, accessToken);
     } catch (error) {
+      this.logQuoteFailure('delivery_addresses', error, requestId);
       this.throwProviderError(error, 'ADDRESS_SERVICE_UNAVAILABLE');
     }
     const address = addresses.find((item) => item.addressId === input.addressId);
@@ -158,14 +160,20 @@ export class CheckoutService {
         lines,
       }, customerId);
     } catch (error) {
+      this.logQuoteFailure('quote', error, requestId);
       this.throwProviderError(error, 'QUOTE_UNAVAILABLE');
     }
-    this.assertValidQuote(quote, 'QUOTE_UNAVAILABLE');
-    this.assertQuoteContext(quote, {
-      addressId: address.addressId,
-      cartVersion: cart.version,
-      lines,
-    }, 'QUOTE_UNAVAILABLE');
+    try {
+      this.assertValidQuote(quote, 'QUOTE_UNAVAILABLE');
+      this.assertQuoteContext(quote, {
+        addressId: address.addressId,
+        cartVersion: cart.version,
+        lines,
+      }, 'QUOTE_UNAVAILABLE');
+    } catch (error) {
+      this.logQuoteFailure('quote_validation', error, requestId);
+      throw error;
+    }
 
     return this.withCustomerContextLock(customerId, async () => {
       if (!this.gateway.isG6ReadOnlyMode?.()) {
@@ -1383,6 +1391,27 @@ export class CheckoutService {
 
   private isUniqueConstraintError(error: unknown): boolean {
     return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+  }
+
+  private logQuoteFailure(
+    operation: 'delivery_addresses' | 'quote' | 'quote_validation',
+    error: unknown,
+    requestId?: string,
+  ): void {
+    if (error instanceof ProviderError && error.status < 500) return;
+    const code = error instanceof ProviderError && /^[A-Z][A-Z0-9_]{0,63}$/u.test(error.code)
+      ? error.code
+      : operation === 'quote_validation' ? 'INVALID_QUOTE' : 'UNCLASSIFIED';
+    const provider = code.startsWith('G2_') ? 'G2'
+      : code.startsWith('G6_') ? 'G6' : undefined;
+    this.logger.warn(JSON.stringify({
+      event: 'checkout_quote_failed',
+      requestId: requestId && /^[A-Za-z0-9._-]{1,64}$/u.test(requestId) ? requestId : undefined,
+      operation,
+      provider,
+      code,
+      providerStatus: error instanceof ProviderError ? error.status : undefined,
+    }));
   }
 
   private throwProviderError(error: unknown, fallbackCode: string): never {
