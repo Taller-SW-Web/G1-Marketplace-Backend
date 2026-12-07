@@ -541,10 +541,10 @@ export class MarketplaceGateway {
     });
   }
 
-  getOrder(orderId: string, customerAccessToken?: string, remainingMs?: number): Promise<SalesOrder> {
+  getOrder(orderId: string, customerAccessToken?: string, remainingMs?: number, correlationRef?: string): Promise<SalesOrder> {
     if (this.usesG5Sales()) {
       if (!this.g5Sales || !customerAccessToken) throw new ProviderError(503, 'SALES_INTEGRATION_DISABLED');
-      return this.g5Sales.getOrder(orderId, customerAccessToken, remainingMs);
+      return this.g5Sales.getOrder(orderId, customerAccessToken, remainingMs, correlationRef);
     }
     return this.request('get', `http://sales.mock/orders/${encodeURIComponent(orderId)}`);
   }
@@ -561,6 +561,7 @@ export class MarketplaceGateway {
 
   private async createG5Order(input: {
     customerId: string;
+    checkoutOperationId: string;
     idempotencyKey: string;
     contact: CheckoutContact;
     quote?: {
@@ -660,8 +661,8 @@ export class MarketplaceGateway {
       throw new ProviderError(409, 'SHIPPING_RATE_NOT_AUTHORIZED');
     }
     return input.deadlineAt === undefined
-      ? this.g5Sales.createOrder(request, input.idempotencyKey)
-      : this.g5Sales.createOrder(request, input.idempotencyKey, input.deadlineAt);
+      ? this.g5Sales.createOrder(request, input.idempotencyKey, undefined, input.checkoutOperationId)
+      : this.g5Sales.createOrder(request, input.idempotencyKey, input.deadlineAt, input.checkoutOperationId);
   }
 
   private g5Items(lines: QuoteLine[], quoteSubtotal: number): G5CreateOrderRequest['items'] {

@@ -3,8 +3,10 @@ import { HttpException, Injectable, ServiceUnavailableException, UnauthorizedExc
 import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
+import { randomUUID } from 'node:crypto';
 import { ApiError } from '../../http/api-error';
 import { OrdersHistoryResponse, OrdersProvider, ListOrdersQuery, ReorderOrder } from '../orders.types';
+import { diagnosticCorrelation, qaDiagnostic } from '../../observability/qa-diagnostic-log';
 
 type G5Order = {
   pedidoId: string;
@@ -19,6 +21,8 @@ export class G5OrdersProvider implements OrdersProvider {
   constructor(private readonly http: HttpService, private readonly config: ConfigService) {}
 
   async listForCustomer(_customerId: string, query: ListOrdersQuery, accessToken?: string): Promise<OrdersHistoryResponse> {
+    const correlationId = randomUUID();
+    const startedAt = Date.now();
     const baseUrl = this.config.get<string>('VENTAS_BASE_URL');
     let base: URL;
     try { base = new URL(baseUrl ?? ''); } catch { throw this.unavailable(); }
@@ -31,6 +35,7 @@ export class G5OrdersProvider implements OrdersProvider {
     }
 
     const page = query.page + 1;
+    let upstreamStatus: number | undefined;
     try {
       const response = await this.get<unknown>(new URL('/api/v1/pedidos/me', base).href, {
         params: {
@@ -40,22 +45,33 @@ export class G5OrdersProvider implements OrdersProvider {
           ...(query.from ? { desde: query.from } : {}),
           ...(query.to ? { hasta: query.to } : {}),
         },
-        headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+        headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}`, 'X-Correlation-Id': correlationId },
         timeout: this.config.get<number>('HTTP_TIMEOUT_MS', 3000),
         maxRedirects: 0,
         proxy: false,
       });
+      upstreamStatus = response.status;
+      qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'orders_list', correlationId,
+        outcome: 'response_received', httpStatus: response.status, durationMs: Date.now() - startedAt });
       if (response.status !== 200 || !isRecord(response.data) || !Array.isArray(response.data.items) ||
           !Number.isSafeInteger(response.data.total) || Number(response.data.total) < 0 ||
           response.data.page !== page || response.data.pageSize !== query.pageSize) throw this.unavailable();
       const orders = response.data.items.map(mapOrder);
       if (orders.some((order) => !order)) throw this.unavailable();
       const totalElements = Number(response.data.total);
+      qaDiagnostic('sales_orders_list_result', { provider: 'G5', operation: 'orders_list', correlationId,
+        outcome: 'response_validated', itemCount: orders.length, totalElements, pageNumber: query.page, pageSize: query.pageSize });
       return {
         data: orders as NonNullable<typeof orders[number]>[],
         page: { number: query.page, size: query.pageSize, totalElements, totalPages: Math.ceil(totalElements / query.pageSize) },
       };
     } catch (error) {
+      const diagnosticStatus = upstreamStatus ?? (error as AxiosError).response?.status;
+      qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'orders_list', correlationId,
+        outcome: upstreamStatus === 200 && error instanceof ServiceUnavailableException ? 'invalid_response' :
+          diagnosticStatus !== undefined && diagnosticStatus < 500 ? 'rejected' : 'uncertain',
+        ...(diagnosticStatus !== undefined ? { httpStatus: diagnosticStatus } : {}),
+        durationMs: Date.now() - startedAt });
       if (error instanceof ServiceUnavailableException || error instanceof UnauthorizedException || error instanceof ForbiddenException ||
           error instanceof HttpException && error.getStatus() === 429) throw error;
       const { status, data } = (error as AxiosError).response ?? {};
@@ -70,6 +86,8 @@ export class G5OrdersProvider implements OrdersProvider {
   }
 
   async getForCustomer(orderId: string, accessToken?: string, _customerId?: string): Promise<NonNullable<ReturnType<typeof mapOrder>>> {
+    const correlationId = diagnosticCorrelation(orderId);
+    const startedAt = Date.now();
     const base = this.baseUrl();
     if (!accessToken || !/^[A-Za-z0-9._~-]{1,8192}$/u.test(accessToken) ||
         this.config.get<string>('G5_SALES_INTEGRATION_APPROVED') !== 'true' ||
@@ -77,13 +95,17 @@ export class G5OrdersProvider implements OrdersProvider {
       throw this.unavailable();
     }
     if (!/^PED-\d{4}-\d{5}$/u.test(orderId)) throw new NotFoundException({ error: { code: 'ORDER_NOT_FOUND' } });
+    let upstreamStatus: number | undefined;
     try {
       const response = await this.get<unknown>(new URL(`/api/v1/pedidos/${encodeURIComponent(orderId)}`, base).href, {
-        headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+        headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}`, 'X-Correlation-Id': correlationId },
         timeout: this.config.get<number>('HTTP_TIMEOUT_MS', 3000),
         maxRedirects: 0,
         proxy: false,
       });
+      upstreamStatus = response.status;
+      qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'order_detail', correlationId,
+        outcome: 'response_received', httpStatus: response.status, durationMs: Date.now() - startedAt });
       if (response.status !== 200 || !isRecord(response.data) || !isRecord(response.data.pago)) throw this.unavailable();
       const mapped = mapOrder({
         pedidoId: response.data.pedidoId,
@@ -93,8 +115,17 @@ export class G5OrdersProvider implements OrdersProvider {
         fechaCreacion: response.data.fechaCreacion,
       });
       if (!mapped) throw this.unavailable();
+      qaDiagnostic('sales_order_result', { provider: 'G5', operation: 'order_detail', correlationId,
+        orderState: mapped.state, totalAmount: mapped.total.amount, currency: mapped.total.currency,
+        createdAt: mapped.createdAt, outcome: 'response_validated' });
       return mapped;
     } catch (error) {
+      const diagnosticStatus = upstreamStatus ?? (error as AxiosError).response?.status;
+      qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'order_detail', correlationId,
+        outcome: upstreamStatus === 200 && error instanceof ServiceUnavailableException ? 'invalid_response' :
+          diagnosticStatus !== undefined && diagnosticStatus < 500 ? 'rejected' : 'uncertain',
+        ...(diagnosticStatus !== undefined ? { httpStatus: diagnosticStatus } : {}),
+        durationMs: Date.now() - startedAt });
       if (error instanceof ServiceUnavailableException || error instanceof UnauthorizedException ||
           error instanceof ForbiddenException || error instanceof NotFoundException ||
           error instanceof HttpException && error.getStatus() === 429) throw error;

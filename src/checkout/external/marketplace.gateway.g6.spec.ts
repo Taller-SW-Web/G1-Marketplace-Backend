@@ -267,7 +267,7 @@ describe('MarketplaceGateway checkout with G6 commerce (synthetic provider)', ()
 
     const request = createSalesOrder.mock.calls[0][0];
     expect(createSalesOrder).toHaveBeenCalledTimes(1);
-    expect(createSalesOrder).toHaveBeenCalledWith(expect.any(Object), 'key-1');
+    expect(createSalesOrder).toHaveBeenCalledWith(expect.any(Object), 'key-1', undefined, 'op-1');
     expect(request.items).toEqual([
       { productoId: productA, sku: 'SKU-A-M', cantidad: 2, precioUnitario: 19.99 },
       { productoId: productA, sku: 'SKU-A-L', cantidad: 1, precioUnitario: 20.9 },
