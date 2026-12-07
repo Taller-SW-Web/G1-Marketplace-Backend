@@ -3,9 +3,8 @@ import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
-import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
-import { qaDiagnostic } from '../../observability/qa-diagnostic-log';
+import { diagnosticCorrelation, qaDiagnostic } from '../../observability/qa-diagnostic-log';
 import { ProviderError } from './provider-error';
 import { G7SalesTokenProvider } from './g7-sales-token.provider';
 
@@ -73,7 +72,7 @@ export class G5SalesProvider {
   ) {}
 
   /** `deadlineAt` (ms epoch) es el límite del presupuesto total: el token y el alta reciben el tiempo restante y el POST no empieza si ya venció. */
-  async createOrder(input: G5CreateOrderRequest, idempotencyKey: string, deadlineAt?: number): Promise<G5SalesOrder> {
+  async createOrder(input: G5CreateOrderRequest, idempotencyKey: string, deadlineAt?: number, correlationRef?: string): Promise<G5SalesOrder> {
     if (!UUID_V4.test(idempotencyKey)) throw new ProviderError(400, 'IDEMPOTENCY_KEY_INVALID');
     if (!isCreateOrderRequest(input)) throw new ProviderError(400, 'SALES_REQUEST_INVALID');
     this.assertIntegrationReady();
@@ -84,19 +83,25 @@ export class G5SalesProvider {
     const token = await this.serviceTokens.getAccessToken(beforeToken);
     const beforePost = remaining();
     if (beforePost !== undefined && beforePost <= 0) throw new ProviderError(504, 'SALES_TIMEOUT');
-    const correlationId = createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 24);
+    const correlationId = diagnosticCorrelation(correlationRef ?? idempotencyKey);
     qaDiagnostic('provider_call_started', { provider: 'G5', operation: 'create_order', mode: 'REAL', correlationId });
     const response = await this.request('post', '/api/v1/pedidos', token, input, { 'Idempotency-Key': idempotencyKey }, beforePost, correlationId);
-    return mapCreateOrder(response);
+    const order = mapCreateOrder(response);
+    qaDiagnostic('sales_order_result', { provider: 'G5', operation: 'create_order', correlationId, orderState: order.estado,
+      totalAmount: order.total.amount, currency: order.total.currency, createdAt: order.createdAt, outcome: 'response_validated' });
+    return order;
   }
 
-  async getOrder(orderId: string, customerAccessToken: string, remainingMs?: number): Promise<G5SalesOrder> {
+  async getOrder(orderId: string, customerAccessToken: string, remainingMs?: number, correlationRef?: string): Promise<G5SalesOrder> {
     if (!orderId.trim() || orderId.length > 100) throw new ProviderError(400, 'ORDER_ID_INVALID');
     if (!isBearerToken(customerAccessToken)) throw new ProviderError(401, 'CUSTOMER_TOKEN_REQUIRED');
-    const correlationId = randomUUID();
+    const correlationId = correlationRef ? diagnosticCorrelation(correlationRef) : randomUUID();
     qaDiagnostic('provider_call_started', { provider: 'G5', operation: 'get_order', mode: 'REAL', correlationId });
     const response = await this.request('get', `/api/v1/pedidos/${encodeURIComponent(orderId)}`, customerAccessToken, undefined, {}, remainingMs, correlationId);
-    return mapOrderDetail(response);
+    const order = mapOrderDetail(response);
+    qaDiagnostic('sales_order_result', { provider: 'G5', operation: 'get_order', correlationId, orderState: order.estado,
+      totalAmount: order.total.amount, currency: order.total.currency, createdAt: order.createdAt, outcome: 'response_validated' });
+    return order;
   }
 
   /** M1 1.10.0 has no read-by-idempotency-key operation; never invent that route. */
@@ -146,8 +151,9 @@ export class G5SalesProvider {
         correlationId, outcome: 'http_success', httpStatus: response.status });
       return response.data;
     } catch (error: unknown) {
+      const diagnosticStatus = error instanceof ProviderError ? error.status : (error as AxiosError<unknown>).response?.status;
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation: method === 'post' ? 'create_order' : 'get_order',
-        correlationId, outcome: 'uncertain' });
+        correlationId, outcome: diagnosticStatus !== undefined && diagnosticStatus < 500 ? 'rejected' : 'uncertain', ...(diagnosticStatus ? { httpStatus: diagnosticStatus } : {}) });
       if (error instanceof ProviderError) throw error;
       const axiosError = error as AxiosError<unknown>;
       const status = axiosError.response?.status;

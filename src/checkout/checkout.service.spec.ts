@@ -1937,8 +1937,8 @@ describe('CheckoutService', () => {
 
       expect(result.status).not.toBe(500);
       expect(gateway.getOrder).toHaveBeenCalledTimes(2);
-      expect(gateway.getOrder).toHaveBeenNthCalledWith(1, 'PED-2026-00003', 'synthetic-customer-jwt', 5_000);
-      expect(gateway.getOrder).toHaveBeenNthCalledWith(2, 'PED-2026-00003', 'synthetic-customer-jwt', 2_500);
+      expect(gateway.getOrder).toHaveBeenNthCalledWith(1, 'PED-2026-00003', 'synthetic-customer-jwt', 5_000, operationId);
+      expect(gateway.getOrder).toHaveBeenNthCalledWith(2, 'PED-2026-00003', 'synthetic-customer-jwt', 2_500, operationId);
     } finally {
       delete process.env.G5_ORDER_POLL_MAX_MS;
       jest.useRealTimers();
@@ -1984,9 +1984,9 @@ describe('CheckoutService', () => {
       expect(result.status).toBe(200);
       expect(result.data).toMatchObject({ state: 'SUCCEEDED', order: { state: 'PAGADO' } });
       expect(gateway.getOrder).toHaveBeenCalledTimes(3);
-      expect(gateway.getOrder).toHaveBeenNthCalledWith(1, 'PED-2026-00002', 'synthetic-customer-jwt', 60_000);
-      expect(gateway.getOrder).toHaveBeenNthCalledWith(2, 'PED-2026-00002', 'synthetic-customer-jwt', 57_500);
-      expect(gateway.getOrder).toHaveBeenNthCalledWith(3, 'PED-2026-00002', 'synthetic-customer-jwt', 55_000);
+      expect(gateway.getOrder).toHaveBeenNthCalledWith(1, 'PED-2026-00002', 'synthetic-customer-jwt', 60_000, operationId);
+      expect(gateway.getOrder).toHaveBeenNthCalledWith(2, 'PED-2026-00002', 'synthetic-customer-jwt', 57_500, operationId);
+      expect(gateway.getOrder).toHaveBeenNthCalledWith(3, 'PED-2026-00002', 'synthetic-customer-jwt', 55_000, operationId);
     } finally {
       jest.useRealTimers();
     }

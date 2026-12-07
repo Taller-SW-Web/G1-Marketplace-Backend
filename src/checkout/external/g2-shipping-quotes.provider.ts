@@ -59,8 +59,11 @@ export class G2ShippingQuotesProvider {
         }),
         redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch {
-      qaDiagnostic('provider_call_finished', { provider: 'G2', operation: 'shipping_quote', correlationId, outcome: 'uncertain', durationMs: Date.now() - startedAt });
+    } catch (error: unknown) {
+      const timedOut = typeof error === 'object' && error !== null &&
+        'name' in error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+      qaDiagnostic('provider_call_finished', { provider: 'G2', operation: 'shipping_quote', correlationId,
+        outcome: timedOut ? 'timeout' : 'uncertain', durationMs: Date.now() - startedAt });
       throw new ProviderError(503, 'G2_SHIPPING_PROVIDER_UNAVAILABLE');
     }
     qaDiagnostic('provider_call_finished', { provider: 'G2', operation: 'shipping_quote', correlationId, outcome: response.status === 200 ? 'http_success' : 'http_failure', httpStatus: response.status, durationMs: Date.now() - startedAt });
@@ -71,7 +74,10 @@ export class G2ShippingQuotesProvider {
       throw new ProviderError(503, 'G2_SHIPPING_INVALID_RESPONSE');
     }
     if (!isRecord(payload)) throw new ProviderError(503, 'G2_SHIPPING_INVALID_RESPONSE');
-    if (payload.coberturaDisponible === false) throw new ProviderError(409, 'NO_SHIPPING_COVERAGE');
+    if (payload.coberturaDisponible === false) {
+      qaDiagnostic('provider_result', { provider: 'G2', operation: 'shipping_quote', correlationId, outcome: 'no_coverage' });
+      throw new ProviderError(409, 'NO_SHIPPING_COVERAGE');
+    }
     if (payload.coberturaDisponible !== true || payload.tipoCotizacion !== 'EXACTA') {
       throw new ProviderError(409, 'SHIPPING_QUOTE_NOT_EXACT');
     }
@@ -88,15 +94,19 @@ export class G2ShippingQuotesProvider {
             !Number.isFinite(Date.parse(`${payload.fechaEstimadaEntrega}T00:00:00Z`))))) {
       throw new ProviderError(503, 'G2_SHIPPING_INVALID_RESPONSE');
     }
-    return {
+    const result = {
       destination: { street: input.address.street, district: input.address.district },
       lines,
       amount: amountCents / 100,
-      currency: 'PEN',
+      currency: 'PEN' as const,
       estimatedDays: Number(payload.plazoEstimadoDiasHabiles),
       quotedAt: new Date(payload.cotizadoEn).toISOString(),
       ...(typeof payload.nombreZona === 'string' ? { zoneName: payload.nombreZona } : {}),
       ...(typeof payload.fechaEstimadaEntrega === 'string' ? { estimatedDeliveryDate: payload.fechaEstimadaEntrega } : {}),
     };
+    qaDiagnostic('provider_result', { provider: 'G2', operation: 'shipping_quote', correlationId, outcome: 'quote_validated',
+      shippingAmount: result.amount, currency: result.currency, quotedAt: result.quotedAt, estimatedDays: result.estimatedDays,
+      quoteType: 'EXACTA', coverageAvailable: true });
+    return result;
   }
 }

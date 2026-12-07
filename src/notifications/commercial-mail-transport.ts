@@ -69,12 +69,25 @@ function createBrevoTransport(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): 
         }, { 'api-key': apiKey });
       } catch (error: unknown) {
         const code = error instanceof Error ? error.message : '';
-        qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow: 'C-001', correlationId, outcome: /TIMEOUT/u.test(code) ? 'uncertain' : 'rejected', durationMs: Date.now() - startedAt });
+        const statusMatch = /^BREVO_HTTP_(\d{3})$/u.exec(code);
+        const httpStatus = statusMatch ? Number(statusMatch[1]) : undefined;
+        qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow: 'C-001', correlationId,
+          outcome: httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500 ? 'rejected' : 'uncertain',
+          ...(httpStatus ? { httpStatus } : {}), durationMs: Date.now() - startedAt });
         throw error;
       }
-      qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow: 'C-001', correlationId, outcome: 'accepted', httpStatus: receipt.httpStatus, durationMs: Date.now() - startedAt });
+      let messageId: string;
+      try {
+        messageId = readMessageId(receipt.body, 'messageId', BREVO_MESSAGE_ID, 'BREVO');
+      } catch (error) {
+        qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow: 'C-001', correlationId,
+          outcome: 'uncertain', httpStatus: receipt.httpStatus, reason: 'receipt_invalid', durationMs: Date.now() - startedAt });
+        throw error;
+      }
+      qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow: 'C-001', correlationId,
+        outcome: 'accepted', httpStatus: receipt.httpStatus, durationMs: Date.now() - startedAt });
       return {
-        messageId: readMessageId(receipt.body, 'messageId', BREVO_MESSAGE_ID, 'BREVO'),
+        messageId,
         httpStatus: receipt.httpStatus,
       };
     },

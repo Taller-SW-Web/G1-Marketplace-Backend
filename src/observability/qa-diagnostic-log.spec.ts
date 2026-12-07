@@ -1,5 +1,6 @@
-import { Logger } from '@nestjs/common';
-import { qaDiagnostic } from './qa-diagnostic-log';
+import { BadRequestException, Logger } from '@nestjs/common';
+import { diagnosticFingerprint, qaDiagnostic } from './qa-diagnostic-log';
+import { ApiErrorFilter } from '../http/api-error.filter';
 
 describe('QA diagnostic logging', () => {
   const original = process.env.QA_DIAGNOSTIC_LOGS_ENABLED;
@@ -17,6 +18,11 @@ describe('QA diagnostic logging', () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  it('creates stable opaque references for matching snapshots', () => {
+    expect(diagnosticFingerprint({ amount: 10, count: 1 })).toBe(diagnosticFingerprint({ amount: 10, count: 1 }));
+    expect(diagnosticFingerprint({ amount: 10, count: 1 })).not.toBe(diagnosticFingerprint({ amount: 11, count: 1 }));
+  });
+
   it('emits only allowlisted metadata when enabled', () => {
     process.env.QA_DIAGNOSTIC_LOGS_ENABLED = 'true';
     qaDiagnostic('provider_call_finished', {
@@ -24,5 +30,19 @@ describe('QA diagnostic logging', () => {
       recipient: 'private@example.com', token: 'secret', body: 'private payload',
     } as never);
     expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'provider_call_finished', provider: 'G6', operation: 'price', outcome: 'http_success' }));
+  });
+
+  it('captures checkout validation rejections with request correlation and no request data', () => {
+    process.env.QA_DIAGNOSTIC_LOGS_ENABLED = 'true';
+    const fallback = { catch: jest.fn() } as never;
+    const filter = new ApiErrorFilter(fallback);
+    const request = { originalUrl: '/api/v1/checkout/orders?token=private', method: 'POST', requestId: 'qa-request-1' };
+    const host = {
+      switchToHttp: () => ({ getRequest: () => request, getResponse: () => ({ status: jest.fn(), json: jest.fn() }) }),
+    } as never;
+    filter.catch(new BadRequestException({ error: { code: 'INVALID_CONTACT' } }), host);
+    expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'api_diagnostic_rejection', requestId: 'qa-request-1',
+      route: 'checkout_order', method: 'POST', status: 400, code: 'INVALID_CONTACT', outcome: 'rejected' }));
+    expect(log.mock.calls.flat().join(' ')).not.toContain('private');
   });
 });

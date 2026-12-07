@@ -28,7 +28,7 @@ import { MarketplaceGateway } from './external/marketplace.gateway';
 import { ProviderError } from './external/provider-error';
 import { QuotesService } from './quotes.service';
 import { readPurchasedCartItems, removePurchasedCartItems, type PurchasedCartItem } from './purchased-cart-items';
-import { qaDiagnostic } from '../observability/qa-diagnostic-log';
+import { diagnosticCorrelation, diagnosticFingerprint, qaDiagnostic } from '../observability/qa-diagnostic-log';
 
 const IDEMPOTENCY_UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -313,7 +313,7 @@ export class CheckoutService {
       this.fail(409, 'REVALIDATION_CHANGED');
     }
     if (operation.state === CheckoutOperationState.PREPARED) {
-      qaDiagnostic('checkout_preparation_finished', { correlationId: operation.id, state: 'PREPARED', source: this.gateway.usesRealG2ShippingQuotes?.() ? 'G2_REAL' : 'configured' });
+      this.logPreparedDiagnostic(operation.id, context);
       return this.operationView(operation);
     }
 
@@ -385,9 +385,34 @@ export class CheckoutService {
       if (!prepared) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
       return prepared;
     });
-    qaDiagnostic('checkout_preparation_finished', { correlationId: operation.id, state: 'PREPARED', revalidationSource: revalidation.source,
-      shippingSource: this.gateway.usesRealG2ShippingQuotes?.() ? 'G2_REAL' : 'configured' });
+    this.logPreparedDiagnostic(operation.id, {
+      ...context,
+      quoteSnapshot: context.quoteSnapshot ? { ...context.quoteSnapshot, revalidationSource: revalidation.source } : undefined,
+    });
     return this.operationView(operation, revalidation.revalidatedAt, revalidation.source);
+  }
+
+  private logPreparedDiagnostic(operationId: string, context: PreparedContext): void {
+    const snapshot = context.quoteSnapshot;
+    const snapshotHash = this.preparedSnapshotFingerprint(context);
+    qaDiagnostic('checkout_preparation_state', {
+      correlationId: diagnosticCorrelation(operationId), state: 'PREPARED', outcome: 'success', snapshotHash,
+      lineCount: context.lines.length, subtotalAmount: snapshot?.subtotal.amount ?? 0,
+      discountAmount: snapshot?.discount.amount ?? 0, shippingAmount: snapshot?.shipping.amount ?? 0,
+      totalAmount: context.total.amount, currency: context.total.currency,
+      shippingSource: snapshot?.shippingSource ?? 'unknown', revalidationSource: snapshot?.revalidationSource ?? 'unknown',
+      quotedAt: snapshot?.g2ShippingQuote?.quotedAt ?? 'unknown', estimatedDays: snapshot?.g2ShippingQuote?.estimatedDays ?? 0,
+    });
+  }
+
+  private preparedSnapshotFingerprint(context: PreparedContext): string {
+    const snapshot = context.quoteSnapshot;
+    return diagnosticFingerprint({
+      quoteId: context.quoteId,
+      lines: context.lines.map(({ sku, quantity, unitPrice }) => ({ sku, quantity, unitPrice })),
+      subtotal: snapshot?.subtotal, discount: snapshot?.discount, shipping: snapshot?.shipping,
+      total: context.total, shippingSource: snapshot?.shippingSource,
+    });
   }
 
   async createOrder(
@@ -637,6 +662,9 @@ export class CheckoutService {
       let claimed: { count: number };
       let retriedClaim = false;
       claimed = await claimPreparedOrder(usesRealG2ShippingQuotes ? context! : undefined);
+      if (claimed.count === 1) qaDiagnostic('checkout_operation_transition', {
+        correlationId: diagnosticCorrelation(operation.id), previousState: 'PREPARED', state: 'SUBMITTED', outcome: 'claimed',
+      });
       operation = await this.prisma.checkoutOperation.findFirst({
         where: { id: operation.id, customerId },
       });
@@ -724,6 +752,9 @@ export class CheckoutService {
           ...(budgetDeadline === undefined ? {} : { deadlineAt: budgetDeadline }),
         });
       } catch (error) {
+        qaDiagnostic('checkout_order_submission_finished', { correlationId: diagnosticCorrelation(operation.id),
+          state: operation.state, outcome: 'uncertain',
+          code: error instanceof ProviderError && /^[A-Z0-9_]{1,64}$/u.test(error.code) ? error.code : 'SALES_UNAVAILABLE' });
         this.throwProviderError(error, 'ORDER_CREATION_PENDING');
       }
       this.assertValidSalesOrder(createdOrder);
@@ -734,6 +765,10 @@ export class CheckoutService {
         where: { id: operation.id },
         data: { externalOrderId: createdOrder.pedidoId },
       });
+      qaDiagnostic('checkout_order_submission_finished', { correlationId: diagnosticCorrelation(operation.id),
+        state: operation.state, orderState: createdOrder.estado, outcome: 'order_reference_persisted',
+        snapshotHash: this.preparedSnapshotFingerprint(context!), lineCount: context!.lines.length,
+        totalAmount: context!.total.amount, currency: context!.total.currency });
     }
 
     const result = await this.refreshOrder(operation, accessToken, budgetDeadline);
@@ -772,7 +807,9 @@ export class CheckoutService {
       operation.externalOrderId && operation.state === CheckoutOperationState.SUCCEEDED
     ) {
       try {
-        const order = await this.gateway.getOrder(operation.externalOrderId, accessToken);
+        const order = this.gateway.usesG5Sales?.()
+          ? await this.gateway.getOrder(operation.externalOrderId, accessToken, undefined, operation.id)
+          : await this.gateway.getOrder(operation.externalOrderId, accessToken);
         return {
           status: 200,
           data: this.operationStatusView({
@@ -820,7 +857,7 @@ export class CheckoutService {
     try {
       order = operation.externalOrderId
         ? this.gateway.usesG5Sales?.()
-          ? await this.pollG5Order(operation.externalOrderId, accessToken, budgetDeadline)
+          ? await this.pollG5Order(operation.externalOrderId, accessToken, budgetDeadline, operation.id)
           : await this.gateway.getOrder(operation.externalOrderId, accessToken)
         : await this.gateway.getOrderByIdempotencyKey(operation.orderIdempotencyKey!, operation.customerId);
     } catch (error) {
@@ -863,6 +900,8 @@ export class CheckoutService {
           return confirmed;
         })
         : await this.prisma.checkoutOperation.update({ where: { id: operation.id }, data }));
+      qaDiagnostic('checkout_operation_transition', { correlationId: diagnosticCorrelation(operation.id),
+        previousState: 'SUBMITTED', state: updated.state, orderState: order.estado, outcome: 'authoritative_state_applied' });
       return {
         status: 200,
         data: {
@@ -885,6 +924,9 @@ export class CheckoutService {
           confirmationEmailEncrypted: null,
         },
       });
+      qaDiagnostic('checkout_operation_transition', { correlationId: diagnosticCorrelation(operation.id),
+        previousState: 'SUBMITTED', state: updated.state, orderState: order.estado,
+        code: updated.failureCode ?? 'PAGO_NO_COMPLETADO', outcome: 'authoritative_state_applied' });
       return {
         status: 200,
         data: {
@@ -1063,12 +1105,14 @@ export class CheckoutService {
     return source === 'G6_REAL' || source === 'G5_FIXTURE' || source === 'MOCK' ? source : undefined;
   }
 
-  private async pollG5Order(orderId: string, accessToken?: string, budgetDeadline?: number): Promise<SalesOrder> {
+  private async pollG5Order(orderId: string, accessToken?: string, budgetDeadline?: number, correlationRef?: string): Promise<SalesOrder> {
     const deadline = Math.min(Date.now() + orderPollMaxMs(), budgetDeadline ?? Number.POSITIVE_INFINITY);
     let lastOrder: SalesOrder | undefined;
     while (Date.now() < deadline) {
       try {
-        lastOrder = await this.gateway.getOrder(orderId, accessToken, deadline - Date.now());
+        lastOrder = this.gateway.usesG5Sales?.()
+          ? await this.gateway.getOrder(orderId, accessToken, deadline - Date.now(), correlationRef)
+          : await this.gateway.getOrder(orderId, accessToken, deadline - Date.now());
         if (Date.now() > deadline) throw new ProviderError(504, 'SALES_STATUS_TIMEOUT');
       } catch (error) {
         if (!(error instanceof ProviderError) || error.status !== 429) throw error;
@@ -1338,7 +1382,9 @@ export class CheckoutService {
   ): Promise<ApiResult<CheckoutOperationView>> {
     if (!operation.externalOrderId) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
     try {
-      const order = await this.gateway.getOrder(operation.externalOrderId, accessToken);
+      const order = this.gateway.usesG5Sales?.()
+        ? await this.gateway.getOrder(operation.externalOrderId, accessToken, undefined, operation.id)
+        : await this.gateway.getOrder(operation.externalOrderId, accessToken);
       return {
         status: 200,
         data: {

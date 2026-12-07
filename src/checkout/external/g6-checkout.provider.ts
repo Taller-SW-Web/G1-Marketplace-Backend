@@ -157,11 +157,16 @@ export class G6CheckoutProvider {
     if (payload.valid_until != null && Date.parse(payload.valid_until as string) <= now) {
       throw unavailable('G6_PRICE_EXPIRED', 409);
     }
-    return {
+    const result = {
       amount: payload.precio_oferta ?? payload.precio_regular,
-      currency: 'PEN',
+      currency: 'PEN' as const,
       version: payload.price_version as number,
     };
+    qaDiagnostic('provider_result', { provider: 'G6', operation: 'price', consumer, outcome: 'price_validated',
+      priceAmount: result.amount, currency: result.currency, priceVersion: result.version,
+      priceOrigin: payload.origen as string, validFrom: payload.valid_from as string,
+      validUntil: payload.valid_until == null ? null : payload.valid_until as string });
+    return result;
   }
 
   async verifyQuantities(lines: QuoteLine[], consumer: G6ReadConsumer = 'checkout'): Promise<G6CheckoutRevalidation> {
@@ -188,6 +193,8 @@ export class G6CheckoutProvider {
       results.set(item.sku, item);
     }
     let available = true;
+    let availableLineCount = 0;
+    let unavailableLineCount = 0;
     for (const line of lines) {
       const item = results.get(line.sku);
       if (!item || item.requested_quantity !== line.quantity ||
@@ -195,8 +202,12 @@ export class G6CheckoutProvider {
         throw unavailable('G6_INVENTORY_INVALID_RESPONSE', 502);
       }
       if (item.result === 'INDETERMINADO') throw unavailable('G6_INVENTORY_UNDETERMINED', 503);
-      if (item.result === 'INSUFICIENTE') available = false;
+      if (item.result === 'INSUFICIENTE') { available = false; unavailableLineCount += 1; }
+      else availableLineCount += 1;
     }
+    qaDiagnostic('provider_result', { provider: 'G6', operation: 'inventory', consumer,
+      outcome: 'inventory_validated', available, itemCount: payload.items.length, quotedAt: payload.evaluated_at,
+      availableLineCount, unavailableLineCount });
     return { available, revalidatedAt: payload.evaluated_at };
   }
 }
