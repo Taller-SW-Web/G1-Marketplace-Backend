@@ -20,6 +20,8 @@ import { CheckoutService } from './checkout.service';
 import { CreateOrderRequestDto } from './dto/contact.dto';
 import { CreateDeliveryAddressDto } from './dto/delivery-address.dto';
 import { ApplyBenefitDto, CreateQuoteDto, PrepareCheckoutDto } from './dto/quote.dto';
+import { randomUUID } from 'node:crypto';
+import { diagnosticCorrelation, diagnosticFingerprint, qaDiagnostic } from '../observability/qa-diagnostic-log';
 
 interface StatusResponse {
   status(code: number): unknown;
@@ -61,13 +63,24 @@ export class CheckoutController {
     @Req() request: AuthenticatedRequest,
     @Body() input: CreateQuoteDto,
   ) {
+    const requestId = request.requestId ?? randomUUID();
     const sessionHash = this.cartSession(request);
-    const quote = await this.checkout.createQuote(
-      this.customerId(request),
-      this.accessToken(request),
-      input,
-      sessionHash,
-    );
+    const quote = await this.checkout.createQuote(this.customerId(request), this.accessToken(request), input, sessionHash);
+    const lines = Array.isArray(quote.lines) ? quote.lines : [];
+    const snapshotHash = diagnosticFingerprint({
+      quoteId: quote.quoteId,
+      lines: lines.map(({ sku, quantity, unitPrice }) => ({ sku, quantity, unitPrice })),
+      subtotal: quote.subtotal, discount: quote.discount, shipping: quote.shipping, total: quote.total,
+      shippingSource: quote.sources?.shipping,
+    });
+    qaDiagnostic('checkout_quote_finished', { requestId, correlationId: diagnosticCorrelation(quote.quoteId), outcome: 'success',
+      pricingSource: quote.sources?.pricing ?? 'unknown', shippingSource: quote.sources?.shipping ?? 'unknown',
+      inventorySource: quote.sources?.inventoryRevalidation ?? 'unknown', lineCount: lines.length,
+      snapshotHash,
+      couponValid: quote.couponValidation?.valid ?? null,
+      benefitApplied: Boolean(quote.selectedBenefit),
+      subtotalAmount: quote.subtotal?.amount ?? 0, discountAmount: quote.discount?.amount ?? 0, shippingAmount: quote.shipping?.amount ?? 0,
+      totalAmount: quote.total?.amount ?? 0, currency: quote.total?.currency ?? 'unknown', quoteExpiresAt: quote.expiresAt ?? 'unknown' });
     return { data: quote };
   }
 
@@ -77,7 +90,10 @@ export class CheckoutController {
     @Req() request: AuthenticatedRequest,
     @Body() input: ApplyBenefitDto,
   ) {
+    const requestId = request.requestId ?? randomUUID();
     const quote = await this.checkout.applyBenefit(this.customerId(request), input);
+    qaDiagnostic('checkout_benefit_finished', { requestId, correlationId: diagnosticCorrelation(quote.quoteId),
+      outcome: quote.selectedBenefit ? 'applied' : 'not_applied', benefitApplied: Boolean(quote.selectedBenefit) });
     return { data: quote };
   }
 
@@ -86,12 +102,12 @@ export class CheckoutController {
     @Req() request: AuthenticatedRequest,
     @Body() input: PrepareCheckoutDto,
   ) {
+    const requestId = request.requestId ?? randomUUID();
     const operation = await this.checkout.prepare(
-      this.customerId(request),
-      input,
-      this.header(request, 'idempotency-key'),
-      this.cartSession(request),
+      this.customerId(request), input, this.header(request, 'idempotency-key'), this.cartSession(request),
     );
+    qaDiagnostic('checkout_preparation_finished', { requestId, correlationId: diagnosticCorrelation(operation.checkoutOperationId),
+      state: operation.state, revalidationSource: operation.revalidationSource ?? 'unknown', outcome: 'success' });
     return { data: operation };
   }
 
@@ -101,6 +117,8 @@ export class CheckoutController {
     @Body() input: CreateOrderRequestDto,
     @Res({ passthrough: true }) response: StatusResponse,
   ) {
+    const requestId = request.requestId ?? randomUUID();
+    const startedAt = Date.now();
     try {
       const result = await this.checkout.createOrder(
         this.customerId(request),
@@ -111,6 +129,13 @@ export class CheckoutController {
       );
       this.setRetryAfter(response, result.retryAfterSeconds);
       response.status(result.status);
+      qaDiagnostic('checkout_order_finished', { requestId, correlationId: diagnosticCorrelation(result.data.checkoutOperationId),
+        state: result.data.state, orderState: result.data.orderState ?? 'unknown', status: result.status,
+        recoveryRequired: result.data.recoveryRequired === true,
+        totalAmount: result.data.total?.amount ?? 0, currency: result.data.total?.currency ?? 'unknown',
+        createdAt: result.data.createdAt ?? 'unknown',
+        outcome: result.data.recoveryRequired ? 'uncertain' : result.status >= 400 ? 'rejected' : result.data.state === 'FAILED' ? 'failed' : 'success',
+        durationMs: Date.now() - startedAt });
       return { data: result.data };
     } catch (error) {
       this.setRetryAfter(response, this.retryAfterFromError(error));
@@ -131,14 +156,18 @@ export class CheckoutController {
     ) operationId: string,
     @Res({ passthrough: true }) response: StatusResponse,
   ) {
+    const requestId = request.requestId ?? randomUUID();
     const result = await this.checkout.getOperation(
-      this.customerId(request),
-      operationId,
-      this.cartSession(request),
-      this.accessToken(request),
+      this.customerId(request), operationId, this.cartSession(request), this.accessToken(request),
     );
     this.setRetryAfter(response, result.retryAfterSeconds);
     response.status(result.status);
+    qaDiagnostic('checkout_operation_read_finished', { requestId, correlationId: diagnosticCorrelation(operationId),
+      state: result.data.state, orderState: result.data.order?.state ?? 'unknown', status: result.status,
+      recoveryRequired: result.data.recoveryRequired === true,
+      totalAmount: result.data.order?.total.amount ?? 0, currency: result.data.order?.total.currency ?? 'unknown',
+      createdAt: result.data.order?.createdAt ?? 'unknown',
+      outcome: result.data.recoveryRequired ? 'uncertain' : 'success' });
     return { data: result.data };
   }
 
