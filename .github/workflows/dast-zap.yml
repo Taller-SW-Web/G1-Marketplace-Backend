@@ -169,7 +169,9 @@ jobs:
               const file = path.join(source, name);
               const spec = name.endsWith(".json") ? JSON.parse(fs.readFileSync(file, "utf8")) : yaml.load(fs.readFileSync(file, "utf8"));
               if (!spec || !spec.openapi || !spec.paths) continue;
-              spec.servers = [{ url: process.env.TARGET_URL }];
+              const target = new URL(process.env.TARGET_URL);
+              if (['127.0.0.1', 'localhost'].includes(target.hostname)) target.hostname = 'host.docker.internal';
+              spec.servers = [{ url: target.href.replace(/\/$/u, '') }];
               fs.writeFileSync(path.join("zap-wrk/openapi", name), name.endsWith(".json") ? JSON.stringify(spec) : yaml.dump(spec));
             }
           '
@@ -181,7 +183,7 @@ jobs:
             name=$(basename "$spec")
             echo "Importando y escaneando $name en modo seguro"
             set +e
-            docker run --rm --network host \
+            docker run --rm --add-host=host.docker.internal:host-gateway \
               -v "${{ github.workspace }}/zap-wrk:/zap/wrk:rw" \
               -t ghcr.io/zaproxy/zaproxy:stable \
               zap-api-scan.py -t "/zap/wrk/openapi/$name" -f openapi -S \
