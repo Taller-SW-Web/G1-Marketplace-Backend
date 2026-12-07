@@ -17,13 +17,49 @@
   ],
   "paths": {
     "/api/v1/orders/{orderId}/csat": {
+      "get": {
+        "operationId": "getPostDeliveryCsatInvitation",
+        "tags": ["CSAT"],
+        "summary": "Consultar si Mis pedidos puede mostrar Evaluar",
+        "description": "Consulta individual con JWT del titular. Verifica titularidad y ENTREGADO con G5 y crea ELIGIBLE si aún no existe. Devuelve true para ELIGIBLE o SHOWN y false para un prompt terminado u ocultado de forma persistente. No registra la presentación. Cache-Control: private, no-store.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "maxLength": 100, "pattern": "^PED-[0-9]{4}-[0-9]{5,}$" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Elegibilidad del pedido",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["eligible"],
+                  "properties": { "eligible": { "type": "boolean" } }
+                },
+                "example": { "eligible": true }
+              }
+            }
+          },
+          "400": { "description": "Solicitud inválida" },
+          "401": { "description": "Autenticación requerida" },
+          "403": { "description": "Pedido ajeno" },
+          "404": { "description": "Pedido no disponible" },
+          "422": { "description": "ORDER_NOT_DELIVERED" },
+          "503": { "description": "Identidad, CSAT o consulta a Ventas no disponible" }
+        }
+      },
       "post": {
         "operationId": "submitPostDeliveryCsat",
         "tags": [
           "CSAT"
         ],
         "summary": "F-040: evaluación de pedido entregado del titular",
-        "description": "Desactivado por defecto. Requiere CSAT_ENABLED, CSAT_INTEGRATION_APPROVED y CSAT_PROMPT_APPROVED. Prompt propio SHOWN previamente autorizado; no crea ni muestra prompts. Conserva estado ante respuesta incierta, sin reintento automático. Cache-Control: no-store, private.",
+        "description": "Desactivado por defecto. Requiere CSAT_ENABLED, CSAT_INTEGRATION_APPROVED y CSAT_PROMPT_APPROVED. Requiere prompt propio SHOWN y vuelve a validar titularidad y entrega. Conserva shownAt y el estado ante respuesta incierta, sin reintento automático. Cache-Control: no-store, private.",
         "security": [
           {
             "bearerAuth": []
@@ -128,8 +164,17 @@
               }
             }
           },
+          "502": {
+            "description": "RESULT_UNCERTAIN: resultado del envío por confirmar",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ApiError" },
+                "example": { "code": "RESULT_UNCERTAIN", "message": "Resultado de evaluación por confirmar" }
+              }
+            }
+          },
           "503": {
-            "description": "Proveedor no disponible",
+            "description": "Identidad, CSAT o consulta a Ventas no disponible, o respuesta de envío fuera del contrato",
             "content": {
               "application/json": {
                 "schema": {
@@ -158,6 +203,30 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/orders/{orderId}/csat/shown": {
+      "post": {
+        "operationId": "markPostDeliveryCsatInvitationShown",
+        "tags": ["CSAT"],
+        "summary": "Registrar que se mostró la invitación",
+        "description": "Enviar sin cuerpo ni query una vez visible Evaluar en lista o detalle. Pasa el prompt propio de ELIGIBLE a SHOWN y registra shownAt con la hora del servidor. Una confirmación repetida devuelve 204 sin cambiar shownAt.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "maxLength": 100, "pattern": "^PED-[0-9]{4}-[0-9]{5,}$" }
+          }
+        ],
+        "responses": {
+          "204": { "description": "Presentación registrada, sin cuerpo" },
+          "400": { "description": "Solicitud inválida" },
+          "401": { "description": "Autenticación requerida" },
+          "409": { "description": "PROMPT_NOT_ELIGIBLE: no hay un prompt propio en ELIGIBLE o SHOWN válido" },
+          "503": { "description": "Identidad o CSAT no disponible" }
         }
       }
     },

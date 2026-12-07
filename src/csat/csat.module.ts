@@ -20,6 +20,14 @@ export class CsatController {
     return this.csat.invitation(request.identity.customerId, orderId, request.headers.authorization!.split(' ')[1]);
   }
 
+  @Post(':orderId/csat/shown')
+  @HttpCode(204)
+  async markShown(@Param('orderId') orderId: string,
+    @Req() request: AuthenticatedRequest & { query: Record<string, unknown> }): Promise<void> {
+    this.assertValidRequest(orderId, request.query);
+    await this.csat.markShown(request.identity.customerId, orderId);
+  }
+
   @Post(':orderId/csat')
   @HttpCode(201)
   async submit(@Param('orderId') orderId: string, @Body() dto: SubmitCsatDto,

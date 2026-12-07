@@ -3,7 +3,7 @@ info:
   title: "Marketplace BFF - complete APIM route contract"
   version: "2.0.0"
   description: >-
-    Complete inventory of 68 backend method/path combinations: 42 business operations,
+    Complete inventory of 70 backend method/path combinations: 44 business operations,
     18 deprecated cart aliases, and 8 operational routes. Paths are relative to the
     configured APIM API URL suffix v1; x-backend-path documents exceptional routing.
     Import into the existing API only with the companion routing policy candidate.
@@ -14,7 +14,7 @@ x-apim-api-id: "marketplace-api"
 x-apim-api-url-suffix: "v1"
 x-artifact-scope: "complete-backend-route-inventory"
 x-operation-inventory:
-  business: 42
+  business: 44
   deprecated-cart-aliases: 18
   operational: 8
 x-source-contracts:
@@ -1186,11 +1186,43 @@ paths:
               "schema":
                 "$ref": "#/components/schemas/Problem"
   "/orders/{orderId}/csat":
+    "get":
+      "operationId": "getPostDeliveryCsatInvitation"
+      "tags": ["CSAT"]
+      "summary": "Consultar si Mis pedidos puede mostrar Evaluar"
+      "description": "Consulta individual con JWT del titular. Verifica titularidad y ENTREGADO con G5 y crea ELIGIBLE si aún no existe. Devuelve true para ELIGIBLE o SHOWN y false para un prompt terminado u ocultado de forma persistente. No registra la presentación. Cache-Control: private, no-store."
+      "security": [{"H3bearerAuth":[]}]
+      "parameters": [{"name":"orderId","in":"path","required":true,"schema":{"type":"string","maxLength":100,"pattern":"^PED-[0-9]{4}-[0-9]{5,}$"}}]
+      "responses":
+        "200":
+          "description": "Elegibilidad del pedido"
+          "content":
+            "application/json":
+              "schema":
+                "type": "object"
+                "required": ["eligible"]
+                "properties":
+                  "eligible":
+                    "type": "boolean"
+              "example":
+                "eligible": true
+        "400":
+          "description": "Solicitud inválida"
+        "401":
+          "description": "Autenticación requerida"
+        "403":
+          "description": "Pedido ajeno"
+        "404":
+          "description": "Pedido no disponible"
+        "422":
+          "description": "ORDER_NOT_DELIVERED"
+        "503":
+          "description": "Identidad, CSAT o consulta a Ventas no disponible"
     "post":
       "operationId": "submitPostDeliveryCsat"
       "tags": ["CSAT"]
       "summary": "F-040: evaluación de pedido entregado del titular"
-      "description": "Desactivado por defecto. Requiere CSAT_ENABLED, CSAT_INTEGRATION_APPROVED y CSAT_PROMPT_APPROVED. Prompt propio SHOWN previamente autorizado; no crea ni muestra prompts. Conserva estado ante respuesta incierta, sin reintento automático. Cache-Control: no-store, private."
+      "description": "Desactivado por defecto. Requiere CSAT_ENABLED, CSAT_INTEGRATION_APPROVED y CSAT_PROMPT_APPROVED. Requiere prompt propio SHOWN y vuelve a validar titularidad y entrega. Conserva shownAt y el estado ante respuesta incierta, sin reintento automático. Cache-Control: no-store, private."
       "security": [{"H3bearerAuth":[]}]
       "parameters": [{"name":"orderId","in":"path","required":true,"schema":{"type":"string","maxLength":100,"pattern":"^PED-[0-9]{4}-[0-9]{5,}$"}}]
       "requestBody":
@@ -1249,8 +1281,17 @@ paths:
               "example":
                 "code": "ORDER_NOT_DELIVERED"
                 "message": "Pedido no entregado"
+        "502":
+          "description": "RESULT_UNCERTAIN: resultado del envío por confirmar"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "RESULT_UNCERTAIN"
+                "message": "Resultado de evaluación por confirmar"
         "503":
-          "description": "Proveedor no disponible"
+          "description": "Identidad, CSAT o consulta a Ventas no disponible, o respuesta de envío fuera del contrato"
           "content":
             "application/json":
               "schema":
@@ -1268,6 +1309,25 @@ paths:
                   "value":
                     "code": "AUTH_UNAVAILABLE"
                     "message": "Servicio no disponible"
+  "/orders/{orderId}/csat/shown":
+    "post":
+      "operationId": "markPostDeliveryCsatInvitationShown"
+      "tags": ["CSAT"]
+      "summary": "Registrar que se mostró la invitación"
+      "description": "Enviar sin cuerpo ni query una vez visible Evaluar en lista o detalle. Pasa el prompt propio de ELIGIBLE a SHOWN y registra shownAt con la hora del servidor. Una confirmación repetida devuelve 204 sin cambiar shownAt."
+      "security": [{"H3bearerAuth":[]}]
+      "parameters": [{"name":"orderId","in":"path","required":true,"schema":{"type":"string","maxLength":100,"pattern":"^PED-[0-9]{4}-[0-9]{5,}$"}}]
+      "responses":
+        "204":
+          "description": "Presentación registrada, sin cuerpo"
+        "400":
+          "description": "Solicitud inválida"
+        "401":
+          "description": "Autenticación requerida"
+        "409":
+          "description": "PROMPT_NOT_ELIGIBLE: no hay un prompt propio en ELIGIBLE o SHOWN válido"
+        "503":
+          "description": "Identidad o CSAT no disponible"
   "/carts/current/items":
     "post":
       "operationId": "addCartItem"

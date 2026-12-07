@@ -8,7 +8,7 @@
 - Gateway: `https://apim-g1-marketplace-20.azure-api.net/v1`
 - Backend origin: `https://g1-marketplace-backend.onrender.com`
 
-El contrato OpenAPI 3.0.3 contiene **68 operaciones en 63 paths**: 42 operaciones de negocio, 18 aliases de carrito obsoletos y 8 rutas operativas. Los paths OpenAPI son relativos al sufijo APIM `v1`: por ejemplo, el path `/catalog/products` queda publicado en `/v1/catalog/products`. Así se evita importar paths `/v1/...` dentro de un API cuyo sufijo ya es `/v1`.
+El contrato OpenAPI 3.0.3 contiene **70 operaciones en 64 paths**: 44 operaciones de negocio, 18 aliases de carrito obsoletos y 8 rutas operativas. Los paths OpenAPI son relativos al sufijo APIM `v1`: por ejemplo, el path `/catalog/products` queda publicado en `/v1/catalog/products`. Así se evita importar paths `/v1/...` dentro de un API cuyo sufijo ya es `/v1`.
 
 Las cinco especificaciones en `docs/contratos/` son la fuente de los contratos de negocio. Las rutas nuevas de recompra y las operativas se describen a partir de sus controladores. El generador conserva la seguridad por operación y adapta las formas de nulabilidad OpenAPI 3.1 a OpenAPI 3.0.3.
 
@@ -54,4 +54,4 @@ npm run check:apim:v1:routing
 npm run check:apim:v1:rewrite
 ```
 
-`check:apim:v1` valida las 68 operaciones, los 63 paths, aliases, seguridad declarada y referencias locales. `check:apim:v1:openapi` valida el documento contra el esquema OpenAPI. `check:apim:v1:routing` verifica cobertura del rewrite candidato para las 68 operaciones, query preservation, cache allowlist y token `tipo=acceso` frente a `AuthGuard`; también comprueba los resultados esperados para token de métricas ausente, inválido y válido. No ejecuta el runtime de APIM ni su caché externa. `check:apim:v1:rewrite` conserva únicamente la comprobación del candidato histórico de 41 operaciones.
+`check:apim:v1` valida las 70 operaciones, los 64 paths, aliases, seguridad declarada y referencias locales. `check:apim:v1:openapi` valida el documento contra el esquema OpenAPI. `check:apim:v1:routing` verifica cobertura del rewrite candidato para las 70 operaciones, query preservation, cache allowlist y token `tipo=acceso` frente a `AuthGuard`; también comprueba los resultados esperados para token de métricas ausente, inválido y válido. No ejecuta el runtime de APIM ni su caché externa. `check:apim:v1:rewrite` conserva únicamente la comprobación del candidato histórico de 41 operaciones.

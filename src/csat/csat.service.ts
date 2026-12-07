@@ -34,6 +34,26 @@ export class CsatService {
     return { eligible: prompt.state === 'ELIGIBLE' || prompt.state === 'SHOWN' };
   }
 
+  async markShown(customerId: string, orderId: string): Promise<void> {
+    this.assertEnabled();
+    const now = new Date();
+    const { count } = await this.prisma.postDeliveryPrompt.updateMany({
+      where: {
+        customerId, externalOrderId: orderId, state: 'ELIGIBLE', shownAt: null,
+        deliveryConfirmedAt: { lte: now }, eligibleAt: { lte: now },
+      },
+      data: { state: 'SHOWN', shownAt: now },
+    });
+    if (count === 1) return;
+
+    const prompt = await this.prisma.postDeliveryPrompt.findUnique({
+      where: { customerId_externalOrderId: { customerId, externalOrderId: orderId } },
+      select: { state: true, shownAt: true },
+    });
+    if (prompt?.state === 'SHOWN' && prompt.shownAt && prompt.shownAt.getTime() <= Date.now()) return;
+    throw new ApiError(409, 'PROMPT_NOT_ELIGIBLE', 'Evaluación no habilitada');
+  }
+
   async submit(customerId: string, orderId: string, token: string, dto: SubmitCsatDto): Promise<void> {
     this.assertEnabled();
     const prompt = await this.prisma.postDeliveryPrompt.findUnique({
@@ -47,7 +67,7 @@ export class CsatService {
     }
     const shown = prompt.state === 'SHOWN' && prompt.shownAt
       && Number.isFinite(prompt.shownAt.getTime()) && prompt.shownAt.getTime() <= Date.now();
-    if ((prompt.state !== 'ELIGIBLE' && !shown) || !Number.isFinite(prompt.deliveryConfirmedAt.getTime())
+    if (!shown || !Number.isFinite(prompt.deliveryConfirmedAt.getTime())
       || prompt.deliveryConfirmedAt.getTime() > Date.now()) throw new ApiError(409, 'PROMPT_NOT_ELIGIBLE', 'Evaluación no habilitada');
     await this.sales.assertDelivered(orderId, customerId, token);
     const payload = { pedidoId: orderId, clienteId: customerId, canal: 'MARKETPLACE' as const,
@@ -65,7 +85,7 @@ export class CsatService {
     const submittedAt = new Date();
     await this.prisma.postDeliveryPrompt.updateMany({
       where: { customerId, externalOrderId: orderId, state: { not: 'SUBMITTED' } },
-      data: { state: 'SUBMITTED', submittedAt, shownAt: prompt.shownAt ?? submittedAt, dismissedAt: null },
+      data: { state: 'SUBMITTED', submittedAt, dismissedAt: null },
     });
     if (duplicate) throw duplicate;
   }

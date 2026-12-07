@@ -75,9 +75,9 @@ for (const [path, pathItem] of Object.entries(openapi.paths ?? {})) {
   }
 }
 
-assert.equal(allOperations.length, 68);
-assert.equal(new Set(allOperations).size, 68);
-assert.equal(Object.keys(openapi.paths).length, 63);
+assert.equal(allOperations.length, 70);
+assert.equal(new Set(allOperations).size, 70);
+assert.equal(Object.keys(openapi.paths).length, 64);
 for (const [path, query, expected] of [
   ['/catalog/products', '?page=0&pageSize=10', '/api/v1/catalog/products?page=0&pageSize=10'],
   ['/cart/current/items/{sku}', '?quantity=2', '/api/cart/current/items/{sku}?quantity=2'],
