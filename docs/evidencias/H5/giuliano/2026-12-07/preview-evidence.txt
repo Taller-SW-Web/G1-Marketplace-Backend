@@ -22,3 +22,5 @@ Verificaciones locales:
 El preview de Chrome local no arrancó por permisos del contenedor (`setsockopt: Operation not permitted`). El navegador MCP bloqueó `file:` y la creación de contexto aislado; la vista previa se hizo inyectando el HTML sintético en una pestaña temporal `about:blank`. Se cerró esa pestaña; la pestaña de catálogo preexistente quedó intacta.
 
 Pendiente de #82: desplegar el fix en staging y revisar el correo C-001 realmente recibido en el cliente QA, con imágenes habilitadas/bloqueadas y capturas sanitizadas en móvil y escritorio. Esta evidencia local no sustituye esa revisión.
+
+Retest del HEAD de PR #537 el 2026-12-07: [pr-537-retest.md](./pr-537-retest.md).
