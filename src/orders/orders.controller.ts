@@ -80,6 +80,27 @@ export class OrdersController {
     }
   }
 
+  @Get(':orderId/lines')
+  async getOrderLines(
+    @Req() request: AuthenticatedRequest,
+    @Param('orderId') orderId: string,
+    @Res({ passthrough: true }) response: ResponseHeaders,
+  ) {
+    response.setHeader('Cache-Control', 'no-store');
+    const { customerId, token } = this.buyerSession(request);
+    try {
+      const order = await this.orders.getOrderForReorder(customerId, orderId, token);
+      if (order.orderId !== orderId) throw new NotFoundException();
+      return { data: order.lines };
+    } catch (error) {
+      this.setRetryAfter(response, error);
+      if (error instanceof ForbiddenException || error instanceof NotFoundException) {
+        throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
+      }
+      throw error;
+    }
+  }
+
   @Get(':orderId/tracking')
   async getTracking(
     @Req() request: AuthenticatedRequest,
