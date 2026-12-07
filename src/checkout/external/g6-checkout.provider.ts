@@ -5,6 +5,7 @@ import { ProviderError } from './provider-error';
 import { createG6Auth } from '../../catalog/g6-auth';
 import type { CatalogEnvironment, CatalogFetch } from '../../catalog/types';
 import type { QuoteLine } from '../checkout.types';
+import { qaDiagnostic } from '../../observability/qa-diagnostic-log';
 
 export const CHECKOUT_G6_PIN = {
   version: '0.7.0-rc.3',
@@ -97,6 +98,9 @@ export class G6CheckoutProvider {
     if (!authorization) throw unavailable('G6_CHECKOUT_AUTH_UNAVAILABLE');
     const method = body === undefined ? 'GET' : 'POST';
     const url = new URL(`/api/v1${path}`, base);
+    const correlationId = randomUUID();
+    const startedAt = Date.now();
+    qaDiagnostic('provider_call_started', { provider: 'G6', operation, mode: 'REAL', consumer, correlationId });
     let response: Response;
     try {
       response = await fetch(url, {
@@ -104,7 +108,7 @@ export class G6CheckoutProvider {
         headers: {
           Accept: 'application/json',
           Authorization: authorization,
-          'X-Correlation-Id': randomUUID(),
+          'X-Correlation-Id': correlationId,
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -115,9 +119,11 @@ export class G6CheckoutProvider {
       });
     } catch (error: unknown) {
       const name = isRecord(error) && typeof error.name === 'string' ? error.name : '';
+      qaDiagnostic('provider_call_finished', { provider: 'G6', operation, consumer, correlationId, outcome: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'uncertain', durationMs: Date.now() - startedAt });
       throw unavailable(name === 'TimeoutError' || name === 'AbortError' ? 'G6_CHECKOUT_TIMEOUT' : 'G6_CHECKOUT_UNAVAILABLE',
         name === 'TimeoutError' || name === 'AbortError' ? 504 : 503);
     }
+    qaDiagnostic('provider_call_finished', { provider: 'G6', operation, consumer, correlationId, outcome: response.ok ? 'http_success' : 'http_failure', httpStatus: response.status, durationMs: Date.now() - startedAt });
     if (!response.ok) {
       if (operation === 'price' && response.status === 404) throw unavailable('G6_PRICE_NOT_AVAILABLE', 409);
       if (response.status === 429) throw unavailable('G6_CHECKOUT_RATE_LIMITED', 503);

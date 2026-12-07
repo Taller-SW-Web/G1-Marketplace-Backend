@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { DeliveryAddress, G2ShippingQuoteSnapshot, QuoteLine } from '../checkout.types';
 import { ProviderError } from './provider-error';
 import { G7ShippingQuoteTokenProvider } from './g7-shipping-quote-token.provider';
+import { qaDiagnostic } from '../../observability/qa-diagnostic-log';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -40,6 +41,9 @@ export class G2ShippingQuotesProvider {
 
     const token = await this.tokenProvider.getAccessToken();
     let response: Response;
+    const correlationId = randomUUID();
+    const startedAt = Date.now();
+    qaDiagnostic('provider_call_started', { provider: 'G2', operation: 'shipping_quote', mode: 'REAL', correlationId });
     try {
       response = await fetch(url, {
         method: 'POST',
@@ -47,7 +51,7 @@ export class G2ShippingQuotesProvider {
           Accept: 'application/json',
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
-          'X-Correlation-Id': randomUUID(),
+          'X-Correlation-Id': correlationId,
         },
         body: JSON.stringify({
           destino: { distrito: input.address.district },
@@ -56,8 +60,10 @@ export class G2ShippingQuotesProvider {
         redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
+      qaDiagnostic('provider_call_finished', { provider: 'G2', operation: 'shipping_quote', correlationId, outcome: 'uncertain', durationMs: Date.now() - startedAt });
       throw new ProviderError(503, 'G2_SHIPPING_PROVIDER_UNAVAILABLE');
     }
+    qaDiagnostic('provider_call_finished', { provider: 'G2', operation: 'shipping_quote', correlationId, outcome: response.status === 200 ? 'http_success' : 'http_failure', httpStatus: response.status, durationMs: Date.now() - startedAt });
     if (response.status !== 200) throw new ProviderError(503, 'G2_SHIPPING_PROVIDER_UNAVAILABLE');
 
     let payload: unknown;

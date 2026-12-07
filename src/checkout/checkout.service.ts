@@ -28,6 +28,7 @@ import { MarketplaceGateway } from './external/marketplace.gateway';
 import { ProviderError } from './external/provider-error';
 import { QuotesService } from './quotes.service';
 import { readPurchasedCartItems, removePurchasedCartItems, type PurchasedCartItem } from './purchased-cart-items';
+import { qaDiagnostic } from '../observability/qa-diagnostic-log';
 
 const IDEMPOTENCY_UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -311,7 +312,10 @@ export class CheckoutService {
       });
       this.fail(409, 'REVALIDATION_CHANGED');
     }
-    if (operation.state === CheckoutOperationState.PREPARED) return this.operationView(operation);
+    if (operation.state === CheckoutOperationState.PREPARED) {
+      qaDiagnostic('checkout_preparation_finished', { correlationId: operation.id, state: 'PREPARED', source: this.gateway.usesRealG2ShippingQuotes?.() ? 'G2_REAL' : 'configured' });
+      return this.operationView(operation);
+    }
 
     let revalidation: { available: boolean; revalidatedAt: string; source: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK' };
     try {
@@ -381,6 +385,8 @@ export class CheckoutService {
       if (!prepared) this.fail(409, 'PREPARATION_CONTEXT_UNAVAILABLE');
       return prepared;
     });
+    qaDiagnostic('checkout_preparation_finished', { correlationId: operation.id, state: 'PREPARED', revalidationSource: revalidation.source,
+      shippingSource: this.gateway.usesRealG2ShippingQuotes?.() ? 'G2_REAL' : 'configured' });
     return this.operationView(operation, revalidation.revalidatedAt, revalidation.source);
   }
 

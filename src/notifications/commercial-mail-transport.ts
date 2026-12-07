@@ -1,5 +1,6 @@
 import { isEmail, isISO8601 } from 'class-validator';
 import type { CommercialMailTransport } from './commercial-mail-delivery';
+import { qaDiagnostic } from '../observability/qa-diagnostic-log';
 
 const DEMO_ADDRESS = /^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9.-]+\.invalid$/iu;
 const LOCAL_HOSTS = new Set(['127.0.0.1', '[::1]']);
@@ -53,14 +54,25 @@ function createBrevoTransport(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): 
   return {
     async send({ to, subject, html, text, correlationTag }) {
       if (!isEmail(to)) throw new Error('BREVO_RECIPIENT_INVALID');
-      const receipt = await postMail(fetchImpl, BREVO_ENDPOINT, timeoutMs, 'BREVO', {
+      const correlationId = correlationTag && /^[a-z0-9_-]{1,128}$/iu.test(correlationTag) ? correlationTag : 'unavailable';
+      const startedAt = Date.now();
+      qaDiagnostic('mail_attempt_started', { provider: 'BREVO', flow: 'C-001', correlationId });
+      let receipt: { body: unknown; httpStatus: number };
+      try {
+        receipt = await postMail(fetchImpl, BREVO_ENDPOINT, timeoutMs, 'BREVO', {
         sender: { email: from },
         to: [{ email: to }],
         subject,
         htmlContent: html,
         textContent: text,
         tags: correlationTag ? [correlationTag] : undefined,
-      }, { 'api-key': apiKey });
+        }, { 'api-key': apiKey });
+      } catch (error: unknown) {
+        const code = error instanceof Error ? error.message : '';
+        qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow: 'C-001', correlationId, outcome: /TIMEOUT/u.test(code) ? 'uncertain' : 'rejected', durationMs: Date.now() - startedAt });
+        throw error;
+      }
+      qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow: 'C-001', correlationId, outcome: 'accepted', httpStatus: receipt.httpStatus, durationMs: Date.now() - startedAt });
       return {
         messageId: readMessageId(receipt.body, 'messageId', BREVO_MESSAGE_ID, 'BREVO'),
         httpStatus: receipt.httpStatus,

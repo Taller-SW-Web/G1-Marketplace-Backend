@@ -3,6 +3,9 @@ import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
+import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { qaDiagnostic } from '../../observability/qa-diagnostic-log';
 import { ProviderError } from './provider-error';
 import { G7SalesTokenProvider } from './g7-sales-token.provider';
 
@@ -81,14 +84,18 @@ export class G5SalesProvider {
     const token = await this.serviceTokens.getAccessToken(beforeToken);
     const beforePost = remaining();
     if (beforePost !== undefined && beforePost <= 0) throw new ProviderError(504, 'SALES_TIMEOUT');
-    const response = await this.request('post', '/api/v1/pedidos', token, input, { 'Idempotency-Key': idempotencyKey }, beforePost);
+    const correlationId = createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 24);
+    qaDiagnostic('provider_call_started', { provider: 'G5', operation: 'create_order', mode: 'REAL', correlationId });
+    const response = await this.request('post', '/api/v1/pedidos', token, input, { 'Idempotency-Key': idempotencyKey }, beforePost, correlationId);
     return mapCreateOrder(response);
   }
 
   async getOrder(orderId: string, customerAccessToken: string, remainingMs?: number): Promise<G5SalesOrder> {
     if (!orderId.trim() || orderId.length > 100) throw new ProviderError(400, 'ORDER_ID_INVALID');
     if (!isBearerToken(customerAccessToken)) throw new ProviderError(401, 'CUSTOMER_TOKEN_REQUIRED');
-    const response = await this.request('get', `/api/v1/pedidos/${encodeURIComponent(orderId)}`, customerAccessToken, undefined, {}, remainingMs);
+    const correlationId = randomUUID();
+    qaDiagnostic('provider_call_started', { provider: 'G5', operation: 'get_order', mode: 'REAL', correlationId });
+    const response = await this.request('get', `/api/v1/pedidos/${encodeURIComponent(orderId)}`, customerAccessToken, undefined, {}, remainingMs, correlationId);
     return mapOrderDetail(response);
   }
 
@@ -104,6 +111,7 @@ export class G5SalesProvider {
     body?: G5CreateOrderRequest,
     extraHeaders: Record<string, string> = {},
     remainingMs?: number,
+    correlationId = 'not_applicable',
   ): Promise<unknown> {
     this.assertIntegrationReady();
     const baseUrl = this.config.get<string>('VENTAS_BASE_URL');
@@ -134,8 +142,12 @@ export class G5SalesProvider {
       if (method === 'post' && ![200, 201].includes(response.status)) {
         throw new ProviderError(503, 'SALES_RESPONSE_INVALID');
       }
+      qaDiagnostic('provider_call_finished', { provider: 'G5', operation: method === 'post' ? 'create_order' : 'get_order',
+        correlationId, outcome: 'http_success', httpStatus: response.status });
       return response.data;
     } catch (error: unknown) {
+      qaDiagnostic('provider_call_finished', { provider: 'G5', operation: method === 'post' ? 'create_order' : 'get_order',
+        correlationId, outcome: 'uncertain' });
       if (error instanceof ProviderError) throw error;
       const axiosError = error as AxiosError<unknown>;
       const status = axiosError.response?.status;
