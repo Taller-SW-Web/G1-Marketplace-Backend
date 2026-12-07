@@ -7,6 +7,7 @@ import type { ProductPriceResponseDTO } from './product-price.dto';
 import { AVAILABILITY_ERROR_CODES } from './product-availability.errors';
 import { PRICE_ERROR_CODES } from './product-price.errors';
 import type { CatalogFetch, CatalogEnvironment } from './types';
+import { qaDiagnostic } from '../observability/qa-diagnostic-log';
 
 export const G6_COMMERCE_PIN = {
   version: '0.7.0-rc.3',
@@ -73,20 +74,27 @@ export function createG6CommerceAdapter(
     throw unavailable('price', 'PROVIDER_NOT_APPROVED');
   }
 
-  async function request(path: string, kind: 'price' | 'availability', requestId?: string): Promise<unknown> {
+  async function request(path: string, kind: 'price' | 'availability', correlationId: string): Promise<unknown> {
     const gate = kind === 'price' ? 'PRODUCTOS_PRICE_INTEGRATION_APPROVED' : 'PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED';
     if (env.CATALOG_INTEGRATION_APPROVED !== 'true' || env[gate] !== 'true') {
       throw unavailable(kind, 'OPERATION_GRANT_PENDING');
     }
 
-    const correlationId = requestId && UUID.test(requestId) ? requestId : randomUUID();
     const url = new URL(path, base);
-    let response: Response;
+    let authorization: string | undefined;
     try {
-      const authorization = await authorizationProvider();
+      authorization = await authorizationProvider();
       if (!authorization || !/^Bearer [\x21-\x7e]+$/u.test(authorization)) {
         throw unavailable(kind, 'PROVIDER_AUTH_NOT_CONFIGURED');
       }
+    } catch (error: unknown) {
+      if (error instanceof BffCatalogException) throw error;
+      throw unavailable(kind, 'PROVIDER_UNAVAILABLE');
+    }
+    const startedAt = Date.now();
+    qaDiagnostic('provider_call_started', { provider: 'G6', operation: kind, mode: 'REAL', correlationId });
+    let response: Response;
+    try {
       response = await fetchImpl(url, {
         method: 'GET',
         headers: {
@@ -100,10 +108,14 @@ export function createG6CommerceAdapter(
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error: unknown) {
-      if (error instanceof BffCatalogException) throw error;
       const name = record(error) && typeof error.name === 'string' ? error.name : '';
+      qaDiagnostic('provider_call_finished', { provider: 'G6', operation: kind, correlationId,
+        outcome: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'uncertain', durationMs: Date.now() - startedAt });
       throw unavailable(kind, 'PROVIDER_UNAVAILABLE', name === 'TimeoutError' || name === 'AbortError');
     }
+
+    qaDiagnostic('provider_call_finished', { provider: 'G6', operation: kind, correlationId,
+      outcome: response.ok ? 'http_success' : 'http_failure', httpStatus: response.status, durationMs: Date.now() - startedAt });
 
     // Safe operational evidence: never log request headers, tokens, or provider bodies.
     console.info('[G6 commerce read]', JSON.stringify({
@@ -130,9 +142,15 @@ export function createG6CommerceAdapter(
   return {
     async getPrice({ productId, sku, requestId }) {
       const params = new URLSearchParams({ canal: 'MARKETPLACE' });
-      const payload = await request(`/api/v1/precios/skus/${encodeURIComponent(sku)}?${params}`, 'price', requestId);
+      const correlationId = requestId && UUID.test(requestId) ? requestId : randomUUID();
+      const payload = await request(`/api/v1/precios/skus/${encodeURIComponent(sku)}?${params}`, 'price', correlationId);
       try {
-        return mapG6Price(payload, { productId, sku, retrievedAt: new Date().toISOString() });
+        const result = mapG6Price(payload, { productId, sku, retrievedAt: new Date().toISOString() });
+        qaDiagnostic('provider_result', { provider: 'G6', operation: 'price', correlationId, outcome: 'price_validated',
+          priceAmount: result.data.price.saleAmount ?? result.data.price.regularAmount, currency: result.data.price.currency,
+          priceVersion: result.data.price.priceVersion, validFrom: result.data.price.validFrom,
+          validUntil: result.data.price.validUntil });
+        return result;
       } catch (error: unknown) {
         if (error instanceof BffCatalogException) throw error;
         throw invalid('price');
@@ -140,9 +158,13 @@ export function createG6CommerceAdapter(
     },
     async getAvailability({ productId, sku, requestId }) {
       const params = new URLSearchParams({ skus: sku, canal: 'MARKETPLACE' });
-      const payload = await request(`/api/v1/inventario/disponibilidad/comercial?${params}`, 'availability', requestId);
+      const correlationId = requestId && UUID.test(requestId) ? requestId : randomUUID();
+      const payload = await request(`/api/v1/inventario/disponibilidad/comercial?${params}`, 'availability', correlationId);
       try {
-        return mapG6Availability(payload, { productId, sku, checkedAt: new Date().toISOString() });
+        const result = mapG6Availability(payload, { productId, sku, checkedAt: new Date().toISOString() });
+        qaDiagnostic('provider_result', { provider: 'G6', operation: 'availability', correlationId,
+          outcome: 'availability_validated', availabilityState: result.data.availability, quotedAt: result.data.checkedAt });
+        return result;
       } catch (error: unknown) {
         if (error instanceof BffCatalogException) throw error;
         throw invalid('availability');

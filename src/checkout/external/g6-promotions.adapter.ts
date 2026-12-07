@@ -4,6 +4,7 @@ import { G6_COMMERCE_PIN } from '../../catalog/g6-commerce.adapter';
 import type { CatalogEnvironment, CatalogFetch } from '../../catalog/types';
 import type { CheckoutQuote } from '../checkout.types';
 import { ProviderError } from './provider-error';
+import { qaDiagnostic } from '../../observability/qa-diagnostic-log';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -59,18 +60,35 @@ export function createG6PromotionsAdapter(env: CatalogEnvironment, fetchImpl: Ca
     if (!authorization) throw unavailable();
 
     let response: Response;
+    const correlationId = randomUUID();
+    const startedAt = Date.now();
+    qaDiagnostic('provider_call_started', { provider: 'G6', operation: 'promotions_evaluate', mode: 'REAL', correlationId });
     try {
       response = await fetchImpl(new URL('/api/v1/promociones/evaluar', base), {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: authorization,
-          'X-Correlation-Id': randomUUID() },
+          'X-Correlation-Id': correlationId },
         body: JSON.stringify({ channel_id: 'MARKETPLACE', lines: quote.lines.map(({ sku, quantity }) => ({ sku, quantity })),
           ...(couponCode ? { coupon_code: couponCode } : {}), customer_ref: customerRef }),
         credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch { throw unavailable(); }
+    } catch (error: unknown) {
+      const timedOut = record(error) && (error.name === 'TimeoutError' || error.name === 'AbortError');
+      qaDiagnostic('provider_call_finished', { provider: 'G6', operation: 'promotions_evaluate', correlationId,
+        outcome: timedOut ? 'timeout' : 'uncertain', durationMs: Date.now() - startedAt });
+      throw unavailable();
+    }
+    qaDiagnostic('provider_call_finished', { provider: 'G6', operation: 'promotions_evaluate', correlationId,
+      outcome: response.ok ? 'http_success' : 'http_failure', httpStatus: response.status, durationMs: Date.now() - startedAt });
     if (!response.ok) throw unavailable();
-    try { return parseEvaluation(await response.json()); } catch { throw unavailable(); }
+    try {
+      const result = parseEvaluation(await response.json());
+      qaDiagnostic('provider_result', { provider: 'G6', operation: 'promotions_evaluate', correlationId,
+        outcome: 'evaluation_validated', discountAmount: result.discount_amount, totalAmount: result.result_amount,
+        currency: result.currency, benefitApplied: result.promotion_id !== null,
+        couponApplied: Boolean(couponCode && result.promotion_id !== null) });
+      return result;
+    } catch { throw unavailable(); }
   }
 
   return {

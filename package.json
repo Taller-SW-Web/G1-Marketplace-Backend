@@ -23,6 +23,7 @@
     "sandbox:token": "ts-node scripts/sandbox-token.ts",
     "sandbox:fixtures": "ts-node scripts/wishlist-fixtures.ts",
     "mail:demo": "ts-node scripts/demo-commercial-mail.ts",
+    "mail:c001:reconcile:qa": "ts-node scripts/reconcile-c001-qa.ts",
     "docs:openapi": "ts-node scripts/openapi.ts",
     "docs:validate": "node scripts/validate-contracts.mjs",
     "build:apim:v1": "node scripts/build-apim-v1-openapi.mjs",

@@ -1518,7 +1518,7 @@ paths:
       "operationId": "mergeAnonymousCart"
       "tags": ["Cart"]
       "summary": "F-020: fusionar el carrito anónimo al iniciar sesión"
-      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false."
+      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false."
       "security": [{"H3bearerAuth":[]}]
       "parameters": [{"name":"Cookie","in":"header","required":false,"schema":{"type":"string"},"description":"Cookie de sesión anónima; se usa cart_session si está presente."}]
       "responses":
@@ -1547,6 +1547,7 @@ paths:
                   "version": 4
                   "merged": true
                   "adjustments": [{"sku":"AERO-42-BLK","requestedQuantity":105,"confirmedQuantity":99,"reason":"STOCK_LIMIT"}]
+                  "priceChanges": [{"sku":"AERO-42-BLK","previousUnitPrice":199.9,"confirmedUnitPrice":229,"currency":"PEN"}]
         "401":
           "description": "Inicia sesión para fusionar el carrito."
           "content":
@@ -3248,7 +3249,7 @@ paths:
       "operationId": "mergeAnonymousCartDeprecatedCartsMerge-anonymous"
       "tags": ["Cart"]
       "summary": "F-020: fusionar el carrito anónimo al iniciar sesión"
-      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/v1/carts/merge-anonymous."
+      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/v1/carts/merge-anonymous."
       "security": [{"H3bearerAuth":[]}]
       "parameters": [{"name":"Cookie","in":"header","required":false,"schema":{"type":"string"},"description":"Cookie de sesión anónima; se usa cart_session si está presente."}]
       "responses":
@@ -3277,6 +3278,7 @@ paths:
                   "version": 4
                   "merged": true
                   "adjustments": [{"sku":"AERO-42-BLK","requestedQuantity":105,"confirmedQuantity":99,"reason":"STOCK_LIMIT"}]
+                  "priceChanges": [{"sku":"AERO-42-BLK","previousUnitPrice":199.9,"confirmedUnitPrice":229,"currency":"PEN"}]
         "401":
           "description": "Inicia sesión para fusionar el carrito."
           "content":
@@ -3302,7 +3304,7 @@ paths:
       "operationId": "mergeAnonymousCartDeprecatedCartCurrentMerge-anonymous"
       "tags": ["Cart"]
       "summary": "F-020: fusionar el carrito anónimo al iniciar sesión"
-      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/cart/current/merge-anonymous."
+      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/cart/current/merge-anonymous."
       "security": [{"H3bearerAuth":[]}]
       "parameters": [{"name":"Cookie","in":"header","required":false,"schema":{"type":"string"},"description":"Cookie de sesión anónima; se usa cart_session si está presente."}]
       "responses":
@@ -3331,6 +3333,7 @@ paths:
                   "version": 4
                   "merged": true
                   "adjustments": [{"sku":"AERO-42-BLK","requestedQuantity":105,"confirmedQuantity":99,"reason":"STOCK_LIMIT"}]
+                  "priceChanges": [{"sku":"AERO-42-BLK","previousUnitPrice":199.9,"confirmedUnitPrice":229,"currency":"PEN"}]
         "401":
           "description": "Inicia sesión para fusionar el carrito."
           "content":
@@ -3356,7 +3359,7 @@ paths:
       "operationId": "mergeAnonymousCartDeprecatedCartMerge-anonymous"
       "tags": ["Cart"]
       "summary": "F-020: fusionar el carrito anónimo al iniciar sesión"
-      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/cart/merge-anonymous."
+      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/cart/merge-anonymous."
       "security": [{"H3bearerAuth":[]}]
       "parameters": [{"name":"Cookie","in":"header","required":false,"schema":{"type":"string"},"description":"Cookie de sesión anónima; se usa cart_session si está presente."}]
       "responses":
@@ -3385,6 +3388,7 @@ paths:
                   "version": 4
                   "merged": true
                   "adjustments": [{"sku":"AERO-42-BLK","requestedQuantity":105,"confirmedQuantity":99,"reason":"STOCK_LIMIT"}]
+                  "priceChanges": [{"sku":"AERO-42-BLK","previousUnitPrice":199.9,"confirmedUnitPrice":229,"currency":"PEN"}]
         "401":
           "description": "Inicia sesión para fusionar el carrito."
           "content":
@@ -4592,7 +4596,7 @@ components:
     "CartMergeResult":
       "type": "object"
       "additionalProperties": false
-      "required": ["cartId","version","merged","adjustments"]
+      "required": ["cartId","version","merged","adjustments","priceChanges"]
       "properties":
         "cartId":
           "type": "string"
@@ -4606,6 +4610,10 @@ components:
           "type": "array"
           "items":
             "$ref": "#/components/schemas/CartMergeAdjustment"
+        "priceChanges":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/CartMergePriceChange"
     "CartMergeAdjustment":
       "type": "object"
       "additionalProperties": false
@@ -4619,11 +4627,29 @@ components:
           "minimum": 1
         "confirmedQuantity":
           "type": "integer"
-          "minimum": 1
+          "minimum": 0
           "maximum": 99
         "reason":
           "type": "string"
-          "enum": ["STOCK_LIMIT","COMMERCE_POLICY"]
+          "enum": ["OUT_OF_STOCK","STOCK_LIMIT"]
+    "CartMergePriceChange":
+      "type": "object"
+      "additionalProperties": false
+      "required": ["sku","previousUnitPrice","confirmedUnitPrice","currency"]
+      "properties":
+        "sku":
+          "type": "string"
+          "minLength": 1
+        "previousUnitPrice":
+          "type": "number"
+          "minimum": 0
+        "confirmedUnitPrice":
+          "type": "number"
+          "minimum": 0
+        "currency":
+          "type": "string"
+          "pattern": "^[A-Z]{3}$"
+          "example": "PEN"
     "CartMoveToWishlistResponse":
       "type": "object"
       "additionalProperties": false

@@ -697,6 +697,7 @@ describe('CartController (e2e)', () => {
         version: 5,
         merged: true,
         adjustments: [{ sku: 'SKU-CAP', requestedQuantity: 105, confirmedQuantity: 99, reason: 'STOCK_LIMIT' }],
+        priceChanges: [{ sku: 'SKU-CAP', previousUnitPrice: 199.9, confirmedUnitPrice: 229, currency: 'PEN' }],
       });
 
       const res = await request(app.getHttpServer())
@@ -708,7 +709,13 @@ describe('CartController (e2e)', () => {
       expect(res.headers['x-cart-version']).toBe('5');
       expect(res.headers['set-cookie'][0]).toContain('cart_session=;');
       expect(res.headers['set-cookie'][0]).toContain('Max-Age=0');
-      expect(res.body.data).toMatchObject({ cartId: 'auth-cart-1', version: 5, merged: true });
+      expect(res.body.data).toMatchObject({
+        cartId: 'auth-cart-1',
+        version: 5,
+        merged: true,
+        adjustments: [{ sku: 'SKU-CAP', requestedQuantity: 105, confirmedQuantity: 99, reason: 'STOCK_LIMIT' }],
+        priceChanges: [{ sku: 'SKU-CAP', previousUnitPrice: 199.9, confirmedUnitPrice: 229, currency: 'PEN' }],
+      });
       expect(mockCartService.mergeAnonymousCart).toHaveBeenCalledWith({
         customerId,
         sessionHash: 'anon-merge-1',
@@ -734,18 +741,28 @@ describe('CartController (e2e)', () => {
           cartId: 'auth-cart-real',
           version: 2,
           merged: true,
-          adjustments: [{ sku: 'ADI-OUT', requestedQuantity: 1, confirmedQuantity: 0, reason: 'STOCK_LIMIT' }],
+          adjustments: [{ sku: 'ADI-OUT', requestedQuantity: 1, confirmedQuantity: 0, reason: 'OUT_OF_STOCK' }],
+          priceChanges: [{ sku: 'ADI-OK', previousUnitPrice: 199, confirmedUnitPrice: 259, currency: 'PEN' }],
         });
 
-        await request(app.getHttpServer())
+        const res = await request(app.getHttpServer())
           .post('/api/v1/carts/current/merge-anonymous')
           .set('Authorization', `Bearer ${token}`)
           .set('Cookie', ['cart_session=anon-real-1'])
           .expect(201);
 
+        expect(res.body.data.adjustments).toEqual([
+          { sku: 'ADI-OUT', requestedQuantity: 1, confirmedQuantity: 0, reason: 'OUT_OF_STOCK' },
+        ]);
+        expect(res.body.data.priceChanges).toEqual([
+          { sku: 'ADI-OK', previousUnitPrice: 199, confirmedUnitPrice: 259, currency: 'PEN' },
+        ]);
+
         const callArg = mockCartService.mergeAnonymousCart.mock.calls[0][0];
         expect(callArg.revalidatedQuotes.get('ADI-OK')).toEqual({ amount: 259, currency: 'PEN', version: 8 });
         expect(callArg.outOfStockSkus.has('ADI-OUT')).toBe(true);
+        expect(callArg.commercePolicyLimits).toBeUndefined();
+        expect(callArg.stockLimits).toBeUndefined();
       } finally {
         if (prevSource === undefined) delete process.env.CATALOG_SOURCE;
         else process.env.CATALOG_SOURCE = prevSource;
