@@ -13,7 +13,7 @@ import {
   ConsumeMessage,
 } from 'amqplib';
 import { SecurityUserEventIdentityConflictError, SecurityUserEventInboxService } from './security-user-event-inbox.service';
-import { SecurityUserReactionService } from './security-user-reaction.service';
+import { SecurityUserReactionResult, SecurityUserReactionService } from './security-user-reaction.service';
 import {
   parseSecurityUserEvent,
   SECURITY_USER_EVENTS_BINDING,
@@ -39,6 +39,7 @@ import {
 export interface SecurityUserEventMetrics {
   processedTotal: number;
   duplicateTotal: number;
+  staleTotal: number;
   ignoredUnknownTotal: number;
   retriedTotal: number;
   deadLetteredTotal: number;
@@ -65,6 +66,7 @@ export class SecurityUserEventConsumerService implements OnModuleInit, OnModuleD
   private readonly metrics: SecurityUserEventMetrics = {
     processedTotal: 0,
     duplicateTotal: 0,
+    staleTotal: 0,
     ignoredUnknownTotal: 0,
     retriedTotal: 0,
     deadLetteredTotal: 0,
@@ -98,7 +100,9 @@ export class SecurityUserEventConsumerService implements OnModuleInit, OnModuleD
   }
 
   async onModuleInit(): Promise<void> {
-    if (this.enabled) await this.connectAndConsume(false);
+    if (!this.enabled) return;
+    await this.reactions?.assertNoUnreconciledStates?.();
+    await this.connectAndConsume(false);
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -234,7 +238,7 @@ export class SecurityUserEventConsumerService implements OnModuleInit, OnModuleD
     }
 
     const correlationId = sanitizeCorrelationId(rawCorrelation, parsed.event.eventId);
-    let result: 'recorded' | 'duplicate';
+    let result: SecurityUserReactionResult;
     try {
       result = this.reactions
         ? await this.reactions.handleEvent(parsed.event)
@@ -259,6 +263,15 @@ export class SecurityUserEventConsumerService implements OnModuleInit, OnModuleD
         eventId: parsed.event.eventId,
         eventType: parsed.event.eventType,
         processedTotal: this.metrics.processedTotal,
+      }));
+    } else if (result === 'stale') {
+      this.metrics.staleTotal += 1;
+      this.logger.warn(JSON.stringify({
+        event: 'security_user_event_stale',
+        correlationId,
+        eventId: parsed.event.eventId,
+        eventType: parsed.event.eventType,
+        staleTotal: this.metrics.staleTotal,
       }));
     } else {
       this.metrics.duplicateTotal += 1;

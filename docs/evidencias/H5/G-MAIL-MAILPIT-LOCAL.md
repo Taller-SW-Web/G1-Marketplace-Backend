@@ -129,3 +129,19 @@ Solo cuando G1 consulta a G5 y recibe `PAGADO` para el mismo `pedidoId`, una tra
 Aplicar `20261203000100_checkout_confirmation_email` con el despliegue. La columna nueva es nullable para no bloquear operaciones existentes; las operaciones ya enviadas antes del cambio no tienen destinatario cifrado y no recibirán C-001 retroactivamente. Para la prueba productiva, introducir el buzón QA autorizado en el campo de correo del checkout. En el positivo comprobar el mismo `pedidoId`, `PAGADO`, una entrega `SENT` y recepción; en el negativo, `ANULADO` y cero entregas/correos. No registrar el correo ni datos personales en la evidencia.
 
 La entrega usa cifrado AES-256-GCM, deduplicación por `pedidoId` y el worker reclama el intento antes de contactar Brevo. Si el resultado del proveedor es incierto, no se reintenta automáticamente para evitar duplicados; se concilia con Brevo antes de cualquier reenvío manual. Las pruebas PostgreSQL usan un doble de Brevo.
+
+### Conciliar una respuesta perdida de C-001 (QA aislada, #165)
+
+Un intento reclamado sin respuesta queda `PENDING`, con `attemptCount=1`, `lastAttemptAt` y sin recibo. Los nuevos envíos de C-001 llevan la etiqueta opaca `c001-<NotificationDelivery.id>` en el [POST de Brevo](https://developers.brevo.com/reference/send-transac-email), sin agregar datos de contacto ni de la orden a la etiqueta. El worker no vuelve a enviar ese intento.
+
+El operador puede consultar una sola entrega ya intentada mediante el [registro de eventos de Brevo](https://developers.brevo.com/reference/get-email-event-report). En el entorno del proceso, usar `NODE_ENV=test`, `H3_ALLOW_TEST_DATABASE_WRITES=true`, `TEST_DATABASE_URL` de `marketplace_h3_test` desechable en loopback (distinta de `DATABASE_URL`), y sólo la cuenta de correo de QA autorizada (`MAIL_PROVIDER=brevo`, `BREVO_ENABLED=true`, clave de QA desde el canal seguro). No arranca el backend ni carga `.env` por su cuenta.
+
+```sh
+npm run mail:c001:reconcile:qa -- <delivery-id-qa>
+```
+
+- `reconciled`: un único registro `requests` con la misma etiqueta, fecha compatible con el intento y `messageId` válido. Se guarda el recibo y la hora local de conciliación en la misma fila (`SENT`); no hay otro `POST`, no se altera el pedido y no acredita recepción en el buzón.
+- `unconfirmed` / `lookup_unavailable`: sin evidencia positiva, con varias coincidencias o con consulta fallida, la entrega sigue pendiente. No restablecer el contador ni reenviar. Los intentos anteriores al etiquetado no se pueden conciliar con este comando; tampoco se cambia su estado por ausencia de etiqueta o por expiración de los registros.
+- `not_pending` / `contended`: no hay intento pendiente que coincida o otro proceso ya cambió la fila. No se sobrescribe un resultado existente. El comando sólo imprime el estado de la comprobación, sin recibos, destinatarios, cuerpos ni claves.
+
+Validación de #165 con dobles: `npm run test:unit -- --runTestsByPath src/notifications/c001-email.service.spec.ts src/notifications/commercial-mail-delivery.spec.ts`. El doble acepta el `POST`, pierde la respuesta y posteriormente devuelve el registro por etiqueta: un `POST` total y un `GET` de conciliación. Esta prueba no habilita el proveedor ni sustituye la homologación de [Backend #167](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/167).

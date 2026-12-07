@@ -1,4 +1,4 @@
-import { CheckoutOperationState } from '@prisma/client';
+import { CheckoutOperationState, NotificationDeliveryState, type NotificationDelivery } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   C001_DELIVERY_VERSION,
@@ -6,8 +6,10 @@ import {
   encryptC001OperationRecipient,
   processC001EmailDelivery,
   readC001EmailSettings,
+  reconcileC001EmailDelivery,
   type C001EmailSettings,
 } from './c001-email.service';
+import { createBrevoAcceptanceLookup, createConfiguredCommercialMailTransport } from './commercial-mail-transport';
 
 describe('C-001 email configuration', () => {
   const env = {
@@ -99,12 +101,109 @@ describe('C-001 delivery to the checkout contact email', () => {
     const queue = {
       findFirst: jest.fn().mockResolvedValue(row),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-      update: jest.fn().mockResolvedValue(row),
     };
     const transport = { send: jest.fn().mockResolvedValue({ messageId: 'brevo-message-1', httpStatus: 201 }) };
     await expect(processC001EmailDelivery(queue as never, settings, transport))
       .resolves.toMatchObject({ status: 'sent', httpStatus: 201 });
     expect(transport.send).toHaveBeenCalledWith(expect.objectContaining({ to: email }));
+    expect(queue.updateMany).toHaveBeenLastCalledWith({
+      where: expect.objectContaining({ id: row.id, state: 'PENDING', attemptCount: 1, providerMessageId: null }),
+      data: { state: 'SENT', sentAt: expect.any(Date), providerMessageId: 'brevo-message-1' },
+    });
+  });
+
+  it('reconciles a Brevo acceptance after the POST response is lost without sending again', async () => {
+    const deliveryId = '33333333-3333-4333-8333-333333333333';
+    const completedAt = new Date(Date.now() - 60_000);
+    const operation = {
+      id: operationId, customerId, externalOrderId: order.pedidoId,
+      confirmationEmailEncrypted: encryptC001OperationRecipient(settings, operationId, customerId, email),
+    };
+    const row: Partial<NotificationDelivery> = {
+      id: deliveryId, createdAt: completedAt, state: NotificationDeliveryState.PENDING,
+      attemptCount: 0, lastAttemptAt: null, sentAt: null, providerMessageId: null,
+    };
+    const matches = (where: Partial<NotificationDelivery>) => Object.entries(where)
+      .every(([column, value]) => row[column as keyof NotificationDelivery] === value);
+    const queue = {
+      createMany: jest.fn(async ({ data }: { data: Partial<NotificationDelivery> }) => {
+        Object.assign(row, data);
+        return { count: 1 };
+      }),
+      findFirst: jest.fn(async ({ where }: { where: Partial<NotificationDelivery> }) => matches(where) ? { ...row } : null),
+      updateMany: jest.fn(async ({ where, data }: { where: Partial<NotificationDelivery>; data: Partial<NotificationDelivery> }) => {
+        if (!matches(where)) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
+      }),
+    };
+    const tx = {
+      checkoutOperation: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findFirst: jest.fn().mockResolvedValue({ ...operation, state: CheckoutOperationState.SUCCEEDED, completedAt }),
+      }, notificationDelivery: queue,
+    };
+    const prisma = {
+      $transaction: async (action: (db: typeof tx) => unknown) => action(tx),
+    } as unknown as Pick<PrismaService, '$transaction'>;
+    const confirmed = await completeC001EmailOperation(prisma, settings, operation, order, completedAt);
+    expect(confirmed.state).toBe('SUCCEEDED');
+
+    const env = { MAIL_PROVIDER: 'brevo', BREVO_ENABLED: 'true', BREVO_API_KEY: 'unit-test-only', BREVO_SENDER_EMAIL: 'sender@example.test' };
+    const messageId = 'qa-provider-receipt';
+    const accepted: Array<{ event: string; tag: string; messageId: string; date: string }> = [];
+    const fetchImpl = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>().mockImplementation(async (input, request) => {
+      if (request?.method === 'POST') {
+        const { tags } = JSON.parse(String(request.body));
+        accepted.push({ event: 'requests', tag: tags[0], messageId, date: new Date().toISOString() });
+        throw new Error('connection lost after acceptance');
+      }
+      const url = new URL(String(input));
+      expect(url.pathname).toBe('/v3/smtp/statistics/events');
+      expect(url.searchParams.get('event')).toBe('requests');
+      expect(url.searchParams.has('email')).toBe(false);
+      return Response.json({ events: accepted.filter(({ tag }) => url.searchParams.get('tags') === JSON.stringify([tag])) });
+    });
+    const transport = createConfiguredCommercialMailTransport(env, fetchImpl);
+    const lookup = createBrevoAcceptanceLookup(env, fetchImpl);
+    const poll = () => processC001EmailDelivery(queue as never, settings, transport);
+    await expect(reconcileC001EmailDelivery(queue as never, deliveryId, lookup)).resolves.toBe('not_pending');
+    await expect(poll()).resolves.toEqual({ status: 'unconfirmed', deliveryId });
+    expect(row).toMatchObject({ state: 'PENDING', attemptCount: 1, sentAt: null, providerMessageId: null });
+    await expect(poll()).resolves.toEqual({ status: 'idle' });
+
+    await expect(reconcileC001EmailDelivery(queue as never, deliveryId, lookup)).resolves.toBe('reconciled');
+    await expect(reconcileC001EmailDelivery(queue as never, deliveryId, lookup)).resolves.toBe('not_pending');
+    await expect(poll()).resolves.toEqual({ status: 'idle' });
+    expect(row).toMatchObject({ state: 'SENT', attemptCount: 1, providerMessageId: messageId, sentAt: expect.any(Date) });
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0].tag).toBe(`c001-${deliveryId}`);
+    expect(fetchImpl.mock.calls.map(([, request]) => request?.method)).toEqual(['POST', 'GET']);
+    expect(tx.checkoutOperation.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not update an attempt without evidence or overwrite a concurrent finalization', async () => {
+    const id = '33333333-3333-4333-8333-333333333333';
+    const lastAttemptAt = new Date();
+    const queue = {
+      findFirst: jest.fn().mockResolvedValue({ lastAttemptAt }),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    };
+    const lookup = jest.fn().mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('activity unavailable'))
+      .mockResolvedValueOnce('qa-provider-receipt');
+    await expect(reconcileC001EmailDelivery(queue as never, 'invalid', lookup)).resolves.toBe('invalid_delivery');
+    expect(queue.findFirst).not.toHaveBeenCalled();
+    await expect(reconcileC001EmailDelivery(queue as never, id, lookup)).resolves.toBe('unconfirmed');
+    await expect(reconcileC001EmailDelivery(queue as never, id, lookup)).resolves.toBe('lookup_unavailable');
+    expect(queue.updateMany).not.toHaveBeenCalled();
+    await expect(reconcileC001EmailDelivery(queue as never, id, lookup)).resolves.toBe('contended');
+    expect(queue.updateMany).toHaveBeenCalledWith({
+      where: {
+        id, type: 'ORDER_CONFIRMATION', payloadVersion: C001_DELIVERY_VERSION,
+        state: 'PENDING', attemptCount: 1, lastAttemptAt, sentAt: null, providerMessageId: null,
+      },
+      data: { state: 'SENT', sentAt: expect.any(Date), providerMessageId: 'qa-provider-receipt' },
+    });
   });
 
   it('rejects a non-paid order, a mismatched Sales ID, and an invalid recipient', async () => {

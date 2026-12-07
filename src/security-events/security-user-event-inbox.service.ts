@@ -25,9 +25,10 @@ export class SecurityUserEventInboxService {
     event: SecurityUserEvent,
   ): Promise<RecordSecurityUserEventResult> {
     // ON CONFLICT DO NOTHING avoids aborting an enclosing PostgreSQL transaction on duplicate eventId.
+    const occurredAt = new Date(event.occurredAt);
     const inserted = await client.$queryRaw<Array<{ event_id: string }>>`
-      INSERT INTO "security_user_event_inbox" ("event_id", "event_type", "event_version", "payload_sha256")
-      VALUES (${event.eventId}, ${event.eventType}, ${event.version}, ${event.payloadSha256})
+      INSERT INTO "security_user_event_inbox" ("event_id", "event_type", "event_version", "occurred_at", "payload_sha256")
+      VALUES (${event.eventId}, ${event.eventType}, ${event.version}, ${occurredAt}, ${event.payloadSha256})
       ON CONFLICT ("event_id") DO NOTHING
       RETURNING "event_id"
     `;
