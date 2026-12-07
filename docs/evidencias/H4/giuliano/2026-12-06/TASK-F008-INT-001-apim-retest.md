@@ -13,7 +13,7 @@ Esta comprobación identifica el commit/deploy en la metadata de Render y la rel
 
 ## Resultado de una sola tanda
 
-Se enviaron tres `GET` en paralelo, sin cookies ni credenciales, cada uno con un `X-Request-Id` generado por el proceso. Los tres fallaron en resolución DNS local (`TypeError`, causa `EAI_AGAIN`) antes de recibir una respuesta HTTP:
+El comando ejecutó cinco `GET` en paralelo, sin cookies ni credenciales, cada uno con un `X-Request-Id` generado localmente: tres rangos de precio para #53 y dos páginas para #61. Los cinco fallaron en resolución DNS local (`TypeError`, causa `EAI_AGAIN`) antes de recibir una respuesta HTTP. La tabla siguiente detalla los tres casos de #53; los dos de #61 están desglosados en el [artefacto de paginación](TASK-F010-INT-001-apim-retest.md):
 
 | Caso | ID generado para el header saliente | Duración | Resultado |
 | --- | --- | ---: | --- |
@@ -74,4 +74,18 @@ NODE
 
 ## Pendiente exacto
 
-Sebastian aceptó de forma acotada el rango APIM S/ 40–50 (`ord-002` incluido y `ord-001` excluido). Este intento no aporta resultados actuales para los rangos 0–100, 0–60 o 0–45. Faltan las tres respuestas REAL de esos rangos en el BFF publicado, el resultado esperado por caso, los IDs efectivamente devueltos por el BFF y la revisión independiente de la cobertura restante. La dependencia formal #49 y sus otros gates siguen pendientes; el PO permite evaluar #53 separadamente de #45, sin declarar aceptación con esa decisión.
+Sebastian aceptó de forma acotada el rango APIM S/ 40–50 (ord-002 incluido y ord-001 excluido). La tanda del 06/12 no obtuvo HTTP por EAI_AGAIN local. El seguimiento del 07/12 sí registra los tres positivos 0–100, 0–60 y 0–45 por la ruta FE→BFF, con respuestas, productos y request IDs en la sección siguiente. La observación no muestra SHA del Backend ni traza APIM, y no cubre negativa/timeout coordinado ni revisión independiente de los gates restantes. La dependencia formal #49 sigue pendiente; el PO permite evaluar #53 separadamente de #45, sin que esto por sí solo implique aceptación.
+
+### Retest positivo por proxy FE → BFF — 2026-12-07
+
+**Ventana de observación:** 00:29–00:50 UTC. **Deployment Frontend:** Vercel READY dpl_9dievsioRncHS6Z8BKp2yF434nJi, source FE 4ebc1aedee88f4c4ce0633ebd207d296db61efe1. Las respuestas se observaron por /api/catalog/products del FE, reenviado al BFF. Todas fueron HTTP 200, X-Catalog-Source: REAL y Cache-Control: no-store. Son IDs devueltos por la ruta FE→BFF; no son identificadores de APIM.
+
+| Filtro | Resultado REAL | Request ID |
+| --- | --- | --- |
+| S/ 0–100 | ord-002 + ord-001, total 2 | 38506cec-4531-4b96-b221-4327bf9866df |
+| S/ 0–60 | ord-002 + ord-001, total 2 | eb3a00c9-9e95-456a-9da2-918c20d42e02 |
+| S/ 0–45 | solo ord-001, total 1 | 03c69b69-954e-4d0d-9f7e-a862712de6bb |
+
+El dataset conocido asigna S/ 39.90 a ord-001 y S/ 49.90 a ord-002, por lo que los tres positivos concuerdan con sus límites. La observación demuestra el comportamiento por el BFF alcanzado mediante el proxy desplegado; no entrega SHA de Backend, configuración efectiva de Render/APIM ni traza upstream.
+
+**Pendiente:** no se observó una negativa ni un timeout coordinado/autorizado en G6. La cobertura y revisión independiente de esos gates siguen aparte; esta corrida no cambia el estado de #53 ni acredita aceptación completa.
