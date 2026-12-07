@@ -19,7 +19,7 @@ export class CsatController {
     if (!/^PED-[0-9]{4}-[0-9]{5,}$/.test(orderId) || orderId.length > 100 || Object.keys(request.query).length) {
       throw new ApiError(400, 'INVALID_REQUEST', 'Solicitud de evaluación inválida');
     }
-    await this.csat.submit(request.identity.customerId, orderId, request.headers.authorization!.split(' ')[1], dto);
+    await this.csat.submit(request.identity.customerId, orderId, request.headers.authorization!.split(' ')[1], dto, request.requestId);
   }
 }
 

@@ -761,6 +761,8 @@ describe('CartController (e2e)', () => {
         const callArg = mockCartService.mergeAnonymousCart.mock.calls[0][0];
         expect(callArg.revalidatedQuotes.get('ADI-OK')).toEqual({ amount: 259, currency: 'PEN', version: 8 });
         expect(callArg.outOfStockSkus.has('ADI-OUT')).toBe(true);
+        expect(callArg.commercePolicyLimits).toBeUndefined();
+        expect(callArg.stockLimits).toBeUndefined();
       } finally {
         if (prevSource === undefined) delete process.env.CATALOG_SOURCE;
         else process.env.CATALOG_SOURCE = prevSource;
