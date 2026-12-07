@@ -1,5 +1,5 @@
 import { HttpService as NestHttpService } from '@nestjs/axios';
-import { ForbiddenException, HttpException } from '@nestjs/common';
+import { ForbiddenException, HttpException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { of, throwError } from 'rxjs';
 import { G5OrdersProvider } from './g5-orders.provider';
@@ -150,6 +150,31 @@ describe('G5OrdersProvider', () => {
     await expect(provider.getForCustomer('PED-2026-00001', 'user-token-A', 'customer-a'))
       .rejects.toMatchObject({ constructor: HttpException, status: 429 });
     expect(http.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs G5 200 separately from local response-validation failures for list and detail', async () => {
+    const original = process.env.QA_DIAGNOSTIC_LOGS_ENABLED;
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    process.env.QA_DIAGNOSTIC_LOGS_ENABLED = 'true';
+    try {
+      http.get.mockReturnValueOnce(of({ status: 200, data: { items: [], total: -1, page: 1, pageSize: 10 } }));
+      await expect(provider.listForCustomer('customer-a', { page: 0, pageSize: 10 }, 'user-token-A'))
+        .rejects.toMatchObject({ status: 503 });
+
+      http.get.mockReturnValueOnce(of({ status: 200, data: { pedidoId: 'PED-2026-00001' } }));
+      await expect(provider.getForCustomer('PED-2026-00001', 'user-token-A', 'customer-a'))
+        .rejects.toMatchObject({ status: 503 });
+
+      const events = log.mock.calls.map(([message]) => JSON.parse(String(message)));
+      expect(events).toEqual(expect.arrayContaining([
+        expect.objectContaining({ operation: 'orders_list', outcome: 'invalid_response', httpStatus: 200 }),
+        expect.objectContaining({ operation: 'order_detail', outcome: 'invalid_response', httpStatus: 200 }),
+      ]));
+    } finally {
+      log.mockRestore();
+      if (original === undefined) delete process.env.QA_DIAGNOSTIC_LOGS_ENABLED;
+      else process.env.QA_DIAGNOSTIC_LOGS_ENABLED = original;
+    }
   });
 
   it('fails closed without explicit integration approval or the user token', async () => {

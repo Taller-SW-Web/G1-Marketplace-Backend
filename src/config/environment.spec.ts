@@ -23,6 +23,12 @@ describe('Environment boundaries', () => {
          G5_SALES_INTEGRATION_APPROVED: 'false', G5_CONTRACT_PRODUCT_FALLBACK_ENABLED: 'false', CATALOG_CACHE_TTL_MS: 0,
          REORDER_ENABLED: false, REORDER_SOURCE: 'mock', REORDER_G6_INTEGRATION_APPROVED: 'false' });
   });
+  it('keeps temporary QA diagnostics off by default and validates its opt-in flag', () => {
+    expect(validateEnvironment(base)).toMatchObject({ QA_DIAGNOSTIC_LOGS_ENABLED: false });
+    expect(validateEnvironment({ ...base, QA_DIAGNOSTIC_LOGS_ENABLED: 'true' }))
+      .toMatchObject({ QA_DIAGNOSTIC_LOGS_ENABLED: true });
+    expect(() => validateEnvironment({ ...base, QA_DIAGNOSTIC_LOGS_ENABLED: 'yes' })).toThrow(/QA_DIAGNOSTIC_LOGS_ENABLED/u);
+  });
   it('requires independent F-031 gates, G5 ownership and the pinned G6 grant for REAL recompra', () => {
     const realReorder = {
       ...base, NODE_ENV: 'development', USE_MOCKS: 'false', AUTH_ENABLED: 'true',
