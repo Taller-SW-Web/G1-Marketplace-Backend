@@ -93,6 +93,21 @@ El comando terminó con `exit_code=0`, ambos asertos locales pasaron y `networkC
 
 ## Pendientes precisos de #49
 
-- Repetir búsqueda positiva, sin coincidencias y límites en el BFF publicado cuando el entorno permita obtener respuesta HTTP; registrar SHA/runtime, headers, cuerpos sanitizados y IDs efectivamente devueltos.
-- Probar el 503 y el timeout controlados a través de la integración desplegada con G6. Las respuestas observadas en cortes anteriores no fueron inducidas de forma controlada y no se cuentan como este criterio.
-- La revisión independiente y el criterio de correlación/runtime siguen separados de este intento. Jim permitió cerrar #49 por su evidencia propia sin esperar #45, pero no se modifica el estado remoto.
+- El seguimiento del 07/12 registra positivo, vacío, longitud 0 y rechazo de longitud 1 a través de la ruta FE→BFF, con IDs devueltos en el artefacto siguiente. La tanda anterior del 06/12 sigue siendo un intento sin respuesta por DNS local.
+- Siguen pendientes el 503 y el timeout controlados a través de la integración desplegada con G6; los eventos no controlados de otros cortes no sustituyen este criterio.
+- La ruta FE→BFF no aporta SHA del Backend runtime ni correlación/traza de APIM. Revisión independiente y trazabilidad siguen separadas; Jim permitió evaluar #49 por su evidencia propia sin esperar #45, pero no se modifica el estado remoto.
+
+### Seguimiento funcional por proxy FE → BFF — 2026-12-07
+
+**Ventana de observación:** 00:29–00:50 UTC. **Deployment Frontend:** Vercel READY dpl_9dievsioRncHS6Z8BKp2yF434nJi, source FE 4ebc1aedee88f4c4ce0633ebd207d296db61efe1. Las solicitudes llegaron a /api/catalog/products del FE y fueron reenviadas al BFF; la respuesta visible es REAL. Esta evidencia no identifica el SHA del Backend ejecutado ni aporta trace/correlation ID de APIM. Los request IDs siguientes fueron devueltos por la ruta del proxy.
+
+| Caso | Resultado observado | Request ID |
+| --- | --- | --- |
+| Positivo: q=G6 QA Marketplace Desempate&pageSize=2 | HTTP 200, REAL, no-store; ord-002 y ord-001, total 2 | af39e3b0-00dd-47e5-8e68-00d4c2524584 |
+| Sin coincidencias: q=g1-no-match-20261206&pageSize=2 | HTTP 200, REAL; data=[], total 0 | 803820c8-3034-49a4-97aa-2699e905b8d8 |
+| Longitud 0: q=&pageSize=2 | HTTP 200, REAL; respuesta no vacía, total 50 | 40789650-cd79-45b6-a07a-5e6f378df5f3 |
+| Longitud 1: q=a&pageSize=2 | HTTP 400, INVALID_SEARCH_QUERY; título: “Escribe entre 2 y 120 caracteres para buscar.” | 2870f72c-3f75-499e-b528-81c35162bec1 |
+
+El resultado de longitud 1 es un negativo funcional observado en el BFF a través del proxy. Para los tres casos HTTP 200, la cabecera X-Catalog-Source indicó REAL; no atribuyo una respuesta upstream de APIM ni infiero su configuración a partir del proxy.
+
+**Pendiente:** no se ejecutaron negativos/timeout controlados autorizados en G6 ni se obtuvo traza de APIM. La evidencia complementa el intento anterior que falló por EAI_AGAIN antes de HTTP; no lo borra ni convierte en pase. #49 sigue incompleta.

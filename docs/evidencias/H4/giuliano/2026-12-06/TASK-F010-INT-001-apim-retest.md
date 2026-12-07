@@ -26,4 +26,17 @@ No se interpreta `EAI_AGAIN` como fallo del servicio. No se reintentó esta tand
 
 ## Pendiente exacto
 
-Sebastian dio conformidad al caso API fuera de rango `page=2&pageSize=1` en el corte APIM previo (200/REAL, vacío, metadatos conservados). Su observación para el flujo completo fue repetir páginas 0 y 1 en el SHA vigente y enlazar los IDs devueltos. Este intento no aporta esas dos respuestas, IDs BFF ni evidencia de productos distintos. UI, reset de URL y OPEN-03 pertenecen a FE/QA según esa revisión. La dependencia formal #49 sigue abierta; el PO permite evaluar #61 separadamente de #45.
+Sebastian dio conformidad al caso API fuera de rango page=2&pageSize=1 en el corte previo (200/REAL, vacío, metadatos conservados). La tanda del 06/12 no obtuvo respuesta por EAI_AGAIN local. El seguimiento del 07/12 sí registra páginas 0/1 sin sort explícito, por la ruta FE→BFF, con productos distintos y request IDs en la sección siguiente. Esa evidencia no expone SHA del Backend ni traza APIM, y no reejecuta el fuera de rango. UI, reset de URL y OPEN-03 se reportan aparte en FE #36. La dependencia formal #49 y la revisión siguen pendientes; el PO permite evaluar #61 separadamente de #45.
+
+### Páginas 0 y 1 por proxy FE → BFF — 2026-12-07
+
+**Ventana de observación:** 00:29–00:50 UTC. **Deployment Frontend:** Vercel READY dpl_9dievsioRncHS6Z8BKp2yF434nJi, source FE 4ebc1aedee88f4c4ce0633ebd207d296db61efe1. Las solicitudes pasaron por /api/catalog/products del FE al BFF. Ambas respuestas fueron 200/REAL/no-store, total 2 y 2 páginas, con el orden esperado de los dos homónimos. No se especificó sort; los IDs son los devueltos por la ruta FE→BFF.
+
+| Página | Producto | Request ID |
+| --- | --- | --- |
+| 0 | ord-002 | fee95914-8ad1-4092-8459-95b4ef818905 |
+| 1 | ord-001 | c68aa00a-a09b-449a-a465-25342bcb0e05 |
+
+Esto aporta el retest positivo de páginas 0/1 que no pudo obtenerse en la tanda del 06/12 por EAI_AGAIN local. La respuesta no expone SHA de Backend ni correlation/trace de APIM. El caso fuera de rango previamente conformado permanece evidencia de un corte anterior; no se reejecutó como parte de esta tanda.
+
+**Pendiente:** correlación upstream APIM y gates/dependencias formales conservados en el resumen #328. La observación por proxy no demuestra por sí sola versión de proveedor ni un comportamiento negativo/timeout.
