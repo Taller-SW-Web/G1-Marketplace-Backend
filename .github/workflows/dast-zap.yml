@@ -160,7 +160,12 @@ jobs:
       - name: Importar contratos OpenAPI y ejecutar ZAP API Scan en modo seguro
         run: |
           mkdir -p zap-wrk/openapi
-          node -e '
+          docker_host_gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+          if [[ ! "$docker_host_gateway" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            echo "::error::No se pudo determinar el gateway IPv4 de Docker para ZAP."
+            exit 1
+          fi
+          DOCKER_HOST_GATEWAY="$docker_host_gateway" node -e '
             const fs = require("node:fs");
             const path = require("node:path");
             const yaml = require("js-yaml");
@@ -170,7 +175,7 @@ jobs:
               const spec = name.endsWith(".json") ? JSON.parse(fs.readFileSync(file, "utf8")) : yaml.load(fs.readFileSync(file, "utf8"));
               if (!spec || !spec.openapi || !spec.paths) continue;
               const target = new URL(process.env.TARGET_URL);
-              if (["127.0.0.1", "localhost"].includes(target.hostname)) target.hostname = "host.docker.internal";
+              if (["127.0.0.1", "localhost"].includes(target.hostname)) target.hostname = process.env.DOCKER_HOST_GATEWAY;
               spec.servers = [{ url: target.href.replace(/\/$/u, '') }];
               fs.writeFileSync(path.join("zap-wrk/openapi", name), name.endsWith(".json") ? JSON.stringify(spec) : yaml.dump(spec));
             }
@@ -183,7 +188,7 @@ jobs:
             name=$(basename "$spec")
             echo "Importando y escaneando $name en modo seguro"
             set +e
-            docker run --rm --add-host=host.docker.internal:host-gateway \
+            docker run --rm \
               -v "${{ github.workspace }}/zap-wrk:/zap/wrk:rw" \
               -t ghcr.io/zaproxy/zaproxy:stable \
               zap-api-scan.py -t "/zap/wrk/openapi/$name" -f openapi -S \
