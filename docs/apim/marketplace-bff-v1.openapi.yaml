@@ -1190,7 +1190,7 @@ paths:
       "operationId": "getPostDeliveryCsatInvitation"
       "tags": ["CSAT"]
       "summary": "Consultar si Mis pedidos puede mostrar Evaluar"
-      "description": "Consulta individual con JWT del titular. Verifica titularidad y ENTREGADO con G5 y crea ELIGIBLE si aún no existe. Devuelve true para ELIGIBLE o SHOWN y false para un prompt terminado u ocultado de forma persistente. No registra la presentación. Cache-Control: private, no-store."
+      "description": "Consulta individual con JWT del titular. Verifica titularidad y ENTREGADO con G5 y crea ELIGIBLE si aún no existe. Devuelve true para ELIGIBLE o SHOWN y false para SUBMITTED o DISMISSED. No registra la presentación. Cache-Control: private, no-store."
       "security": [{"H3bearerAuth":[]}]
       "parameters": [{"name":"orderId","in":"path","required":true,"schema":{"type":"string","maxLength":100,"pattern":"^PED-[0-9]{4}-[0-9]{5,}$"}}]
       "responses":
@@ -1208,16 +1208,68 @@ paths:
                 "eligible": true
         "400":
           "description": "Solicitud inválida"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "INVALID_REQUEST"
+                "message": "Solicitud inválida"
         "401":
           "description": "Autenticación requerida"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "UNAUTHORIZED"
+                "message": "Autenticación requerida"
         "403":
           "description": "Pedido ajeno"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "ORDER_FORBIDDEN"
+                "message": "Pedido ajeno"
         "404":
           "description": "Pedido no disponible"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "ORDER_NOT_AVAILABLE"
+                "message": "Pedido no disponible"
         "422":
-          "description": "ORDER_NOT_DELIVERED"
+          "description": "Pedido no entregado"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "ORDER_NOT_DELIVERED"
+                "message": "Pedido no entregado"
         "503":
-          "description": "Identidad, CSAT o consulta a Ventas no disponible"
+          "description": "Proveedor no disponible"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "examples":
+                "CSAT_UNAVAILABLE":
+                  "value":
+                    "code": "CSAT_UNAVAILABLE"
+                    "message": "Servicio no disponible"
+                "SALES_UNAVAILABLE":
+                  "value":
+                    "code": "SALES_UNAVAILABLE"
+                    "message": "Servicio no disponible"
+                "AUTH_UNAVAILABLE":
+                  "value":
+                    "code": "AUTH_UNAVAILABLE"
+                    "message": "Servicio no disponible"
     "post":
       "operationId": "submitPostDeliveryCsat"
       "tags": ["CSAT"]
@@ -1282,7 +1334,7 @@ paths:
                 "code": "ORDER_NOT_DELIVERED"
                 "message": "Pedido no entregado"
         "502":
-          "description": "RESULT_UNCERTAIN: resultado del envío por confirmar"
+          "description": "Resultado de evaluación por confirmar"
           "content":
             "application/json":
               "schema":
@@ -1291,7 +1343,7 @@ paths:
                 "code": "RESULT_UNCERTAIN"
                 "message": "Resultado de evaluación por confirmar"
         "503":
-          "description": "Identidad, CSAT o consulta a Ventas no disponible, o respuesta de envío fuera del contrato"
+          "description": "Proveedor no disponible"
           "content":
             "application/json":
               "schema":
@@ -1322,12 +1374,46 @@ paths:
           "description": "Presentación registrada, sin cuerpo"
         "400":
           "description": "Solicitud inválida"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "INVALID_REQUEST"
+                "message": "Solicitud inválida"
         "401":
           "description": "Autenticación requerida"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "UNAUTHORIZED"
+                "message": "Autenticación requerida"
         "409":
-          "description": "PROMPT_NOT_ELIGIBLE: no hay un prompt propio en ELIGIBLE o SHOWN válido"
+          "description": "Evaluación no habilitada"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "PROMPT_NOT_ELIGIBLE"
+                "message": "Evaluación no habilitada"
         "503":
-          "description": "Identidad o CSAT no disponible"
+          "description": "Proveedor no disponible"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "examples":
+                "CSAT_UNAVAILABLE":
+                  "value":
+                    "code": "CSAT_UNAVAILABLE"
+                    "message": "Servicio no disponible"
+                "AUTH_UNAVAILABLE":
+                  "value":
+                    "code": "AUTH_UNAVAILABLE"
+                    "message": "Servicio no disponible"
   "/carts/current/items":
     "post":
       "operationId": "addCartItem"
