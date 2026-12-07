@@ -441,4 +441,22 @@ describe('SecurityUserEventConsumerService', () => {
     });
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"event":"security_user_event_stale"'));
   });
+
+  it('refuses to connect on startup when unreconciled legacy states exist', async () => {
+    const { config, inbox } = createHarness();
+    const reactions = {
+      handleEvent: jest.fn(),
+      assertNoUnreconciledStates: jest.fn().mockRejectedValue(
+        new Error('Cannot start security event consumer with 1 unreconciled security_user_states row(s)'),
+      ),
+    } as unknown as SecurityUserReactionService;
+    const service = new SecurityUserEventConsumerService(
+      config as unknown as ConfigService,
+      inbox as unknown as SecurityUserEventInboxService,
+      reactions,
+    );
+
+    await expect(service.onModuleInit()).rejects.toThrow('unreconciled security_user_states');
+    expect(connectMock).not.toHaveBeenCalled();
+  });
 });

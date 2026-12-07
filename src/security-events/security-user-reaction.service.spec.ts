@@ -23,6 +23,7 @@ function makeEvent(
 
 describe('SecurityUserReactionService', () => {
   const tx = {
+    $executeRaw: jest.fn(async () => 0),
     securityUserState: {
       findUnique: jest.fn(async () => null),
       upsert: jest.fn(async () => ({})),
@@ -37,7 +38,7 @@ describe('SecurityUserReactionService', () => {
   };
   const prisma = {
     $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
-    securityUserState: { findUnique: jest.fn() },
+    securityUserState: { findUnique: jest.fn(), count: jest.fn(async () => 0) },
   } as unknown as PrismaService;
   const inbox = {
     recordWithClient: jest.fn(async () => 'recorded' as const),
@@ -54,6 +55,7 @@ describe('SecurityUserReactionService', () => {
     const event = makeEvent('usuario.bloqueado');
 
     await expect(service.handleEvent(event)).resolves.toBe('recorded');
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     expect(tx.securityUserState.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { userId: event.userId },
       create: expect.objectContaining({ status: 'BLOCKED' }),
@@ -183,5 +185,18 @@ describe('SecurityUserReactionService', () => {
 
     findUnique.mockResolvedValueOnce({ status: 'ROLE_CHANGED', invalidatedAt });
     await expect(service.assertUserAllowed('u1', invalidatedAt.getTime() + 1000)).resolves.toBeUndefined();
+  });
+
+  it('requires legacy security_user_states without lastEventOccurredAt to be reconciled before startup', async () => {
+    const service = new SecurityUserReactionService(prisma, inbox);
+    const count = prisma.securityUserState.count as jest.Mock;
+
+    count.mockResolvedValueOnce(0);
+    await expect(service.assertNoUnreconciledStates()).resolves.toBeUndefined();
+
+    count.mockResolvedValueOnce(2);
+    await expect(service.assertNoUnreconciledStates()).rejects.toThrow(
+      'unreconciled security_user_states',
+    );
   });
 });

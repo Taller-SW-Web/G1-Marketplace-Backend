@@ -37,6 +37,10 @@ export class SecurityUserReactionService {
       }
 
       const occurredAt = new Date(event.occurredAt);
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        // Serialize per-user state transitions across concurrent transactions, even before a row exists.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(CAST(${event.userId} AS text), 0))`;
+      }
       const existingState = await tx.securityUserState.findUnique({
         where: { userId: event.userId },
         select: { status: true, invalidatedAt: true, lastEventOccurredAt: true },
@@ -123,6 +127,17 @@ export class SecurityUserReactionService {
       if (tokenIssuedAtMs === undefined || tokenIssuedAtMs < state.invalidatedAt.getTime()) {
         throw new UnauthorizedException({ error: { code: 'SESSION_INVALIDATED' } });
       }
+    }
+  }
+
+  async assertNoUnreconciledStates(): Promise<void> {
+    const unreconciledCount = await this.prisma.securityUserState.count({
+      where: { lastEventOccurredAt: null },
+    });
+    if (unreconciledCount > 0) {
+      throw new Error(
+        `Cannot start security event consumer with ${unreconciledCount} unreconciled security_user_states row(s) missing last_event_occurred_at; reconcile against G7 before enabling SECURITY_EVENTS_ENABLED`,
+      );
     }
   }
 }

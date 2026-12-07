@@ -100,7 +100,9 @@ export class SecurityUserEventConsumerService implements OnModuleInit, OnModuleD
   }
 
   async onModuleInit(): Promise<void> {
-    if (this.enabled) await this.connectAndConsume(false);
+    if (!this.enabled) return;
+    await this.reactions?.assertNoUnreconciledStates?.();
+    await this.connectAndConsume(false);
   }
 
   async onModuleDestroy(): Promise<void> {
