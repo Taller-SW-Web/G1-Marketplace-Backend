@@ -23,3 +23,11 @@ La metadata de Render y la relación de commits no exponen el valor efectivo de 
 ## Lectura para #328
 
 Este resumen añade los hechos nuevos y las restricciones de conformidad solicitadas en la revisión. No altera DoD, asignaciones, dependencias, aceptación ni estados de #45, #49, #53, #57 o #61. Los casos de implementación BE/FE y las demás tareas QA/DOC continúan bajo sus PRs e Issues correspondientes; esta actualización no los cierra ni acredita sus gates de forma agregada.
+
+## Adenda: retest en staging después de promover develop — 06/12/2026
+
+La nota anterior sobre los sondeos DNS fallidos queda superada para los criterios que se retestearon. Render muestra el servicio `g1-marketplace-backend-staging` en la rama `main`. Tras fallar el arranque del merge de develop #536 por formato no exacto de `G1_WEB_ORIGIN`, se corrigió esa variable sólo en staging y quedó live el deployment `dep-dcb38nojo6nc73d8of7g`, commit `dff3886a317341601f8e7a38088b9edf68891dd3`.
+
+En ese corte, 17 GET de búsqueda, límites, cuatro rangos de precio, cuatro combinaciones de orden/página y tres páginas de paginación devolvieron los resultados esperados. Render registra todos los request IDs y statuses; la matriz completa está en [TASK-F006-F010-STAGING-RETEST-2026-12-06](TASK-F006-F010-STAGING-RETEST-2026-12-06.md).
+
+La adenda acredita el positivo/vacío/límites de #49, los rangos de #53, el desempate de #57 y las páginas 0/1/fuera de rango de #61 en el BFF de staging actual. No acredita inyección controlada de fallo/timeout ni correlation ID de G6; tampoco prueba la UI del Preview. Por ello ninguna de estas cuatro issues se da por terminada con este retest; quedan listas para revisar los resultados alcanzados y siguen pendientes los gates de integración indicados.
