@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '../security/auth.guard';
 import { AuthenticatedRequest } from '../security/auth.types';
+import type { RequestWithRequestId } from '../http/request-id.middleware';
 import { CheckoutService } from './checkout.service';
 import { CreateOrderRequestDto } from './dto/contact.dto';
 import { CreateDeliveryAddressDto } from './dto/delivery-address.dto';
@@ -58,7 +59,7 @@ export class CheckoutController {
   @Post('quotes')
   @HttpCode(HttpStatus.OK)
   async createQuote(
-    @Req() request: AuthenticatedRequest,
+    @Req() request: AuthenticatedRequest & RequestWithRequestId,
     @Body() input: CreateQuoteDto,
   ) {
     const sessionHash = this.cartSession(request);
@@ -67,6 +68,7 @@ export class CheckoutController {
       this.accessToken(request),
       input,
       sessionHash,
+      request.requestId,
     );
     return { data: quote };
   }
