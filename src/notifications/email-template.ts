@@ -48,7 +48,6 @@ interface EmailContent {
   action: string;
   actionUrl: string;
   supportUrl: string;
-  logoUrl: string;
 }
 
 const money = new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' });
@@ -103,7 +102,6 @@ function buildContent(snapshot: EmailSnapshot, config: EmailConfiguration): Emai
   }
   const common = {
     supportUrl: publicUrl(config.supportUrl, origin),
-    logoUrl: new URL('/brand/logo-ink.png', origin).href,
   };
   const order: [string, string] = ['Pedido', snapshot.orderId];
 
@@ -145,8 +143,8 @@ function buildContent(snapshot: EmailSnapshot, config: EmailConfiguration): Emai
 function orderSummary(facts: EmailContent['facts']): string {
   return facts.map(([label, value]) => `
     <tr>
-      <th scope="row" align="left" style="padding:10px 14px;font-size:14px;border-bottom:1px solid #DEE2E6">${escapeHtml(label)}</th>
-      <td style="padding:10px 14px;font-size:14px;border-bottom:1px solid #DEE2E6">${escapeHtml(value)}</td>
+      <th scope="row" align="left" width="50%" style="width:50%;padding:10px 10px 10px 12px;font-size:14px;line-height:1.4;vertical-align:top;word-break:break-word;overflow-wrap:anywhere;word-wrap:break-word;border-bottom:1px solid #DEE2E6">${escapeHtml(label)}</th>
+      <td width="50%" style="width:50%;padding:10px 12px 10px 10px;font-size:14px;line-height:1.4;vertical-align:top;word-break:break-word;overflow-wrap:anywhere;word-wrap:break-word;border-bottom:1px solid #DEE2E6">${escapeHtml(value)}</td>
     </tr>`).join('');
 }
 
@@ -157,12 +155,12 @@ function transactionalEmail(content: EmailContent): string {
 <p hidden style="display:none;max-height:0;overflow:hidden;mso-hide:all">${escapeHtml(content.preheader)}</p>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F7F5F0"><tr><td align="center" style="padding:20px 12px">
 <!--[if mso]><table role="presentation" width="600"><tr><td><![endif]-->
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#fff;border:1px solid #DEE2E6;border-top:4px solid #1B1812">
-<tr><td style="padding:0 24px 24px">
-<img src="${escapeHtml(content.logoUrl)}" width="144" height="108" alt="Inka Athletics" style="display:block;border:0">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;max-width:600px;table-layout:fixed;background:#fff;border:1px solid #DEE2E6;border-top:4px solid #1B1812">
+<tr><td style="padding:20px 24px 24px;max-width:100%;overflow-wrap:anywhere;word-break:break-word">
+<p style="margin:0 0 16px;color:#1B1812;font-size:16px;line-height:24px;font-weight:bold">Inka Athletics</p>
 <h1 style="font-size:28px;line-height:1.2;margin:0 0 14px">${escapeHtml(content.title)}</h1>
 <p style="margin:0 0 20px;color:#495057">${escapeHtml(content.introduction)}</p>
-<table width="100%" cellspacing="0" cellpadding="0" aria-label="Resumen del pedido" style="border-collapse:collapse;background:#F7F5F0">${orderSummary(content.facts)}</table>
+<table width="100%" cellspacing="0" cellpadding="0" aria-label="Resumen del pedido" style="width:100%;max-width:100%;table-layout:fixed;border-collapse:collapse;background:#F7F5F0">${orderSummary(content.facts)}</table>
 <table role="presentation" cellspacing="0" cellpadding="0" style="margin:24px 0"><tr><td bgcolor="#F76707" style="border-radius:8px;mso-padding-alt:14px 22px">
 <a href="${escapeHtml(content.actionUrl)}" style="display:block;color:#1B1812;font-weight:bold;padding:14px 22px;text-decoration:none;line-height:22px">${escapeHtml(content.action)}</a>
 </td></tr></table>

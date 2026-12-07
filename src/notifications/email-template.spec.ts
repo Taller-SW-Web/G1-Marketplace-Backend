@@ -30,6 +30,26 @@ describe('plantilla comercial F-033', () => {
     expect(message.text).toContain(config.orderUrl);
   });
 
+  it('usa marca legible sin depender de una imagen remota y permite ajustar valores largos en móvil', () => {
+    const longProductName = 'PRODUCTO'.repeat(24);
+    const message = renderTransactionalEmail({
+      ...confirmation,
+      items: [{ name: longProductName, quantity: 1, lineTotalCents: 37980 }],
+    }, config);
+    const summaryStart = message.html.indexOf('aria-label="Resumen del pedido"');
+    const summary = message.html.slice(summaryStart);
+    const itemStart = summary.indexOf(`1 × ${longProductName}`);
+    const itemRow = summary.slice(summary.lastIndexOf('<tr>', itemStart), summary.indexOf('</tr>', itemStart) + 5);
+
+    expect(message.html).toContain('<p style="margin:0 0 16px;color:#1B1812;font-size:16px;line-height:24px;font-weight:bold">Inka Athletics</p>');
+    expect(message.html).not.toMatch(/<img\b/i);
+    expect(summary).toContain('table-layout:fixed');
+    expect(summary).toContain('overflow-wrap:anywhere');
+    expect(summary).toContain('word-break:break-word');
+    expect(summary).toContain(longProductName);
+    expect(itemRow.match(/width="50%"/g)).toHaveLength(2);
+  });
+
   it('rechaza una orden que aún no está pagada', () => {
     const created = { ...confirmation, state: 'CREADO' } as unknown as EmailSnapshot;
     expect(() => renderTransactionalEmail(created, config)).toThrow('EMAIL_ORDER_NOT_PAID');
