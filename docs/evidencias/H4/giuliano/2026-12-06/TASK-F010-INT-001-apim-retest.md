@@ -37,6 +37,13 @@ Sebastian dio conformidad al caso API fuera de rango page=2&pageSize=1 en el cor
 | 0 | ord-002 | fee95914-8ad1-4092-8459-95b4ef818905 |
 | 1 | ord-001 | c68aa00a-a09b-449a-a465-25342bcb0e05 |
 
-Esto aporta el retest positivo de páginas 0/1 que no pudo obtenerse en la tanda del 06/12 por EAI_AGAIN local. La respuesta no expone SHA de Backend ni correlation/trace de APIM. El caso fuera de rango previamente conformado permanece evidencia de un corte anterior; no se reejecutó como parte de esta tanda.
+Esto aporta el retest positivo de páginas 0/1 que no pudo obtenerse en la tanda del 06/12 por EAI_AGAIN local. La respuesta no expone SHA de Backend ni correlation/trace de APIM. Esta tanda de páginas no reejecutó el caso fuera de rango; una observación posterior por la misma ruta FE→BFF queda separada en la sección siguiente.
 
 **Pendiente:** correlación upstream APIM y gates/dependencias formales conservados en el resumen #328. La observación por proxy no demuestra por sí sola versión de proveedor ni un comportamiento negativo/timeout.
+
+
+### Retest API actual fuera de rango por proxy FE → BFF — 2026-12-07
+
+Al consultar /api/catalog/products?page=2&pageSize=1&sort=NAME_ASC desde la UI, la ruta del proxy FE→BFF respondió HTTP 200/REAL con data=[], page=2, total=2 y pages=2. Request ID devuelto: d90b9e0e-6107-4c52-b236-55cab6840f9c.
+
+Esta es la respuesta del endpoint vía proxy; no identifica SHA del Backend ni aporta correlation/traza de APIM. No se incluye aquí el click del botón de recuperación: esa interacción de UI se registra por separado en FE #36 y no se atribuye como resultado de #61. Se conserva la dependencia #49 y la revisión independiente.
