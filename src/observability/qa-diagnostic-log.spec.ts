@@ -32,6 +32,16 @@ describe('QA diagnostic logging', () => {
     expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'provider_call_finished', provider: 'G6', operation: 'price', outcome: 'http_success' }));
   });
 
+  it('hashes client-provided request and correlation IDs before logging', () => {
+    process.env.QA_DIAGNOSTIC_LOGS_ENABLED = 'true';
+    const incomingId = '4b89f2b0-94d5-4b7f-862e-3a7a89d04d20';
+    qaDiagnostic('provider_call_finished', { provider: 'G6', correlationId: incomingId, requestId: incomingId, outcome: 'http_success' });
+
+    const logLine = String(log.mock.calls[0][0]);
+    expect(logLine).toContain(diagnosticCorrelation(incomingId));
+    expect(logLine).not.toContain(incomingId);
+  });
+
   it('captures checkout validation rejections with request correlation and no request data', () => {
     process.env.QA_DIAGNOSTIC_LOGS_ENABLED = 'true';
     const fallback = { catch: jest.fn() } as never;
