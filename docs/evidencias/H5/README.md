@@ -21,6 +21,7 @@ Paquete canónico de exposición en `develop`, actualizado después del merge de
 - [BE #295 — contract tests de Ventas](295-contract-tests-ventas.md); este contrato no sustituye los de G6 requeridos por #293.
 - [Lighthouse móvil — corte H5](performance-2026-11-26.md).
 - [Resultado de seguridad y cobertura](informe-pruebas-h5.md#5-cobertura-y-métricas): SHA del merge, runs y artefactos SAST/DAST, cobertura BE/FE.
+- [F-015 — recomendaciones REAL de Nike Pitch](sebastian-malca/F015-recomendaciones-real-2026-12-03.md): lectura directa G6 HTTP 200; BFF desplegado y render Frontend aún no acreditados.
 - [F-024 — evaluación REAL de `ENTRENA5`](sebastian-malca/F024-promociones-real-2026-12-06.md): producción, BFF HTTP 200, descuento G6 de S/ 3,99, sin pedido ni reserva.
 
 ## Bloqueos registrados
