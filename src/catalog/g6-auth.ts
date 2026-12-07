@@ -1,10 +1,11 @@
 import { CatalogError } from './errors';
-import { createClientCredentialsTokenProvider, SERVICE_SCOPE } from './client-credentials-token';
+import { createClientCredentialsTokenProvider } from './client-credentials-token';
 import type { CatalogEnvironment, CatalogFetch } from './types';
+import { g7ApimSubscriptionHeaders, isG7TokenPath } from '../auth/g7-apim';
 
 /** Shared authentication policy for catalog reads and F011. No automatic mode changes. */
 export function createG6Auth(env: CatalogEnvironment, fetchImpl: CatalogFetch, timeoutMs: number,
-  requiredScopes: readonly string[] = [SERVICE_SCOPE]) {
+  requestedScopes?: readonly string[]) {
   const mode = env.PRODUCTOS_AUTH_MODE ?? 'service-token';
   const unavailable = (reason: string) => new CatalogError('CATALOG_UNAVAILABLE', 503, reason);
   if (!['service-token', 'demo-no-auth', 'public-read-only', 'client-credentials'].includes(mode) ||
@@ -19,10 +20,12 @@ export function createG6Auth(env: CatalogEnvironment, fetchImpl: CatalogFetch, t
     const localIssuer = env.NODE_ENV !== 'production' && tokenUrl.protocol === 'http:' &&
       ['localhost', '127.0.0.1'].includes(tokenUrl.hostname);
     if ((tokenUrl.protocol !== 'https:' && !localIssuer) || tokenUrl.username || tokenUrl.password ||
-        tokenUrl.pathname !== '/api/v1/auth/token' || tokenUrl.search || tokenUrl.hash ||
+        !isG7TokenPath(tokenUrl.pathname) || tokenUrl.search || tokenUrl.hash ||
         !env.PRODUCTOS_CLIENT_SECRET) throw unavailable('PROVIDER_NOT_APPROVED');
+    try { g7ApimSubscriptionHeaders(env.G7_APIM_SUBSCRIPTION_KEY); }
+    catch { throw unavailable('PROVIDER_NOT_APPROVED'); }
     serviceTokens = createClientCredentialsTokenProvider({ tokenUrl, clientSecret: env.PRODUCTOS_CLIENT_SECRET,
-      timeoutMs, fetchImpl, scopes: requiredScopes });
+      apimSubscriptionKey: env.G7_APIM_SUBSCRIPTION_KEY!, timeoutMs, fetchImpl, requestedScopes });
   }
   const staticToken = env.PRODUCTOS_SERVICE_TOKEN;
   return {

@@ -23,11 +23,13 @@ interface Product { name: string; slug: string; brand: string; hasVariants: bool
 
 @Injectable()
 export class RealWishlistCatalog extends WishlistCatalog {
+  private catalogAuth?: ReturnType<typeof createG6Auth>;
   private commerceAuth?: ReturnType<typeof createG6Auth>;
   constructor(private readonly config: ConfigService) { super(); }
 
   private environment(authMode: string): CatalogEnvironment {
-    const keys = ['NODE_ENV', 'PRODUCTOS_SERVICE_TOKEN', 'G7_TOKEN_URL', 'PRODUCTOS_CLIENT_SECRET'] as const;
+    const keys = ['NODE_ENV', 'PRODUCTOS_SERVICE_TOKEN', 'G7_TOKEN_URL', 'G7_APIM_SUBSCRIPTION_KEY',
+      'PRODUCTOS_CLIENT_SECRET'] as const;
     return Object.fromEntries([
       ['PRODUCTOS_AUTH_MODE', authMode],
       ...keys.map(key => [key, this.config.get<string>(key)]),
@@ -46,7 +48,7 @@ export class RealWishlistCatalog extends WishlistCatalog {
       if (base.username || base.password || base.search || base.hash || base.pathname !== '/'
         || (base.protocol !== 'https:' && !(this.config.get('NODE_ENV') !== 'production'
           && base.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(base.hostname)))
-        || !['service-token', 'public-read-only'].includes(catalogAuthMode)
+        || !['service-token', 'public-read-only', 'client-credentials'].includes(catalogAuthMode)
         || !['service-token', 'client-credentials'].includes(commerceAuthMode)
         || !Number.isInteger(timeout) || timeout < 100 || timeout > 5000) throw unavailable();
       const method = body === undefined ? 'GET' : 'POST';
@@ -72,6 +74,12 @@ export class RealWishlistCatalog extends WishlistCatalog {
         const token = this.config.get<string>('PRODUCTOS_SERVICE_TOKEN');
         if (!token || /\s/.test(token)) throw unavailable();
         headers.Authorization = `Bearer ${token}`;
+      } else if (catalogAuthMode === 'client-credentials') {
+        this.catalogAuth ??= createG6Auth(this.environment(catalogAuthMode),
+          (url, options) => fetch(url, options), timeout);
+        const authorization = await this.catalogAuth.getAuthorization();
+        if (!authorization) throw unavailable();
+        headers.Authorization = authorization;
       }
       const response = await fetch(new URL(`/api/v1${path}`, base), {
         method, redirect: 'error', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(timeout),

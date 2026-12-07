@@ -5,6 +5,7 @@ import { LIMITS, configure, renderMarkdown, run } from '../scripts/compra-real.m
 // MOCK sin red: dobles de G7 y del BFF con las formas de respuesta de develop (carts y checkout).
 const env = {
   BUY_MODE: 'real', BUY_REAL_AUTHORIZED: '1', BUY_SKU: 'SKU-AUR-01', BUY_UNIT_PRICE_CENTS: '12990', BUY_SHIPPING_CENTS: '1000',
+  G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
   BUY_EMAIL: 'cuenta-a@example.invalid', BUY_PASSWORD: 'Clave-Doble-A-1!', BUY_CONTACT_NAME: 'Contacto Sintetico',
   BUY_CONTACT_DOC_TYPE: 'DNI', BUY_CONTACT_DOC_NUMBER: '00000001', BUY_CONTACT_PHONE: '+51900000001',
   BUY_CONTACT_EMAIL: 'contacto@example.invalid',
@@ -96,12 +97,13 @@ const SECRETS = [ACCESS, REFRESH, CHALLENGE, OPERATION, ADDRESS, OTP, env.BUY_PA
 test('configure exige autorización, hosts aprobados, montos en céntimos y contacto válido', () => {
   const config = configure(env, []);
   assert.equal(config.bffBase, 'https://g1-marketplace-backend.onrender.com/api/v1');
-  assert.equal(config.g7Base, 'https://g7-auth-service.onrender.com/api/v1');
+  assert.equal(config.g7Base, 'https://g7-seguridad-apim.azure-api.net/seguridad/v1');
   assert.equal(configure(env, ['--hasta-preparacion']).untilPreparation, true);
   const { BUY_CONTACT_NAME: _omit, ...withoutContact } = env;
   assert.equal(configure(withoutContact, ['--hasta-preparacion']).contact, undefined);
   for (const [change, message, argv = []] of [
     [{ BUY_REAL_AUTHORIZED: '' }, /BUY_REAL_AUTHORIZED=1/],
+    [{ G7_APIM_SUBSCRIPTION_KEY: '' }, /G7_APIM_SUBSCRIPTION_KEY/],
     [{ BUY_BFF_URL: 'https://otro.example' }, /aprobados/],
     [{ BUY_G7_URL: 'https://g7-auth-service.onrender.com/api/v2' }, /aprobados/],
     [{ NODE_TLS_REJECT_UNAUTHORIZED: '0' }, /TLS/],

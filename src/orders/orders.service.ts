@@ -1,14 +1,16 @@
-import { Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   ListOrdersQuery,
   ORDERS_PROVIDER,
   OrdersHistoryResponse,
   OrdersProvider,
+  ReorderOrder,
 } from './orders.types';
 import { MOCK_CUSTOMER_IDS } from './fixtures/orders.fixture';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseShipmentStatusUpdatedEvent } from '../webhooks/ventas/shipment-event';
+import { G2TrackingProvider } from './providers/g2-tracking.provider';
 
 @Injectable()
 export class OrdersService {
@@ -16,6 +18,7 @@ export class OrdersService {
     private readonly config: ConfigService,
     @Inject(ORDERS_PROVIDER) private readonly provider: OrdersProvider,
     private readonly prisma: PrismaService,
+    @Optional() private readonly g2Tracking?: G2TrackingProvider,
   ) {}
 
   async listMyOrders(
@@ -61,11 +64,45 @@ export class OrdersService {
     return this.provider.getForCustomer(orderId, accessToken, customerId);
   }
 
+  async getOrderForReorder(customerId: string, orderId: string, accessToken: string): Promise<ReorderOrder> {
+    const source = this.config.get<string>('ORDERS_SOURCE', 'unconfigured');
+    const environment = this.config.get<string>('NODE_ENV', 'development');
+    if (source === 'real' && environment !== 'test') {
+      if (!this.provider.getForReorder) {
+        throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });
+      }
+      return this.provider.getForReorder(orderId, accessToken, customerId);
+    }
+    if (source !== 'mock' || environment === 'production') {
+      throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });
+    }
+    if (!(MOCK_CUSTOMER_IDS as readonly string[]).includes(customerId)) {
+      throw new ServiceUnavailableException({ error: { code: 'MOCK_CUSTOMER_NOT_CONFIGURED' } });
+    }
+    if (!this.provider.getForReorder) {
+      throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });
+    }
+    return this.provider.getForReorder(orderId, accessToken, customerId);
+  }
+
   async getMyOrderTracking(customerId: string, orderId: string, accessToken: string) {
     // G5 authorizes the buyer before the local inbox can be consulted.
     const summary = await this.getOrderForCustomer(customerId, orderId, accessToken);
     if (summary.orderId !== orderId) {
       throw new NotFoundException({ error: { code: 'ORDER_NOT_FOUND' } });
+    }
+
+    // Ownership remains verified by G5 before the independent dispatch read.
+    // G2 is explicitly selected; a failure never falls back to the local inbox.
+    const trackingSource = this.config.get<string>('ORDERS_TRACKING_SOURCE', 'g5-inbox');
+    if (trackingSource === 'g2') {
+      if (!this.g2Tracking) {
+        throw new ServiceUnavailableException({ error: { code: 'TRACKING_UNAVAILABLE' } });
+      }
+      return this.g2Tracking.getTracking(orderId);
+    }
+    if (trackingSource !== 'g5-inbox') {
+      throw new ServiceUnavailableException({ error: { code: 'TRACKING_UNAVAILABLE' } });
     }
 
     let state = summary.state;

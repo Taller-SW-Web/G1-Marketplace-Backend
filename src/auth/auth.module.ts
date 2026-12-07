@@ -9,11 +9,12 @@ import { SessionStore } from './session.store';
 import { SessionMiddleware } from './session.middleware';
 import { AccountController } from './account.controller';
 import { AccountService } from './account.service';
+import { AttemptLimiter } from './attempt-limiter';
 
 @Module({
   imports: [PrismaModule, CartModule, G7IntegrationModule],
   controllers: [AuthController, AccountController],
-  providers: [AuthService, G7SessionService, SessionStore, SessionMiddleware, AccountService],
+  providers: [AuthService, G7SessionService, SessionStore, SessionMiddleware, AccountService, AttemptLimiter],
 })
 export class AuthModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

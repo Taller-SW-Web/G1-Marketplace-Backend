@@ -11,7 +11,7 @@ function signedLikeToken(claims: Record<string, unknown>): string {
 describe('G7SalesTokenProvider - offline client_credentials contract', () => {
   let server: Server;
   let apiUrl: string;
-  let calls: Array<{ path?: string; contentType?: string; form?: URLSearchParams }>;
+  let calls: Array<{ path?: string; contentType?: string; apimKey?: string; form?: URLSearchParams }>;
   let tokenResponse: unknown;
   let holdResponse: ((response: import('node:http').ServerResponse) => void) | undefined;
 
@@ -27,6 +27,9 @@ describe('G7SalesTokenProvider - offline client_credentials contract', () => {
         calls.push({
           path: request.url,
           contentType: request.headers['content-type'],
+          apimKey: Array.isArray(request.headers['ocp-apim-subscription-key'])
+            ? request.headers['ocp-apim-subscription-key'][0]
+            : request.headers['ocp-apim-subscription-key'],
           form: new URLSearchParams(Buffer.concat(chunks).toString('utf8')),
         });
         if (holdResponse) {
@@ -57,6 +60,7 @@ describe('G7SalesTokenProvider - offline client_credentials contract', () => {
   function provider(overrides: Record<string, unknown> = {}) {
     const values: Record<string, unknown> = {
       G7_API_URL: apiUrl,
+      G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
       G7_SERVICE_CLIENT_ID: 'fixture-client',
       G7_SERVICE_CLIENT_SECRET: 'synthetic-only-client-secret-1234567890',
       G5_SALES_INTEGRATION_APPROVED: 'true',
@@ -79,6 +83,7 @@ describe('G7SalesTokenProvider - offline client_credentials contract', () => {
     expect(calls[0]).toMatchObject({
       path: '/api/v1/auth/token',
       contentType: expect.stringContaining('application/x-www-form-urlencoded'),
+      apimKey: 'synthetic-apim-key',
     });
     expect(Object.fromEntries(calls[0].form!)).toEqual({
       grant_type: 'client_credentials',
@@ -88,6 +93,29 @@ describe('G7SalesTokenProvider - offline client_credentials contract', () => {
     expect(calls[0].form?.has('scope')).toBe(false);
     expect(calls[0].form?.has('audience')).toBe(false);
     expect(calls[0].form?.has('aud')).toBe(false);
+  });
+
+  it('does not wait longer than the remaining order budget, without cancelling the shared token request', async () => {
+    holdResponse = (response) => {
+      setTimeout(() => {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify(tokenResponse));
+      }, 250);
+    };
+    const client = provider();
+    const startedAt = Date.now();
+    await expect(client.getAccessToken(60)).rejects.toMatchObject({ status: 504 });
+    expect(Date.now() - startedAt).toBeLessThan(200);
+    // la solicitud compartida a G7 terminó por su cuenta: el siguiente llamador la recibe del caché aunque tenga poco tiempo
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await expect(client.getAccessToken(10)).resolves.toBe(token());
+    expect(calls).toHaveLength(1);
+  });
+
+  it('rejects immediately when the order budget is already spent', async () => {
+    const client = provider();
+    await expect(client.getAccessToken(0)).rejects.toMatchObject({ status: 504 });
+    expect(calls).toHaveLength(0);
   });
 
   it('coalesces concurrent token requests', async () => {
@@ -130,5 +158,18 @@ describe('G7SalesTokenProvider - offline client_credentials contract', () => {
     await expect(provider({ G7_API_URL: 'https://g7.example/wrong' }).getAccessToken())
       .rejects.toMatchObject({ status: 503, code: 'SALES_AUTH_UNAVAILABLE' });
     expect(calls).toHaveLength(0);
+  });
+
+  it('uses the APIM security base and sends its subscription key on the token request', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(Response.json(tokenResponse));
+    try {
+      await expect(provider({ G7_API_URL: 'https://g7-seguridad-apim.azure-api.net/seguridad/v1' }).getAccessToken())
+        .resolves.toBe(token());
+      const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+      expect(String(url)).toBe('https://g7-seguridad-apim.azure-api.net/seguridad/v1/auth/token');
+      expect(new Headers(init.headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 });
