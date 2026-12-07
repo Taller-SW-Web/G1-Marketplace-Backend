@@ -179,7 +179,7 @@ jobs:
               const file = path.join(source, name);
               const spec = name.endsWith(".json") ? JSON.parse(fs.readFileSync(file, "utf8")) : yaml.load(fs.readFileSync(file, "utf8"));
               if (!spec || !spec.openapi || !spec.paths) continue;
-              spec.servers = [{ url: process.env.TARGET_URL.replace(/\/$/u, '') }];
+              spec.servers = [{ url: process.env.TARGET_URL }];
               fs.writeFileSync(path.join("zap-wrk/openapi", name), name.endsWith(".json") ? JSON.stringify(spec) : yaml.dump(spec));
             }
           '
