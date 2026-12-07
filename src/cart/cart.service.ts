@@ -832,12 +832,38 @@ export class CartService {
 
         // Precedencia máxima: OUT_OF_STOCK prima sobre COMMERCE_POLICY y STOCK_LIMIT.
         if (outOfStockSkus?.has(anonItem.sku)) {
+          const confirmedQuantity = existingItem?.quantity ?? 0;
           adjustments.push({
             sku: anonItem.sku,
             requestedQuantity,
-            confirmedQuantity: existingItem?.quantity ?? 0,
+            confirmedQuantity,
             reason: 'OUT_OF_STOCK',
           });
+
+          // Si el SKU ya existía en el carrito del titular (confirmedQuantity > 0) y G6 devuelve
+          // una cotización válida, persistimos el precio vigente y reportamos priceChanges[].
+          // Si era solo anónimo (confirmedQuantity === 0), queda fuera de la fusión y no entra en priceChanges[].
+          if (existingItem && confirmedQuantity > 0 && validQuote) {
+            const priceChange = detectMergePriceChange({
+              sku: anonItem.sku,
+              anonUnitPrice: anonItem.unitPriceSnapshot,
+              existingUnitPrice: existingItem.unitPriceSnapshot,
+              validQuote,
+            });
+            if (priceChange) {
+              priceChanges.push(priceChange);
+            }
+            await tx.cartItem.update({
+              where: { id: existingItem.id },
+              data: {
+                ...(!existingItem.productId && anonItem.productId ? { productId: anonItem.productId } : {}),
+                unitPriceSnapshot: new Prisma.Decimal(validQuote.amount),
+                priceVersion: String(validQuote.version),
+                quotedAt: new Date(),
+                updatedAt: new Date(),
+              },
+            });
+          }
           continue;
         }
 

@@ -1130,6 +1130,117 @@ describe('CartService - F-020: mergeAnonymousCart', () => {
       { sku: 'SKU-PRICE-AND-CAP', previousUnitPrice: 199.9, confirmedUnitPrice: 229, currency: 'PEN' },
     ]);
   });
+
+  it('O-007: emits priceChanges and updates snapshot when OUT_OF_STOCK SKU stays in user cart, but excludes anonymous-only OUT_OF_STOCK', async () => {
+    const anonCart = {
+      id: 'anon-cart-oos-price',
+      currency: 'PEN',
+      state: CartState.ACTIVE,
+      items: [
+        {
+          id: 'a-1',
+          sku: 'SKU-OOS-BOTH-PRICE',
+          productId: '32a4172c-81b2-b643-1d0f-ae66f627f2ef',
+          quantity: 3,
+          unitPriceSnapshot: new Prisma.Decimal(100),
+        },
+        {
+          id: 'a-2',
+          sku: 'SKU-OOS-BOTH-USER-STALE',
+          productId: null,
+          quantity: 1,
+          unitPriceSnapshot: new Prisma.Decimal(140),
+        },
+        {
+          id: 'a-3',
+          sku: 'SKU-OOS-BOTH-SAME-PRICE',
+          productId: null,
+          quantity: 1,
+          unitPriceSnapshot: new Prisma.Decimal(80),
+        },
+        {
+          id: 'a-4',
+          sku: 'SKU-OOS-ANON-ONLY',
+          productId: null,
+          quantity: 2,
+          unitPriceSnapshot: new Prisma.Decimal(50),
+        },
+      ],
+    };
+    const userCart = {
+      id: 'user-cart-oos-price',
+      customerId: 'cust-123',
+      currency: 'PEN',
+      version: 7,
+      state: CartState.ACTIVE,
+      items: [
+        {
+          id: 'u-1',
+          sku: 'SKU-OOS-BOTH-PRICE',
+          productId: null,
+          quantity: 2,
+          unitPriceSnapshot: new Prisma.Decimal(95),
+        },
+        {
+          id: 'u-2',
+          sku: 'SKU-OOS-BOTH-USER-STALE',
+          productId: null,
+          quantity: 4,
+          unitPriceSnapshot: new Prisma.Decimal(110),
+        },
+        {
+          id: 'u-3',
+          sku: 'SKU-OOS-BOTH-SAME-PRICE',
+          productId: null,
+          quantity: 2,
+          unitPriceSnapshot: new Prisma.Decimal(80),
+        },
+      ],
+    };
+
+    mockTx.cart.findFirst.mockResolvedValueOnce(anonCart);
+    mockTx.cart.findFirst.mockResolvedValueOnce(userCart);
+    mockTx.cartItem.update.mockResolvedValue({});
+    mockTx.cart.update.mockResolvedValueOnce({ id: 'user-cart-oos-price', version: 8 });
+    mockTx.cart.update.mockResolvedValueOnce({ id: 'anon-cart-oos-price', state: CartState.MERGED });
+
+    const result = await service.mergeAnonymousCart({
+      customerId: 'cust-123',
+      sessionHash: 'hash-oos-price',
+      outOfStockSkus: new Set([
+        'SKU-OOS-BOTH-PRICE',
+        'SKU-OOS-BOTH-USER-STALE',
+        'SKU-OOS-BOTH-SAME-PRICE',
+        'SKU-OOS-ANON-ONLY',
+      ]),
+      revalidatedQuotes: new Map([
+        ['SKU-OOS-BOTH-PRICE', { amount: 125.5, currency: 'PEN', version: 9 }],
+        ['SKU-OOS-BOTH-USER-STALE', { amount: 140, currency: 'PEN', version: 6 }],
+        ['SKU-OOS-BOTH-SAME-PRICE', { amount: 80, currency: 'PEN', version: 4 }],
+        ['SKU-OOS-ANON-ONLY', { amount: 75, currency: 'PEN', version: 5 }],
+      ]),
+    });
+
+    expect(result.adjustments).toEqual([
+      { sku: 'SKU-OOS-BOTH-PRICE', requestedQuantity: 5, confirmedQuantity: 2, reason: 'OUT_OF_STOCK' },
+      { sku: 'SKU-OOS-BOTH-USER-STALE', requestedQuantity: 5, confirmedQuantity: 4, reason: 'OUT_OF_STOCK' },
+      { sku: 'SKU-OOS-BOTH-SAME-PRICE', requestedQuantity: 3, confirmedQuantity: 2, reason: 'OUT_OF_STOCK' },
+      { sku: 'SKU-OOS-ANON-ONLY', requestedQuantity: 2, confirmedQuantity: 0, reason: 'OUT_OF_STOCK' },
+    ]);
+    // Preserved lines (confirmedQuantity > 0) emit priceChanges when price differs; excluded anonymous-only (0) does not.
+    expect(result.priceChanges).toEqual([
+      { sku: 'SKU-OOS-BOTH-PRICE', previousUnitPrice: 100, confirmedUnitPrice: 125.5, currency: 'PEN' },
+      { sku: 'SKU-OOS-BOTH-USER-STALE', previousUnitPrice: 110, confirmedUnitPrice: 140, currency: 'PEN' },
+    ]);
+    expect(mockTx.cartItem.create).not.toHaveBeenCalled();
+    expect(mockTx.cartItem.update).toHaveBeenCalledTimes(3);
+    const firstUpdate = mockTx.cartItem.update.mock.calls[0][0];
+    expect(firstUpdate.where).toEqual({ id: 'u-1' });
+    expect(firstUpdate.data.quantity).toBeUndefined();
+    expect(firstUpdate.data.productId).toBe('32a4172c-81b2-b643-1d0f-ae66f627f2ef');
+    expect(Number(firstUpdate.data.unitPriceSnapshot)).toBe(125.5);
+    expect(firstUpdate.data.priceVersion).toBe('9');
+  });
 });
 
 describe('CartService - F-021: moveItemToWishlist', () => {
