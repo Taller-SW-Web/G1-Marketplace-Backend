@@ -20,6 +20,7 @@ import { load as loadYaml } from 'js-yaml';
 import request from 'supertest';
 import { ProductCommerceModule } from '../src/catalog/product-commerce.module';
 import { ProductDetailModule } from '../src/catalog/product-detail.module';
+import { projectProductVariants } from '../src/catalog/product-variants.real';
 import { NotFoundFilter } from '../src/http/not-found.filter';
 import { requestIdMiddleware } from '../src/http/request-id.middleware';
 
@@ -360,6 +361,26 @@ describe('Ejemplos declarados en los contratos OpenAPI', () => {
 
     expect(failures).toEqual([]);
     expect(validated).toBeGreaterThan(0);
+  });
+});
+
+describe('Contrato de variantes para un producto simple', () => {
+  it.each([
+    ['contrato fuente', join(CONTRACTS_DIR, PRODUCT_DETAIL_CONTRACT), '/api/v1'],
+    ['OpenAPI de APIM', resolve(__dirname, '../docs/apim/marketplace-bff-v1.openapi.yaml'), ''],
+  ])('valida la respuesta proyectada contra %s', (label, file, prefix) => {
+    const contract = loadYaml(readFileSync(file, 'utf8')) as JsonObject;
+    const schema = responseSchema(contract, `${prefix}/catalog/products/{slug}/variants`, 'get', 200);
+    const slug = 'producto-simple';
+    const product = { product_id: 'PRD-SIMPLE', slug, tiene_variantes: false, variants: [] };
+    const response = projectProductVariants({ ...product, sku_base: 'SIMPLE-SKU' }, slug, new Set());
+
+    expect(response.data.baseSku).toBe('SIMPLE-SKU');
+    validateValue(contract, schema, response, label);
+    validateValue(contract, schema, projectProductVariants(product, slug, new Set()), label);
+    expect(() => validateValue(contract, schema, {
+      data: { ...response.data, hasVariants: true },
+    }, label)).toThrow('no cumple el schema');
   });
 });
 

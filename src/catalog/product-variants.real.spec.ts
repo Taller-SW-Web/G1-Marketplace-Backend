@@ -35,9 +35,9 @@ describe('G6 commercial detail -> F013', () => {
     expect(response.data.variants[1].image).toBeNull();
     expect(JSON.stringify(response)).not.toMatch(/"(?:price|stock|availability)"/);
   });
-  it('retains the existing no-variants contract for a simple product', () => {
+  it('exposes the verified base SKU of a simple product', () => {
     expect(projectProductVariants({ ...product(), tiene_variantes: false, sku_base: 'SIMPLE-SKU', variants: [] }, 'polo-real', hosts))
-      .toEqual({ data: { productId: 'g6-product', hasVariants: false, attributes: [], variants: [] } });
+      .toEqual({ data: { productId: 'g6-product', hasVariants: false, attributes: [], variants: [], baseSku: 'SIMPLE-SKU' } });
   });
   it('filters an explicitly inactive variant before validating its fields', () => {
     const source: any = product(); source.variants.push({ status: 'INACTIVA' });
