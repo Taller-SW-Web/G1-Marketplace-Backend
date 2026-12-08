@@ -38,7 +38,16 @@ El [registro previo del 27/11](../2026-11-27/TASK-F006-INT-001-verificacion.md) 
 
 - `node --check scripts/catalog-h4/check-f006-featured-real.mjs`: PASS.
 - `git diff --cached --check`: PASS.
-- Este commit agrega documentación; no modifica código ni configuración de servicios. Los checks del SHA se informan por separado.
+- El commit original de esta evidencia agregó documentación; no modificó código ni configuración de servicios. Los checks de ese SHA se informan por separado.
+
+## Corrección segura del checker · 08/12/2026
+
+El default de `scripts/catalog-h4/check-f006-featured-real.mjs` apunta a Render staging (`https://g1-marketplace-backend-staging.onrender.com`); `localhost`, `127.0.0.1` y `::1` siguen permitidos para pruebas.
+
+- `node --check scripts/catalog-h4/check-f006-featured-real.mjs`: PASS.
+- `npm run test:unit -- --runTestsByPath src/catalog/issue45.spec.ts`: **4/4 PASS**. Jest no pudo cargar el binding nativo de SWC del `node_modules` compartido; el retest usó un transform temporal de TypeScript en `/tmp`. El sandbox bloqueó el socket local, así que la ejecución se autorizó para loopback y el upstream sintético escuchó solo en `127.0.0.1`; no hubo llamadas externas.
+- `git diff --check`: PASS.
+- El checker no se ejecutó contra ningún host. No se hicieron cambios de variables ni despliegues.
 
 ## Retest independiente de Vercel Preview · 08/12/2026
 

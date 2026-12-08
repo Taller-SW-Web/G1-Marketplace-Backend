@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const DEFAULT_BASE_URL = 'https://g1-marketplace-backend.onrender.com';
+const DEFAULT_BASE_URL = 'https://g1-marketplace-backend-staging.onrender.com';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BODY_BYTES = 262144;
 const BLOCKING_HTTP_STATUS = new Set([401, 403, 404, 408, 425, 429, 500, 502, 503, 504]);

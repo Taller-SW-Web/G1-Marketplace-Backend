@@ -1,8 +1,8 @@
 # BE #45 · Verificación del destacado editorial
 
-Fecha de ejecución: 2026-11-27 UTC  
-BFF comunicado para el corte APIM: `bcac2f6b279954c43bfa067a773c6629c6bbc502`  
-Producto esperado: `g6-qa-marketplace-ord-001` (`93f7f500-077d-432e-be98-31cb9ee0d66d`)
+- Fecha de ejecución: 2026-11-27 UTC
+- BFF comunicado para el corte APIM: `bcac2f6b279954c43bfa067a773c6629c6bbc502`
+- Producto esperado: `g6-qa-marketplace-ord-001` (`93f7f500-077d-432e-be98-31cb9ee0d66d`)
 
 ## Verificador de Home
 
