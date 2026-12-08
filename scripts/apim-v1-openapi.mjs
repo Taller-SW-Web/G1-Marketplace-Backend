@@ -805,14 +805,14 @@ export function buildOpenApiArtifact() {
     kind === 'contract' && sourcePath.startsWith('/api/v1/'));
   const aliasOperations = operationSources.filter(({ kind }) => kind === 'alias');
   const generatedOperationalOperations = operationSources.filter(({ kind }) => kind === 'operational');
-  if (contractedOperations.length !== 42) {
-    throw new Error(`Se esperaban 42 operaciones de negocio bajo /api/v1 y se encontraron ${contractedOperations.length}`);
+  if (contractedOperations.length !== 43) {
+    throw new Error(`Se esperaban 43 operaciones de negocio bajo /api/v1 y se encontraron ${contractedOperations.length}`);
   }
   if (aliasOperations.length !== 18) {
     throw new Error(`Se esperaban 18 operaciones alias del carrito y se encontraron ${aliasOperations.length}`);
   }
-  if (operationSources.length !== 68 || generatedOperationalOperations.length !== 7) {
-    throw new Error(`Se esperaban 68 operaciones totales (42 negocio, 18 aliases, 8 operativas); se encontraron ${operationSources.length}`);
+  if (operationSources.length !== 69 || generatedOperationalOperations.length !== 7) {
+    throw new Error(`Se esperaban 69 operaciones totales (43 negocio, 18 aliases, 8 operativas); se encontraron ${operationSources.length}`);
   }
   const contractedOperationKeys = new Set(contractedOperations.map(({ method, sourcePath }) => `${method} ${sourcePath}`));
   for (const { sourceOperation } of CONTRACTED_CART_ROUTES) {
@@ -865,7 +865,7 @@ export function buildOpenApiArtifact() {
     '  title: "Marketplace BFF - complete APIM route contract"',
     '  version: "2.0.0"',
     '  description: >-',
-    '    Complete inventory of 68 backend method/path combinations: 42 business operations,',
+    '    Complete inventory of 69 backend method/path combinations: 43 business operations,',
     '    18 deprecated cart aliases, and 8 operational routes. Paths are relative to the',
     '    configured APIM API URL suffix v1; x-backend-path documents exceptional routing.',
     '    Import into the existing API only with the companion routing policy candidate.',
