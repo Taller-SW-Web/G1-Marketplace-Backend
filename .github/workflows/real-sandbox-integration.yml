@@ -11,6 +11,7 @@ on:
         options:
           - all
           - g7-jwks
+          - g2-g6
       timeout_ms:
         description: Timeout por petición en ms
         required: false
@@ -22,6 +23,7 @@ permissions:
 
 jobs:
   real-sandbox-integration:
+    if: inputs.scope != 'g2-g6'
     name: Integración REAL Sandboxes (G6, G7, G5, G2)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -62,4 +64,31 @@ jobs:
         with:
           name: real-sandbox-report-${{ github.run_id }}
           path: artifacts/
+          retention-days: 14
+
+  shipping-and-promotions:
+    if: inputs.scope == 'g2-g6' && github.ref == 'refs/heads/develop'
+    name: Cotización G2 y promociones G6 (BE #298)
+    environment: qa
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Ejecutar pruebas unitarias del runner G2/G6
+        run: node --test scripts/verify-g2-g6-sandboxes.test.mjs
+      - name: Verificar integración con G2 y G6
+        env:
+          G7_CLIENT_ID: ${{ secrets.G7_CLIENT_ID }}
+          G7_CLIENT_SECRET: ${{ secrets.G7_CLIENT_SECRET }}
+          G7_TOKEN_URL: ${{ secrets.G7_TOKEN_URL }}
+        run: node scripts/verify-g2-g6-sandboxes.mjs
+      - name: Publicar evidencia sanitizada
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g2-g6-sandbox-report-${{ github.run_id }}
+          path: artifacts/g2-g6-sandbox-report.json
           retention-days: 14
