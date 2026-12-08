@@ -374,7 +374,7 @@ paths:
             Cache-Control: { $ref: '#/components/headers/NoStore' }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/OrderSummary' }
+              schema: { $ref: '#/components/schemas/OrderDetail' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/OrdersForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -786,6 +786,39 @@ components:
             amount: { type: number, minimum: 0 }
             currency: { type: string, pattern: '^[A-Z]{3}$' }
         createdAt: { type: string, format: date-time }
+    OrderDetail:
+      allOf:
+        - $ref: '#/components/schemas/OrderSummary'
+        - type: object
+          properties:
+            payment:
+              type: object
+              description: Historical amounts in the currency of total.
+              additionalProperties: false
+              properties:
+                subtotal: { type: number, minimum: 0 }
+                discount: { type: number, minimum: 0 }
+                shipping: { type: number, minimum: 0 }
+            delivery:
+              type: object
+              description: Shipping address recorded for the order, returned only to the authorized buyer.
+              additionalProperties: false
+              properties:
+                address: { type: string, maxLength: 300 }
+                district: { type: string, maxLength: 100 }
+                province: { type: string, maxLength: 100 }
+                department: { type: string, maxLength: 100 }
+            history:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [state, at]
+                properties:
+                  state:
+                    type: string
+                    enum: [CREADO, PAGADO, EN_PREPARACION, DESPACHADO, ENTREGADO, ANULADO]
+                  at: { type: string, format: date-time }
     OrdersHistory:
       type: object
       required: [data, page]
