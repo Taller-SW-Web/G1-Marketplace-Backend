@@ -171,6 +171,9 @@ export class G5OrdersProvider implements OrdersProvider {
         }
         return {
           sku: line.sku,
+          ...(typeof line.precioUnitario === 'number' && Number.isFinite(line.precioUnitario) &&
+            line.precioUnitario >= 0 && /^[A-Z]{3}$/.test(summary.total.currency)
+            ? { purchaseUnitPrice: { amount: line.precioUnitario, currency: summary.total.currency } } : {}),
           ...(typeof line.descripcion === 'string' ? { description: line.descripcion.slice(0, 200) } : {}),
           quantity: Number(line.cantidad),
         };
