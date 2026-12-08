@@ -136,7 +136,12 @@ export class OrdersController {
   ) {
     response.setHeader('Cache-Control', 'no-store');
     const { customerId, token } = this.buyerSession(request);
-    return this.reorders.preview(customerId, orderId, token, this.lineProducts);
+    try {
+      return await this.reorders.preview(customerId, orderId, token, this.lineProducts);
+    } catch (error) {
+      this.setRetryAfter(response, error);
+      throw error;
+    }
   }
 
   @Post(':orderId/reorder')

@@ -75,6 +75,22 @@ describe('ReorderService', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('sums repeated SKU quantities and checks their availability once', async () => {
+    orders.getOrderForReorder.mockResolvedValueOnce({
+      orderId, state: 'PAGADO', lines: [
+        { sku: 'SKU-A', quantity: 3, description: 'Polo' },
+        { sku: 'SKU-B', quantity: 1 },
+        { sku: 'SKU-A', quantity: 2 },
+      ],
+    });
+    const { data } = await service.preview(customerId, orderId, 'fixture-token');
+    expect(data).toEqual([
+      expect.objectContaining({ sku: 'SKU-A', quantity: 5, description: 'Polo' }),
+      expect.objectContaining({ sku: 'SKU-B', quantity: 1 }),
+    ]);
+    expect(commerce.checkSku).toHaveBeenCalledTimes(2);
+  });
+
   it('adds only the selected SKU and safely replays the same selection', async () => {
     const selection = [{ sku: 'SKU-A', quantity: 3, unitPrice: { amount: 25, currency: 'PEN' } }];
     const first = await service.reorder(customerId, orderId, key, 'fixture-token', selection);

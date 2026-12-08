@@ -165,7 +165,17 @@ export class ReorderService {
     }
     this.assertEnabled();
     const order = await this.readEligibleOrder(customerId, orderId, token);
-    const lines = [...new Map(order.lines.map(line => [line.sku, line])).values()];
+    const bySku = new Map<string, { sku: string; quantity: number; description?: string }>();
+    for (const { sku, quantity, description } of order.lines) {
+      const previous = bySku.get(sku);
+      const total = (previous?.quantity ?? 0) + quantity;
+      if (!Number.isSafeInteger(total)) {
+        throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });
+      }
+      const label = previous?.description ?? description;
+      bySku.set(sku, { sku, quantity: total, ...(label === undefined ? {} : { description: label }) });
+    }
+    const lines = [...bySku.values()];
     const cart = await this.cart.getCurrentCart({ customerId });
     const quantities = new Map(cart.items.map(line => [line.sku, line.quantity]));
     const display = products ? await products.enrich(customerId, orderId, lines, true) : lines;
