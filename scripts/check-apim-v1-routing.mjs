@@ -75,9 +75,9 @@ for (const [path, pathItem] of Object.entries(openapi.paths ?? {})) {
   }
 }
 
-assert.equal(allOperations.length, 68);
-assert.equal(new Set(allOperations).size, 68);
-assert.equal(Object.keys(openapi.paths).length, 63);
+assert.equal(allOperations.length, 69);
+assert.equal(new Set(allOperations).size, 69);
+assert.equal(Object.keys(openapi.paths).length, 64);
 for (const [path, query, expected] of [
   ['/catalog/products', '?page=0&pageSize=10', '/api/v1/catalog/products?page=0&pageSize=10'],
   ['/cart/current/items/{sku}', '?quantity=2', '/api/cart/current/items/{sku}?quantity=2'],
@@ -91,6 +91,13 @@ const policyBearerOperations = [...policy.matchAll(
 )].map(([, method, path]) => `${method} ${path}`).sort();
 assert.deepEqual(policyBearerOperations, expectedBearerOperations.sort(),
   'validate-jwt must match only operations whose every security alternative requires Bearer');
+const orderLinesPath = '/orders/{orderId}/lines';
+const orderLines = openapi.paths[orderLinesPath]?.get;
+assert.equal(orderLines?.operationId, 'getMyOrderLines', 'F-028 must be registered as a GET under the v1 API');
+assert.equal(policyBackendPath(orderLinesPath.replace('{orderId}', 'PED-2026-00109')),
+  '/api/v1/orders/PED-2026-00109/lines', 'The rewrite must preserve the order ID');
+assert.ok(policyBearerOperations.includes(`GET ${orderLinesPath}`), 'Order lines must require Bearer at APIM');
+assert.match(policy, /<validate-jwt header-name="Authorization" failed-validation-httpcode="401"/u);
 assert.match(policy, /<openid-config url="https:\/\/g7-auth-service\.onrender\.com\/api\/v1\/auth\/\.well-known\/openid-configuration" \/>/u);
 assert.match(policy, /<issuer>https:\/\/g7-auth-service\.onrender\.com\/api\/v1\/auth<\/issuer>/u);
 assert.match(policy, /<required-claims>\s*<claim name="tipo">\s*<value>acceso<\/value>\s*<\/claim>\s*<\/required-claims>/u,
@@ -128,7 +135,7 @@ assert.match(policy, /<cache-lookup[^>]*caching-type="external"/u);
 assert.match(policy, /<cache-store duration="60" \/>/u);
 assert.match(cacheCondition, /OriginalUrl\.Path\.ToLower\(\) == "\/v1\/health"/u);
 assert.match(cacheCondition, /OriginalUrl\.Path\.ToLower\(\) == "\/v1\/docs\/specs"/u);
-assert.doesNotMatch(cacheCondition, /catalog|metrics|cart|wishlist/iu,
+assert.doesNotMatch(cacheCondition, /catalog|metrics|cart|wishlist|orders/iu,
   'External caching stays limited to health and docs/specs');
 
 console.log(`APIM routing candidate checks passed: ${allOperations.length} operations, ${Object.keys(openapi.paths).length} paths.`);
