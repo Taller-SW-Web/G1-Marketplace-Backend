@@ -5,6 +5,7 @@ import {
   HttpException,
   UnauthorizedException,
   NotFoundException,
+  Optional,
   Body,
   Get,
   HttpCode,
@@ -20,6 +21,7 @@ import { ConfigService } from '@nestjs/config';
 import { parseOrdersQuery } from './dto/orders-query.dto';
 import { OrdersService } from './orders.service';
 import { ReorderService } from './reorder.service';
+import { OrderLineProductsService } from './order-line-products.service';
 import { AuthGuard } from '../security/auth.guard';
 import { AuthenticatedRequest } from '../security/auth.types';
 
@@ -38,6 +40,7 @@ export class OrdersController {
     private readonly orders: OrdersService,
     private readonly config: ConfigService,
     private readonly reorders: ReorderService,
+    @Optional() private readonly lineProducts?: OrderLineProductsService,
   ) {}
 
   @Get('me')
@@ -91,7 +94,10 @@ export class OrdersController {
     try {
       const order = await this.orders.getOrderForReorder(customerId, orderId, token);
       if (order.orderId !== orderId) throw new NotFoundException();
-      return { data: order.lines };
+      const data = this.lineProducts
+        ? await this.lineProducts.enrich(customerId, orderId, order.lines)
+        : order.lines;
+      return { data };
     } catch (error) {
       this.setRetryAfter(response, error);
       if (error instanceof ForbiddenException || error instanceof NotFoundException) {
