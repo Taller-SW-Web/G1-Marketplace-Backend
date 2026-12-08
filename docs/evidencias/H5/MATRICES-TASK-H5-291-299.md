@@ -238,4 +238,12 @@ Producción: Frontend `4ebc1ae` → APIM `/v1` → Backend `d89622c`. Complement
 
 La inspección de Leo confirmó que checkout y pedidos heredan el timeout predeterminado de `forward-request` en APIM rev4. La inspección acredita la configuración de APIM; el timeout E2E requiere ejecutar la prueba controlada de #102.
 
+### Complemento del 08/12 UTC (07/12 Lima) · #316 reacciones asíncronas REAL
+
+Ventana coordinada con G7 sobre `g1-marketplace-backend` en producción (`dff3886`, incluye [PR #534](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/534) y [PR #536](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/536), único consumidor activo en CloudAMQP). Ver detalle sanitizado en [evidencia REAL de #316](diego/TASK-H5-ASYNC-004-REACCIONES-REAL.md).
+
+| Issue / caso | Estado al 08/12 UTC | Evidencia observada / límite |
+|---|---|---|
+| [BE #316](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/316) (`usuario.roles_cambiados`, `usuario.bloqueado`, `usuario.desbloqueado`, `usuario.desactivado`, `usuario.reactivado`) | **REAL (en ventana coordinada)** | Tras confirmar conexión con `usuario.creado` (`71cec279-9f41-4cf2-adc2-a19bd786aec0`), G7 emitió sobre **Cuenta C** `286a283c-5d46-4e21-b657-00dacae18afc` (`roles_cambiados` → `ROLE_CHANGED`, `1/1/1 → 0/0/0`), `c634d148-0c26-4ba7-bcb6-73124953b7a5` (`bloqueado` → `BLOCKED`, `1/1/1 → 0/0/0`), `05d9e024-f63d-434f-9ac2-fd71d8460774` (`desbloqueado` → `ACTIVE`), `0fe821ef-93fa-483b-badf-148302ffb4fa` (`desactivado` → `DEACTIVATED`, `1/1/1 → 0/0/0`) y `4a0b17f3-e4d2-4c19-bcdb-11dbb07f405b` (`reactivado` → `ACTIVE`). **Cuenta B** (control) permaneció intacta en todos los pasos (`0` filas en `security_user_states`). Límite: ventana temporal con G7 apuntando al broker aislado de G1 (revertida al cierre); preservación de `checkout_operations` y carrera concurrente `stale` cubiertas en PostgreSQL 16 desechable (`PR #534`). |
+
 Las filas de `#291` y `#299` anteriores no acreditan cierre automático de estas funcionalidades: los casos no ejecutados permanecen marcados como `LOCAL`, `PIN`, `GAP` o `BLOCKED` hasta registrar sus corridas finales y revisión independiente en GitHub.
