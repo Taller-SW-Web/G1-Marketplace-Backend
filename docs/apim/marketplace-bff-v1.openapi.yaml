@@ -4420,11 +4420,13 @@ components:
                 shipping: { type: number, minimum: 0 }
             delivery:
               type: object
-              description: Delivery area recorded for the order, limited to district and province.
+              description: Shipping address recorded for the order, returned only to the authorized buyer.
               additionalProperties: false
               properties:
+                address: { type: string, maxLength: 300 }
                 district: { type: string, maxLength: 100 }
                 province: { type: string, maxLength: 100 }
+                department: { type: string, maxLength: 100 }
             history:
               type: array
               items:

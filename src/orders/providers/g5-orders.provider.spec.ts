@@ -170,8 +170,10 @@ describe('G5OrdersProvider', () => {
         { state: 'DESPACHADO', at: '2026-11-25T11:00:00.000Z' },
       ],
     });
-    expect(order.delivery).toEqual({ district: 'Chorrillos', province: 'Lima' });
-    expect(JSON.stringify(order)).not.toMatch(/Avenida de prueba|private/);
+    expect(order.delivery).toEqual({
+      address: 'Avenida de prueba 123', district: 'Chorrillos', province: 'Lima', department: 'Lima',
+    });
+    expect(JSON.stringify(order)).not.toContain('private');
   });
 
   it('waits for Retry-After before retrying a rate-limited customer read', async () => {
