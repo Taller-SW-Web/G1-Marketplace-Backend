@@ -75,9 +75,9 @@ for (const [path, pathItem] of Object.entries(openapi.paths ?? {})) {
   }
 }
 
-assert.equal(allOperations.length, 69);
-assert.equal(new Set(allOperations).size, 69);
-assert.equal(Object.keys(openapi.paths).length, 64);
+assert.equal(allOperations.length, 70);
+assert.equal(new Set(allOperations).size, 70);
+assert.equal(Object.keys(openapi.paths).length, 65);
 for (const [path, query, expected] of [
   ['/catalog/products', '?page=0&pageSize=10', '/api/v1/catalog/products?page=0&pageSize=10'],
   ['/cart/current/items/{sku}', '?quantity=2', '/api/cart/current/items/{sku}?quantity=2'],
@@ -111,6 +111,19 @@ assert.ok(!policyBearerOperations.includes(`GET ${orderLinesPath}`),
 assert.doesNotMatch(policy, /<set-header\b[^>]*name="Cookie"/iu,
   'APIM must forward the original session cookie');
 assert.ok(orderLines.responses['401'], 'The backend must advertise unauthenticated responses');
+const previewPath = '/orders/{orderId}/reorder-preview';
+assert.equal(openapi.paths[previewPath]?.get?.operationId, 'previewReorder');
+assert.equal(policyBackendPath(previewPath.replace('{orderId}', 'PED-2026-00109')),
+  '/api/v1/orders/PED-2026-00109/reorder-preview');
+for (const [method, path] of [['get', previewPath], ['post', '/orders/{orderId}/reorder']]) {
+  const operation = openapi.paths[path]?.[method];
+  assert.ok(operation?.security?.every(entry => Object.keys(entry).length === 1));
+  const schemes = operation.security.map(entry => openapi.components.securitySchemes[Object.keys(entry)[0]]);
+  const cookieNames = schemes.filter(scheme => scheme?.type === 'apiKey' && scheme.in === 'cookie')
+    .map(scheme => scheme.name).sort();
+  assert.deepEqual(cookieNames, ['__Host-g1_session', 'g1_session']);
+  assert.ok(!policyBearerOperations.includes(`${method.toUpperCase()} ${path}`));
+}
 assert.match(policy, /<validate-jwt header-name="Authorization" failed-validation-httpcode="401"/u);
 assert.match(policy, /<openid-config url="https:\/\/g7-auth-service\.onrender\.com\/api\/v1\/auth\/\.well-known\/openid-configuration" \/>/u);
 assert.match(policy, /<issuer>https:\/\/g7-auth-service\.onrender\.com\/api\/v1\/auth<\/issuer>/u);

@@ -21,6 +21,7 @@ export interface OrderLineView extends HistoricalOrderLine {
     productId: string;
     slug: string;
     name: string;
+    variantLabel?: string;
     image?: { url: string; alt: string };
   };
 }

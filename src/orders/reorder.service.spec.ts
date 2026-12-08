@@ -28,10 +28,12 @@ describe('ReorderService', () => {
   };
   let commerce: { checkSku: jest.Mock };
   let service: ReorderService;
+  let saveReceipt: jest.Mock;
 
   beforeEach(() => {
+    saveReceipt = jest.fn();
     const tx = {
-      cartReorderOperation: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
+      cartReorderOperation: { findUnique: jest.fn().mockResolvedValue(null), create: saveReceipt },
       cart: { findUnique: jest.fn().mockResolvedValue({ id: 'cart-1', version: 2 }) },
     };
     config = { get: jest.fn((name: string, fallback?: unknown) => ({
@@ -61,6 +63,37 @@ describe('ReorderService', () => {
       ? { status: 'AVAILABLE', maxAdditionalQuantity: 3, quote: { amount: 25, currency: 'PEN', version: 7 } }
       : { status: 'OUT_OF_STOCK' }) };
     service = new ReorderService(prisma as never, orders as never, cart as never, config as never, commerce as never);
+  });
+
+  it('previews availability without writing, and leaves room to request more than the checked unit', async () => {
+    const { data } = await service.preview(customerId, orderId, 'fixture-token');
+    expect(data).toEqual([
+      expect.objectContaining({ sku: 'SKU-A', status: 'AVAILABLE', maxQuantity: 98, unitPrice: { amount: 25, currency: 'PEN' } }),
+      expect.objectContaining({ sku: 'SKU-B', status: 'OUT_OF_STOCK' }),
+    ]);
+    expect(commerce.checkSku).toHaveBeenCalledWith({ sku: 'SKU-A', requestedQuantity: 1, currentQuantity: 1 });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('adds only the selected SKU and safely replays the same selection', async () => {
+    const selection = [{ sku: 'SKU-A', quantity: 3, unitPrice: { amount: 25, currency: 'PEN' } }];
+    const first = await service.reorder(customerId, orderId, key, 'fixture-token', selection);
+    expect(first.data.added).toEqual([{ sku: 'SKU-A', quantity: 3 }]);
+    expect(commerce.checkSku).toHaveBeenCalledTimes(1);
+    prisma.cartReorderOperation.findUnique.mockResolvedValue(saveReceipt.mock.calls[0][0].data);
+    await expect(service.reorder(customerId, orderId, key, 'fixture-token', selection)).resolves.toEqual(first);
+    await expect(service.reorder(customerId, orderId, key, 'fixture-token', [{ ...selection[0], quantity: 1 }]))
+      .rejects.toMatchObject({ response: { error: { code: 'REORDER_SELECTION_CONFLICT' } } });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not write if the selected SKU belongs to a different order or the price changed', async () => {
+    const unitPrice = { amount: 20, currency: 'PEN' };
+    await expect(service.reorder(customerId, orderId, key, 'fixture-token', [{ sku: 'OTHER', quantity: 1, unitPrice }]))
+      .rejects.toMatchObject({ response: { error: { code: 'INVALID_REORDER_SELECTION' } } });
+    await expect(service.reorder(customerId, orderId, key, 'fixture-token', [{ sku: 'SKU-A', quantity: 1, unitPrice }]))
+      .rejects.toMatchObject({ response: { error: { code: 'REORDER_PRICE_CHANGED' } } });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('authorizes the source order first and adds only available quantities at a current quote', async () => {

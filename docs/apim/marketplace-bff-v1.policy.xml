@@ -80,7 +80,6 @@
         (context.Operation.Method == "GET" &amp;&amp; context.Operation.UrlTemplate == "/orders/me") ||
         (context.Operation.Method == "GET" &amp;&amp; context.Operation.UrlTemplate == "/orders/{orderId}") ||
         (context.Operation.Method == "GET" &amp;&amp; context.Operation.UrlTemplate == "/orders/{orderId}/tracking") ||
-        (context.Operation.Method == "POST" &amp;&amp; context.Operation.UrlTemplate == "/orders/{orderId}/reorder") ||
         (context.Operation.Method == "POST" &amp;&amp; context.Operation.UrlTemplate == "/orders/{orderId}/csat") ||
         (context.Operation.Method == "POST" &amp;&amp; context.Operation.UrlTemplate == "/carts/current/merge-anonymous") ||
         (context.Operation.Method == "POST" &amp;&amp; context.Operation.UrlTemplate == "/carts/current/items/{sku}/move-to-wishlist") ||
