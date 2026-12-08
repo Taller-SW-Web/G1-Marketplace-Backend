@@ -380,6 +380,76 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/OrdersRateLimited' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/orders/{orderId}/lines:
+    get:
+      operationId: getMyOrderLines
+      tags: [Sales]
+      summary: Consultar los productos de un pedido propio
+      description: >-
+        Lectura sin efectos. El BFF resuelve la sesión del comprador y Ventas
+        verifica la titularidad del pedido. Un pedido inexistente o ajeno
+        devuelve 404 ORDER_NOT_AVAILABLE.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Líneas históricas del pedido propio, con ficha de catálogo cuando se puede verificar.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [sku, quantity]
+                      properties:
+                        sku: { type: string, minLength: 1 }
+                        description: { type: string }
+                        quantity: { type: integer, minimum: 1 }
+                        product:
+                          type: object
+                          additionalProperties: false
+                          required: [productId, slug, name]
+                          description: Datos actuales del catálogo. Se omite si el checkout no conserva el vínculo con el SKU o el catálogo no lo confirma.
+                          properties:
+                            productId: { type: string, format: uuid }
+                            slug: { type: string, minLength: 1, maxLength: 120, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' }
+                            name: { type: string, minLength: 1 }
+                            image:
+                              type: object
+                              additionalProperties: false
+                              required: [url, alt]
+                              properties:
+                                url: { type: string, format: uri }
+                                alt: { type: string }
+              example:
+                data:
+                  - sku: SKU-POLO-AZUL-M
+                    quantity: 1
+                    product:
+                      productId: 11111111-1111-4111-8111-111111111111
+                      slug: polo-azul
+                      name: Polo azul
+                      image:
+                        url: https://images.example.org/polo-azul.jpg
+                        alt: Polo azul
+                  - sku: SKU-ANTERIOR
+                    quantity: 2
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/orders/{orderId}/tracking:
     get:
       operationId: getMyOrderTracking
@@ -515,6 +585,16 @@ paths:
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    ordersSessionCookie:
+      type: apiKey
+      in: cookie
+      name: g1_session
+      description: Cookie de sesión opaca para desarrollo y pruebas.
+    ordersSessionCookieProd:
+      type: apiKey
+      in: cookie
+      name: __Host-g1_session
+      description: Cookie de sesión opaca con atributo Secure en producción.
     salesWebhookToken:
       type: apiKey
       in: header

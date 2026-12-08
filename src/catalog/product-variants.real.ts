@@ -20,7 +20,9 @@ export function projectProductVariants(payload: unknown, slug: string, mediaHost
   }
   if (!payload.tiene_variantes) {
     if (payload.variants.length !== 0) throw invalid();
-    return { data: { productId: payload.product_id, hasVariants: false, attributes: [], variants: [] } };
+    if (payload.sku_base !== undefined && payload.sku_base !== null && !text(payload.sku_base)) throw invalid();
+    return { data: { productId: payload.product_id, hasVariants: false, attributes: [], variants: [],
+      ...(text(payload.sku_base) ? { baseSku: payload.sku_base } : {}) } };
   }
   const groups = new Map<string, { id: string; label: string; values: Map<string, { id: string; label: string }> }>();
   const variants = payload.variants.flatMap(raw => {

@@ -3,7 +3,7 @@ info:
   title: "Marketplace BFF - complete APIM route contract"
   version: "2.0.0"
   description: >-
-    Complete inventory of 70 backend method/path combinations: 44 business operations,
+    Complete inventory of 71 backend method/path combinations: 45 business operations,
     18 deprecated cart aliases, and 8 operational routes. Paths are relative to the
     configured APIM API URL suffix v1; x-backend-path documents exceptional routing.
     Import into the existing API only with the companion routing policy candidate.
@@ -14,7 +14,7 @@ x-apim-api-id: "marketplace-api"
 x-apim-api-url-suffix: "v1"
 x-artifact-scope: "complete-backend-route-inventory"
 x-operation-inventory:
-  business: 44
+  business: 45
   deprecated-cart-aliases: 18
   operational: 8
 x-source-contracts:
@@ -857,6 +857,76 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/OrdersRateLimited' }
         '503': { $ref: '#/components/responses/CheckoutUnavailable' }
+  "/orders/{orderId}/lines":
+    get:
+      operationId: getMyOrderLines
+      tags: [Sales]
+      summary: Consultar los productos de un pedido propio
+      description: >-
+        Lectura sin efectos. El BFF resuelve la sesión del comprador y Ventas
+        verifica la titularidad del pedido. Un pedido inexistente o ajeno
+        devuelve 404 ORDER_NOT_AVAILABLE.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - CheckoutbearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Líneas históricas del pedido propio, con ficha de catálogo cuando se puede verificar.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [sku, quantity]
+                      properties:
+                        sku: { type: string, minLength: 1 }
+                        description: { type: string }
+                        quantity: { type: integer, minimum: 1 }
+                        product:
+                          type: object
+                          additionalProperties: false
+                          required: [productId, slug, name]
+                          description: Datos actuales del catálogo. Se omite si el checkout no conserva el vínculo con el SKU o el catálogo no lo confirma.
+                          properties:
+                            productId: { type: string, format: uuid }
+                            slug: { type: string, minLength: 1, maxLength: 120, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' }
+                            name: { type: string, minLength: 1 }
+                            image:
+                              type: object
+                              additionalProperties: false
+                              required: [url, alt]
+                              properties:
+                                url: { type: string, format: uri }
+                                alt: { type: string }
+              example:
+                data:
+                  - sku: SKU-POLO-AZUL-M
+                    quantity: 1
+                    product:
+                      productId: 11111111-1111-4111-8111-111111111111
+                      slug: polo-azul
+                      name: Polo azul
+                      image:
+                        url: https://images.example.org/polo-azul.jpg
+                        alt: Polo azul
+                  - sku: SKU-ANTERIOR
+                    quantity: 2
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '503': { $ref: '#/components/responses/CheckoutUnavailable' }
   "/orders/{orderId}/tracking":
     get:
       security:
@@ -1664,7 +1734,7 @@ paths:
       "operationId": "mergeAnonymousCart"
       "tags": ["Cart"]
       "summary": "F-020: fusionar el carrito anónimo al iniciar sesión"
-      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false."
+      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false."
       "security": [{"H3bearerAuth":[]}]
       "parameters": [{"name":"Cookie","in":"header","required":false,"schema":{"type":"string"},"description":"Cookie de sesión anónima; se usa cart_session si está presente."}]
       "responses":
@@ -1693,6 +1763,7 @@ paths:
                   "version": 4
                   "merged": true
                   "adjustments": [{"sku":"AERO-42-BLK","requestedQuantity":105,"confirmedQuantity":99,"reason":"STOCK_LIMIT"}]
+                  "priceChanges": [{"sku":"AERO-42-BLK","previousUnitPrice":199.9,"confirmedUnitPrice":229,"currency":"PEN"}]
         "401":
           "description": "Inicia sesión para fusionar el carrito."
           "content":
@@ -2354,11 +2425,12 @@ paths:
                 $ref: '#/components/schemas/ProductVariantsResponse'
               examples:
                 productoSimple:
-                  summary: Producto sin variantes
+                  summary: Producto sin variantes con SKU base confirmado
                   value:
                     data:
                       productId: PRD-MOCK-001
                       hasVariants: false
+                      baseSku: SKU-MOCK-001
                       attributes: []
                       variants: []
                 productoVariable:
@@ -3394,7 +3466,7 @@ paths:
       "operationId": "mergeAnonymousCartDeprecatedCartsMerge-anonymous"
       "tags": ["Cart"]
       "summary": "F-020: fusionar el carrito anónimo al iniciar sesión"
-      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/v1/carts/merge-anonymous."
+      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/v1/carts/merge-anonymous."
       "security": [{"H3bearerAuth":[]}]
       "parameters": [{"name":"Cookie","in":"header","required":false,"schema":{"type":"string"},"description":"Cookie de sesión anónima; se usa cart_session si está presente."}]
       "responses":
@@ -3423,6 +3495,7 @@ paths:
                   "version": 4
                   "merged": true
                   "adjustments": [{"sku":"AERO-42-BLK","requestedQuantity":105,"confirmedQuantity":99,"reason":"STOCK_LIMIT"}]
+                  "priceChanges": [{"sku":"AERO-42-BLK","previousUnitPrice":199.9,"confirmedUnitPrice":229,"currency":"PEN"}]
         "401":
           "description": "Inicia sesión para fusionar el carrito."
           "content":
@@ -3448,7 +3521,7 @@ paths:
       "operationId": "mergeAnonymousCartDeprecatedCartCurrentMerge-anonymous"
       "tags": ["Cart"]
       "summary": "F-020: fusionar el carrito anónimo al iniciar sesión"
-      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/cart/current/merge-anonymous."
+      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/cart/current/merge-anonymous."
       "security": [{"H3bearerAuth":[]}]
       "parameters": [{"name":"Cookie","in":"header","required":false,"schema":{"type":"string"},"description":"Cookie de sesión anónima; se usa cart_session si está presente."}]
       "responses":
@@ -3477,6 +3550,7 @@ paths:
                   "version": 4
                   "merged": true
                   "adjustments": [{"sku":"AERO-42-BLK","requestedQuantity":105,"confirmedQuantity":99,"reason":"STOCK_LIMIT"}]
+                  "priceChanges": [{"sku":"AERO-42-BLK","previousUnitPrice":199.9,"confirmedUnitPrice":229,"currency":"PEN"}]
         "401":
           "description": "Inicia sesión para fusionar el carrito."
           "content":
@@ -3502,7 +3576,7 @@ paths:
       "operationId": "mergeAnonymousCartDeprecatedCartMerge-anonymous"
       "tags": ["Cart"]
       "summary": "F-020: fusionar el carrito anónimo al iniciar sesión"
-      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/cart/merge-anonymous."
+      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.\n\nAlias heredado obsoleto; ruta real del backend: /api/cart/merge-anonymous."
       "security": [{"H3bearerAuth":[]}]
       "parameters": [{"name":"Cookie","in":"header","required":false,"schema":{"type":"string"},"description":"Cookie de sesión anónima; se usa cart_session si está presente."}]
       "responses":
@@ -3531,6 +3605,7 @@ paths:
                   "version": 4
                   "merged": true
                   "adjustments": [{"sku":"AERO-42-BLK","requestedQuantity":105,"confirmedQuantity":99,"reason":"STOCK_LIMIT"}]
+                  "priceChanges": [{"sku":"AERO-42-BLK","previousUnitPrice":199.9,"confirmedUnitPrice":229,"currency":"PEN"}]
         "401":
           "description": "Inicia sesión para fusionar el carrito."
           "content":
@@ -4016,6 +4091,16 @@ components:
         __Host-) y el atributo Secure. Alternativa de challengeCookie según el
         entorno.
     CheckoutbearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    ordersSessionCookie:
+      type: apiKey
+      in: cookie
+      name: g1_session
+      description: Cookie de sesión opaca para desarrollo y pruebas.
+    ordersSessionCookieProd:
+      type: apiKey
+      in: cookie
+      name: __Host-g1_session
+      description: Cookie de sesión opaca con atributo Secure en producción.
     salesWebhookToken:
       type: apiKey
       in: header
@@ -4738,7 +4823,7 @@ components:
     "CartMergeResult":
       "type": "object"
       "additionalProperties": false
-      "required": ["cartId","version","merged","adjustments"]
+      "required": ["cartId","version","merged","adjustments","priceChanges"]
       "properties":
         "cartId":
           "type": "string"
@@ -4752,6 +4837,10 @@ components:
           "type": "array"
           "items":
             "$ref": "#/components/schemas/CartMergeAdjustment"
+        "priceChanges":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/CartMergePriceChange"
     "CartMergeAdjustment":
       "type": "object"
       "additionalProperties": false
@@ -4765,11 +4854,29 @@ components:
           "minimum": 1
         "confirmedQuantity":
           "type": "integer"
-          "minimum": 1
+          "minimum": 0
           "maximum": 99
         "reason":
           "type": "string"
-          "enum": ["STOCK_LIMIT","COMMERCE_POLICY"]
+          "enum": ["OUT_OF_STOCK","STOCK_LIMIT"]
+    "CartMergePriceChange":
+      "type": "object"
+      "additionalProperties": false
+      "required": ["sku","previousUnitPrice","confirmedUnitPrice","currency"]
+      "properties":
+        "sku":
+          "type": "string"
+          "minLength": 1
+        "previousUnitPrice":
+          "type": "number"
+          "minimum": 0
+        "confirmedUnitPrice":
+          "type": "number"
+          "minimum": 0
+        "currency":
+          "type": "string"
+          "pattern": "^[A-Z]{3}$"
+          "example": "PEN"
     "CartMoveToWishlistResponse":
       "type": "object"
       "additionalProperties": false
@@ -5182,12 +5289,21 @@ components:
       type: object
       additionalProperties: false
       required: [productId, hasVariants, attributes, variants]
+      not:
+        required: [baseSku]
+        properties:
+          hasVariants:
+            enum: [true]
       properties:
         productId:
           type: string
           minLength: 1
         hasVariants:
           type: boolean
+        baseSku:
+          type: string
+          minLength: 1
+          description: SKU base confirmado por G6 para un producto sin variantes. Se omite si no está disponible.
         attributes:
           type: array
           items:

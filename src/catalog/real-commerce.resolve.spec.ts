@@ -52,10 +52,12 @@ describe('resolveRealSku', () => {
     expect(await kindOf(resolveRealSku('ent22-inka-athletics'))).toBe('SELECTION_REQUIRED');
   });
 
-  it('producto SIN variantes: el BFF no expone su SKU base, no se inventa (UNAVAILABLE)', async () => {
+  it('producto SIN variantes: resuelve solo el SKU base confirmado por G6', async () => {
     variantsMock.mockResolvedValue({ data: { productId: PRODUCT_ID, hasVariants: false, attributes: [], variants: [] } });
     expect(await kindOf(resolveRealSku('producto-simple'))).toBe('UNAVAILABLE');
-    expect(await kindOf(resolveRealSku('producto-simple', 'X'))).toBe('UNAVAILABLE');
+    variantsMock.mockResolvedValue({ data: { productId: PRODUCT_ID, hasVariants: false, attributes: [], variants: [], baseSku: 'SIMPLE-SKU' } });
+    await expect(resolveRealSku('producto-simple', 'SIMPLE-SKU')).resolves.toEqual({ productId: PRODUCT_ID, sku: 'SIMPLE-SKU' });
+    expect(await kindOf(resolveRealSku('producto-simple', 'X'))).toBe('SKU_MISMATCH');
   });
 
   it.each([

@@ -167,6 +167,15 @@ describe('Combined application HTTP contracts', () => {
     await request(app.getHttpServer()).post('/api/v1/carts/current/items').send({ sku: 'SKU-1', quantity: 0 })
       .expect(400).expect(({ body }) => expect(body.message).toEqual(expect.any(Array)));
   });
+  it('does not treat a confirmation link as authentication', async () => {
+    const operationId = '44444444-4444-4444-8444-444444444444';
+
+    await request(app.getHttpServer()).get(`/api/v1/checkout/operations/${operationId}`)
+      .query({ operationId })
+      .expect(401).expect({ error: { code: 'UNAUTHENTICATED' } });
+
+    expect(checkout.getOperation).not.toHaveBeenCalled();
+  });
   it('preserves structured checkout 404 errors through the shared application filter', async () => {
     checkout.getOperation.mockRejectedValueOnce(new NotFoundException({ error: { code: 'CHECKOUT_OPERATION_NOT_FOUND' } }));
     await request(app.getHttpServer()).get('/api/v1/checkout/operations/44444444-4444-4444-8444-444444444444')

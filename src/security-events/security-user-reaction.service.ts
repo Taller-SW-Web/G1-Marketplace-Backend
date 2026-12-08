@@ -7,6 +7,8 @@ import {
   SecurityUserEventInboxService,
 } from './security-user-event-inbox.service';
 
+export type SecurityUserReactionResult = RecordSecurityUserEventResult | 'stale';
+
 const INVALIDATION_STATUS_BY_EVENT: Record<string, string> = {
   'usuario.bloqueado': 'BLOCKED',
   'usuario.eliminado': 'DEACTIVATED',
@@ -22,18 +24,34 @@ export class SecurityUserReactionService {
     @Optional() private readonly config?: ConfigService,
   ) {}
 
-  async handleEvent(event: SecurityUserEvent): Promise<RecordSecurityUserEventResult> {
+  async handleEvent(event: SecurityUserEvent): Promise<SecurityUserReactionResult> {
     return this.prisma.$transaction(async (tx) => {
       const receipt = await this.inbox.recordWithClient(tx, event);
       if (receipt === 'duplicate') return 'duplicate';
 
       const invalidationStatus = INVALIDATION_STATUS_BY_EVENT[event.eventType];
+      const isRestorationEvent =
+        event.eventType === 'usuario.desbloqueado' || event.eventType === 'usuario.reactivado';
+      if (!invalidationStatus && !isRestorationEvent) {
+        return 'recorded';
+      }
+
+      const occurredAt = new Date(event.occurredAt);
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        // Serialize per-user state transitions across concurrent transactions, even before a row exists.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(CAST(${event.userId} AS text), 0))`;
+      }
+      const existingState = await tx.securityUserState.findUnique({
+        where: { userId: event.userId },
+        select: { status: true, invalidatedAt: true, lastEventOccurredAt: true },
+      });
+      const latestAppliedAt = existingState?.lastEventOccurredAt ?? existingState?.invalidatedAt ?? null;
+      // Discard out-of-order events older than the latest event applied to this user.
+      if (latestAppliedAt && occurredAt.getTime() < latestAppliedAt.getTime()) {
+        return 'stale';
+      }
+
       if (invalidationStatus) {
-        const invalidatedAt = new Date(event.occurredAt);
-        const existingState = await tx.securityUserState.findUnique({
-          where: { userId: event.userId },
-          select: { status: true },
-        });
         // A role change must not downgrade an active BLOCKED or DEACTIVATED restriction.
         const effectiveStatus = event.eventType === 'usuario.roles_cambiados'
           && (existingState?.status === 'BLOCKED' || existingState?.status === 'DEACTIVATED')
@@ -45,13 +63,15 @@ export class SecurityUserReactionService {
           create: {
             userId: event.userId,
             status: effectiveStatus,
-            invalidatedAt,
+            invalidatedAt: occurredAt,
+            lastEventOccurredAt: occurredAt,
             lastEventId: event.eventId,
             lastEventType: event.eventType,
           },
           update: {
             status: effectiveStatus,
-            invalidatedAt,
+            invalidatedAt: occurredAt,
+            lastEventOccurredAt: occurredAt,
             lastEventId: event.eventId,
             lastEventType: event.eventType,
           },
@@ -70,22 +90,22 @@ export class SecurityUserReactionService {
         return 'recorded';
       }
 
-      if (event.eventType === 'usuario.desbloqueado' || event.eventType === 'usuario.reactivado') {
-        await tx.securityUserState.upsert({
-          where: { userId: event.userId },
-          create: {
-            userId: event.userId,
-            status: 'ACTIVE',
-            lastEventId: event.eventId,
-            lastEventType: event.eventType,
-          },
-          update: {
-            status: 'ACTIVE',
-            lastEventId: event.eventId,
-            lastEventType: event.eventType,
-          },
-        });
-      }
+      await tx.securityUserState.upsert({
+        where: { userId: event.userId },
+        create: {
+          userId: event.userId,
+          status: 'ACTIVE',
+          lastEventOccurredAt: occurredAt,
+          lastEventId: event.eventId,
+          lastEventType: event.eventType,
+        },
+        update: {
+          status: 'ACTIVE',
+          lastEventOccurredAt: occurredAt,
+          lastEventId: event.eventId,
+          lastEventType: event.eventType,
+        },
+      });
       return 'recorded';
     });
   }
@@ -107,6 +127,17 @@ export class SecurityUserReactionService {
       if (tokenIssuedAtMs === undefined || tokenIssuedAtMs < state.invalidatedAt.getTime()) {
         throw new UnauthorizedException({ error: { code: 'SESSION_INVALIDATED' } });
       }
+    }
+  }
+
+  async assertNoUnreconciledStates(): Promise<void> {
+    const unreconciledCount = await this.prisma.securityUserState.count({
+      where: { lastEventOccurredAt: null },
+    });
+    if (unreconciledCount > 0) {
+      throw new Error(
+        `Cannot start security event consumer with ${unreconciledCount} unreconciled security_user_states row(s) missing last_event_occurred_at; reconcile against G7 before enabling SECURITY_EVENTS_ENABLED`,
+      );
     }
   }
 }

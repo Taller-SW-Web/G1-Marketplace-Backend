@@ -17,7 +17,7 @@ export class CsatController {
   async invitation(@Param('orderId') orderId: string,
     @Req() request: AuthenticatedRequest & { query: Record<string, unknown> }): Promise<{ eligible: boolean }> {
     this.assertValidRequest(orderId, request.query);
-    return this.csat.invitation(request.identity.customerId, orderId, request.headers.authorization!.split(' ')[1]);
+    return this.csat.invitation(request.identity.customerId, orderId, request.headers.authorization!.split(' ')[1], request.requestId);
   }
 
   @Post(':orderId/csat/shown')
@@ -25,7 +25,7 @@ export class CsatController {
   async markShown(@Param('orderId') orderId: string,
     @Req() request: AuthenticatedRequest & { query: Record<string, unknown> }): Promise<void> {
     this.assertValidRequest(orderId, request.query);
-    await this.csat.markShown(request.identity.customerId, orderId);
+    await this.csat.markShown(request.identity.customerId, orderId, request.requestId);
   }
 
   @Post(':orderId/csat')
@@ -33,7 +33,7 @@ export class CsatController {
   async submit(@Param('orderId') orderId: string, @Body() dto: SubmitCsatDto,
     @Req() request: AuthenticatedRequest & { query: Record<string, unknown> }): Promise<void> {
     this.assertValidRequest(orderId, request.query);
-    await this.csat.submit(request.identity.customerId, orderId, request.headers.authorization!.split(' ')[1], dto);
+    await this.csat.submit(request.identity.customerId, orderId, request.headers.authorization!.split(' ')[1], dto, request.requestId);
   }
 
   private assertValidRequest(orderId: string, query: Record<string, unknown>): void {

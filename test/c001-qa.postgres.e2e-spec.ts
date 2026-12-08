@@ -3,8 +3,8 @@ import { CheckoutService } from '../src/checkout/checkout.service';
 import type { SalesOrder } from '../src/checkout/checkout.types';
 import type { MarketplaceGateway } from '../src/checkout/external/marketplace.gateway';
 import { QuotesService } from '../src/checkout/quotes.service';
-import { C001EmailService, C001_DELIVERY_VERSION, completeC001EmailOperation, encryptC001OperationRecipient, processC001EmailDelivery } from '../src/notifications/c001-email.service';
-import { createConfiguredCommercialMailTransport } from '../src/notifications/commercial-mail-transport';
+import { C001EmailService, C001_DELIVERY_VERSION, completeC001EmailOperation, encryptC001OperationRecipient, processC001EmailDelivery, reconcileC001EmailDelivery } from '../src/notifications/c001-email.service';
+import { createBrevoAcceptanceLookup, createConfiguredCommercialMailTransport } from '../src/notifications/commercial-mail-transport';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const C001 = NotificationDeliveryType.ORDER_CONFIRMATION;
@@ -19,6 +19,10 @@ const order: SalesOrder = {
 const settings = {
   key: Buffer.alloc(32, 1),
   webOrigin: 'https://marketplace.example.org',
+};
+const brevoEnv = {
+  MAIL_PROVIDER: 'brevo', BREVO_ENABLED: 'true', BREVO_API_KEY: 'unit-test-only',
+  BREVO_SENDER_EMAIL: 'marketplace-qa@example.org',
 };
 
 const postgresSuite = process.env.RUN_H5_WEBHOOK_POSTGRES === 'true' ? describe : describe.skip;
@@ -50,12 +54,7 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
   function stubBrevo(response: () => Response) {
     const fetchImpl = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
       .mockImplementation(async () => response());
-    const transport = createConfiguredCommercialMailTransport({
-      MAIL_PROVIDER: 'brevo',
-      BREVO_ENABLED: 'true',
-      BREVO_API_KEY: 'unit-test-only',
-      BREVO_SENDER_EMAIL: 'marketplace-qa@example.org',
-    }, fetchImpl);
+    const transport = createConfiguredCommercialMailTransport(brevoEnv, fetchImpl);
     return { fetchImpl, transport };
   }
 
@@ -79,8 +78,8 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
     ]);
     expect(results.map(result => result.status)).toEqual([200, 200]);
     expect(getOrder.mock.calls).toEqual([
-      [orderId, 'qa-bearer-placeholder', expect.any(Number)],
-      [orderId, 'qa-bearer-placeholder', expect.any(Number)],
+      [orderId, 'qa-bearer-placeholder', expect.any(Number), operationId],
+      [orderId, 'qa-bearer-placeholder', expect.any(Number), operationId],
     ]);
     const persisted = await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operationId } });
     expect(persisted).toMatchObject({ state: 'SUCCEEDED', confirmationEmailEncrypted: null });
@@ -196,9 +195,9 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
     }
     expect(createOrder).not.toHaveBeenCalled();
     expect(getOrder.mock.calls).toEqual([
-      [orderId, 'qa-bearer-placeholder', expect.any(Number)],
-      [orderId, 'qa-bearer-placeholder', expect.any(Number)],
-      [orderId, 'qa-bearer-placeholder'],
+      [orderId, 'qa-bearer-placeholder', expect.any(Number), operationId],
+      [orderId, 'qa-bearer-placeholder', expect.any(Number), operationId],
+      [orderId, 'qa-bearer-placeholder', undefined, operationId],
     ]);
     const deliveries = await queue.findMany({ where: { type: C001, customerId } });
     expect(deliveries).toHaveLength(1);
@@ -258,5 +257,35 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
     await expect(queue.findFirst({ where: { type: C001, customerId } })).resolves.toMatchObject({
       state: NotificationDeliveryState.PENDING, attemptCount: 1, sentAt: null, providerMessageId: null,
     });
+  });
+
+  it('reconciles only the original claimed delivery after losing the provider receipt', async () => {
+    const operation = await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operationId } });
+    await completeC001EmailOperation(prisma, settings, operation, order, new Date());
+    const queue = prisma.notificationDelivery;
+    const { id } = await queue.findFirstOrThrow({ where: { type: C001, customerId } });
+    const messageId = 'qa-reconciled-receipt';
+    const { fetchImpl, transport } = stubBrevo(() => Response.json({ events: [] }));
+    let activity: { event: string; date: string; tag: string; messageId: string } | undefined;
+    fetchImpl.mockImplementation(async (_url, request) => {
+      if (request?.method === 'POST') {
+        const { tags } = JSON.parse(String(request.body));
+        activity = { event: 'requests', date: new Date().toISOString(), tag: tags[0], messageId };
+        throw new Error('provider accepted but response was lost');
+      }
+      return Response.json({ events: activity ? [activity] : [] });
+    });
+
+    await expect(processC001EmailDelivery(queue, settings, transport)).resolves.toEqual({ status: 'unconfirmed', deliveryId: id });
+    const lookup = createBrevoAcceptanceLookup(brevoEnv, fetchImpl);
+    await expect(reconcileC001EmailDelivery(queue, id, lookup)).resolves.toBe('reconciled');
+    await expect(reconcileC001EmailDelivery(queue, id, lookup)).resolves.toBe('not_pending');
+    await expect(processC001EmailDelivery(queue, settings, transport)).resolves.toEqual({ status: 'idle' });
+    await expect(queue.findUniqueOrThrow({ where: { id } })).resolves.toMatchObject({
+      state: NotificationDeliveryState.SENT, attemptCount: 1, providerMessageId: messageId, sentAt: expect.any(Date),
+    });
+    await expect(prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operationId } }))
+      .resolves.toMatchObject({ state: CheckoutOperationState.SUCCEEDED, externalOrderId: orderId });
+    expect(fetchImpl.mock.calls.map(([, request]) => request?.method)).toEqual(['POST', 'GET']);
   });
 });
