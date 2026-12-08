@@ -32,6 +32,16 @@ function findVariant(variants: unknown[], sku: string) {
   return status === undefined || status === 'ACTIVE' || status === 'ACTIVA' ? match : undefined;
 }
 
+function readVariantLabel(attributes: unknown): string | undefined {
+  if (!Array.isArray(attributes)) return undefined;
+  const labels = attributes.flatMap(attribute => {
+    if (!isRecord(attribute) || typeof attribute.nombre !== 'string' || !attribute.nombre.trim()) return [];
+    const value = isRecord(attribute.valor) ? attribute.valor.nombre : attribute.valor;
+    return typeof value === 'string' && value.trim() ? [`${attribute.nombre.trim()}: ${value.trim()}`] : [];
+  });
+  return labels.length ? labels.join(' · ').slice(0, 200) : undefined;
+}
+
 function checkoutProductIds(preparedLines: unknown) {
   const ids = new Map<string, string | null>();
   if (!Array.isArray(preparedLines)) return ids;
@@ -59,7 +69,7 @@ export class OrderLineProductsService {
   }
 
   /** Call only after Ventas has authorized the order for this customer. */
-  async enrich(customerId: string, orderId: string, lines: HistoricalOrderLine[]): Promise<OrderLineView[]> {
+  async enrich(customerId: string, orderId: string, lines: HistoricalOrderLine[], includeVariantLabel = false): Promise<OrderLineView[]> {
     if (!lines.length) return lines;
     try {
       const checkout = await this.prisma.checkoutOperation.findFirst({
@@ -94,7 +104,8 @@ export class OrderLineProductsService {
         const variant = hasVariants ? findVariant(variants, line.sku) : undefined;
         if (hasVariants ? !variant : baseSku !== line.sku) return line;
         const image = variantImage(variant?.images, product.name, client.mediaHosts) ?? product.image;
-        return { ...line, product: { ...product, ...(image ? { image } : {}) } };
+        const variantLabel = includeVariantLabel ? readVariantLabel(variant?.identifying_attributes) : undefined;
+        return { ...line, product: { ...product, ...(image ? { image } : {}), ...(variantLabel ? { variantLabel } : {}) } };
       });
     } catch {
       // A display lookup must never hide historical SKU and quantity.

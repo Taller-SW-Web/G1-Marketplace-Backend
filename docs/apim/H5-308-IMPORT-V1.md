@@ -58,6 +58,6 @@ npm run check:apim:v1
 npm run check:apim:v1:rewrite
 ```
 
-La generación y los checkers usan Node.js y contratos/artefactos locales y se incluyen al inicio de `npm test`. `check:apim:v1` valida el contrato completo actual (69 operaciones y 64 paths). `check:apim:v1:rewrite` sigue inspeccionando únicamente la policy candidata histórica y el subset de 41 operaciones; no ejecuta expresiones C# de APIM ni valida el routing del contrato completo. La evidencia histórica de 39 paths, 41 operaciones y 363 `$ref` corresponde solo a ese subset y no acredita importación ni disponibilidad en gateway.
+La generación y los checkers usan Node.js y contratos/artefactos locales y se incluyen al inicio de `npm test`. `check:apim:v1` valida el contrato completo actual (70 operaciones y 65 paths). `check:apim:v1:rewrite` sigue inspeccionando únicamente la policy candidata histórica y el subset de 41 operaciones; no ejecuta expresiones C# de APIM ni valida el routing del contrato completo. La evidencia histórica de 39 paths, 41 operaciones y 363 `$ref` corresponde solo a ese subset y no acredita importación ni disponibilidad en gateway.
 
 Antes de importar este subset o modificar policies se requiere autorización expresa y revisión con el responsable APIM. La smoke separada no valida este candidato ni cubre las 41 operaciones; no se ejecutaron pruebas de carga. Este archivo no certifica la exposición de rutas fuera del subset, como `/health` y `/docs`.

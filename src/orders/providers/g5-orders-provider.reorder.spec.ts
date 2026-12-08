@@ -2,13 +2,15 @@ import { of } from 'rxjs';
 import { G5OrdersProvider } from './g5-orders.provider';
 
 describe('G5OrdersProvider reorder detail read', () => {
-  it('maps only order lines required for a buyer-authorized reorder', async () => {
+  it('maps authorized order lines and valid purchase prices without contact data', async () => {
     const get = jest.fn().mockReturnValue(of({ status: 200, data: {
       pedidoId: 'PED-2026-00981', estado: 'PAGADO', fechaCreacion: '2026-11-01T10:00:00Z',
       pago: { total: 99, moneda: 'PEN' },
       items: [
         { sku: 'SKU-A', descripcion: null, cantidad: 2, precioUnitario: 20 },
         { sku: 'SKU-B', cantidad: 1, precioUnitario: 999 },
+        { sku: 'SKU-C', cantidad: 1 },
+        { sku: 'SKU-D', cantidad: 1, precioUnitario: -1 },
       ],
       contacto: { email: 'never-return-this@example.test' },
     } }));
@@ -24,10 +26,12 @@ describe('G5OrdersProvider reorder detail read', () => {
     const provider = new G5OrdersProvider(http as never, config as never);
     const result = await provider.getForReorder('PED-2026-00981', 'synthetic-token');
     expect(result.lines).toEqual([
-      { sku: 'SKU-A', quantity: 2 },
-      { sku: 'SKU-B', quantity: 1 },
+      { sku: 'SKU-A', quantity: 2, purchaseUnitPrice: { amount: 20, currency: 'PEN' } },
+      { sku: 'SKU-B', quantity: 1, purchaseUnitPrice: { amount: 999, currency: 'PEN' } },
+      { sku: 'SKU-C', quantity: 1 },
+      { sku: 'SKU-D', quantity: 1 },
     ]);
-    expect(JSON.stringify(result)).not.toContain('999');
+    expect(result).not.toHaveProperty('contacto');
     expect(JSON.stringify(result)).not.toContain('never-return-this');
     expect(get).toHaveBeenCalledWith('https://ventas.example.test/api/v1/pedidos/PED-2026-00981', expect.objectContaining({
       headers: expect.objectContaining({ Authorization: 'Bearer synthetic-token' }),
