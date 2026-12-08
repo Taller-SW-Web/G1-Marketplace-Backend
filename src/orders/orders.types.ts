@@ -16,6 +16,15 @@ export interface HistoricalOrderLine {
   quantity: number;
 }
 
+export interface OrderLineView extends HistoricalOrderLine {
+  product?: {
+    productId: string;
+    slug: string;
+    name: string;
+    image?: { url: string; alt: string };
+  };
+}
+
 export interface ReorderOrder extends OrderSummary {
   lines: HistoricalOrderLine[];
 }
