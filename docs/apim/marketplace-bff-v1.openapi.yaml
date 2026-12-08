@@ -3,7 +3,7 @@ info:
   title: "Marketplace BFF - complete APIM route contract"
   version: "2.0.0"
   description: >-
-    Complete inventory of 69 backend method/path combinations: 43 business operations,
+    Complete inventory of 70 backend method/path combinations: 44 business operations,
     18 deprecated cart aliases, and 8 operational routes. Paths are relative to the
     configured APIM API URL suffix v1; x-backend-path documents exceptional routing.
     Import into the existing API only with the companion routing policy candidate.
@@ -14,7 +14,7 @@ x-apim-api-id: "marketplace-api"
 x-apim-api-url-suffix: "v1"
 x-artifact-scope: "complete-backend-route-inventory"
 x-operation-inventory:
-  business: 43
+  business: 44
   deprecated-cart-aliases: 18
   operational: 8
 x-source-contracts:
@@ -965,10 +965,68 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/OrdersRateLimited' }
         '503': { $ref: '#/components/responses/CheckoutUnavailable' }
+  "/orders/{orderId}/reorder-preview":
+    get:
+      operationId: previewReorder
+      tags: [Cart, Sales]
+      summary: Consultar artículos y precios vigentes para la recompra
+      description: Requiere un pedido propio elegible. No modifica el carrito ni reserva stock.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - CheckoutbearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Artículos del pedido verificados para recompra
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [sku, quantity, status]
+                      properties:
+                        sku: { type: string }
+                        quantity: { type: integer, minimum: 1 }
+                        description: { type: string }
+                        product:
+                          type: object
+                          required: [productId, slug, name]
+                          properties:
+                            productId: { type: string, format: uuid }
+                            slug: { type: string }
+                            name: { type: string }
+                            variantLabel: { type: string, maxLength: 200 }
+                            image:
+                              type: object
+                              required: [url, alt]
+                              properties:
+                                url: { type: string, format: uri }
+                                alt: { type: string }
+                        status:
+                          type: string
+                          enum: [AVAILABLE, NOT_AVAILABLE, OUT_OF_STOCK, STOCK_LIMIT, COMMERCE_DATA_UNAVAILABLE]
+                        maxQuantity:
+                          type: integer
+                          minimum: 1
+                          maximum: 99
+                          description: Límite del carrito. El stock para la cantidad final se verifica al agregar.
+                        unitPrice: { $ref: '#/components/schemas/ReorderPrice' }
+        '400': { $ref: '#/components/responses/CheckoutInvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '503': { $ref: '#/components/responses/CheckoutUnavailable' }
   "/orders/{orderId}/reorder":
     post:
-      security:
-        - CheckoutbearerAuth: []
       operationId: reorderOrder
       tags: [Cart, Sales]
       summary: Volver a agregar al carrito los artículos disponibles de un pedido propio
@@ -976,7 +1034,12 @@ paths:
         Requiere que la recompra esté habilitada en el entorno. Solo acepta pedidos
         propios en estado PAGADO, EN_PREPARACION, DESPACHADO o ENTREGADO. La misma
         Idempotency-Key UUID v4 para el mismo titular y pedido reproduce el resultado
-        original. No acepta contenido en el body; puede omitirse o ser un objeto vacío.
+        original para la misma selección. Una selección distinta con la misma clave devuelve 409.
+        Si el precio cambió desde la vista previa, responde 409 antes de modificar el carrito.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - CheckoutbearerAuth: []
       parameters:
         - name: orderId
           in: path
@@ -989,13 +1052,25 @@ paths:
         - $ref: '#/components/parameters/OrderIdempotencyKey'
       requestBody:
         required: false
-        description: Omitir o enviar un objeto JSON vacío.
+        description: Omitir o enviar un objeto vacío para repetir el pedido completo. Para recompra selectiva, enviar los artículos elegidos con el precio confirmado en la vista previa.
         content:
           application/json:
             schema:
               type: object
-              maxProperties: 0
               additionalProperties: false
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [sku, quantity, unitPrice]
+                    properties:
+                      sku: { type: string, pattern: '^[A-Za-z0-9._-]{1,100}$' }
+                      quantity: { type: integer, minimum: 1, maximum: 99 }
+                      unitPrice: { $ref: '#/components/schemas/ReorderPrice' }
       responses:
         '200':
           description: Recompra aplicada o resultado idempotente reproducido
@@ -4164,6 +4239,13 @@ components:
         statusCode: { type: integer, example: 400 }
         message: { type: array, items: { type: string } }
         error: { type: string, example: Bad Request }
+    ReorderPrice:
+      type: object
+      additionalProperties: false
+      required: [amount, currency]
+      properties:
+        amount: { type: number, minimum: 0, exclusiveMinimum: true }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
     OrderSummary:
       type: object
       required: [orderId, state, total, createdAt]

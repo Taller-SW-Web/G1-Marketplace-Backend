@@ -21,6 +21,7 @@ import { ConfigService } from '@nestjs/config';
 import { parseOrdersQuery } from './dto/orders-query.dto';
 import { OrdersService } from './orders.service';
 import { ReorderService } from './reorder.service';
+import { parseReorderSelection } from './reorder-selection';
 import { OrderLineProductsService } from './order-line-products.service';
 import { AuthGuard } from '../security/auth.guard';
 import { AuthenticatedRequest } from '../security/auth.types';
@@ -127,6 +128,22 @@ export class OrdersController {
     }
   }
 
+  @Get(':orderId/reorder-preview')
+  async previewReorder(
+    @Req() request: AuthenticatedRequest,
+    @Param('orderId') orderId: string,
+    @Res({ passthrough: true }) response: ResponseHeaders,
+  ) {
+    response.setHeader('Cache-Control', 'no-store');
+    const { customerId, token } = this.buyerSession(request);
+    try {
+      return await this.reorders.preview(customerId, orderId, token, this.lineProducts);
+    } catch (error) {
+      this.setRetryAfter(response, error);
+      throw error;
+    }
+  }
+
   @Post(':orderId/reorder')
   @HttpCode(HttpStatus.OK)
   async reorder(
@@ -138,17 +155,16 @@ export class OrdersController {
     if (!/^[A-Za-z0-9-]{1,100}$/.test(orderId)) {
       throw new BadRequestException({ error: { code: 'INVALID_ORDER_ID' } });
     }
-    if (body !== undefined && (typeof body !== 'object' || body === null || Array.isArray(body)
-      || Object.keys(body).length !== 0)) {
-      throw new BadRequestException({ error: { code: 'EMPTY_BODY_REQUIRED' } });
-    }
+    const selection = parseReorderSelection(body);
     const rawKey = request.headers['idempotency-key'];
     const idempotencyKey = Array.isArray(rawKey) ? rawKey[0] : rawKey;
     if (typeof idempotencyKey !== 'string'
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) {
       throw new BadRequestException({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' } });
     }
-    return this.reorders.reorder(customerId, orderId, idempotencyKey, token);
+    return selection
+      ? this.reorders.reorder(customerId, orderId, idempotencyKey, token, selection)
+      : this.reorders.reorder(customerId, orderId, idempotencyKey, token);
   }
 
   private buyerSession(request: AuthenticatedRequest): { customerId: string; token: string } {
