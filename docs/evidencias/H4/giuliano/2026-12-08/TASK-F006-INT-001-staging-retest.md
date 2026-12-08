@@ -23,7 +23,7 @@ Este retest acredita la respuesta REAL de Home con el destacado editorial QA esp
 
 Sebastián ya había dado conformidad independiente al resultado funcional del retest anterior en [BE #45, comentario 7229188487](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/45#issuecomment-7229188487), con la observación de que faltaba esa traza aguas abajo y metadata directa del SHA servido. Este retest agrega evidencia nueva de staging y metadata del deploy activo; no afirma una correlación APIM/G6 ni un SHA dentro del log por petición.
 
-La evidencia visual disponible está separada en [FE #28, comentario 7227385890](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/28#issuecomment-7227385890), con conformidad independiente en [7229181200](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/28#issuecomment-7229181200). Corresponde al corte del 27/11 en la URL publicada de Vercel y reporta el destacado visible. No es una nueva comprobación de Preview ni vincula por metadata directa el SHA de Frontend al runtime. No se modificó ni se volvió a probar Frontend en esta tarea de Backend.
+La evidencia visual disponible está separada en [FE #28, comentario 7227385890](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/28#issuecomment-7227385890), con conformidad independiente en [7229181200](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/28#issuecomment-7229181200). Corresponde al corte del 27/11 en la URL publicada de Vercel y reporta el destacado visible. No es una nueva comprobación de Preview ni vincula por metadata directa el SHA de Frontend al runtime. No se modificó Frontend en esta tarea; el retest independiente de Preview del 08/12 se documenta abajo.
 
 El [registro previo del 27/11](../2026-11-27/TASK-F006-INT-001-verificacion.md) conserva su resultado histórico contra `g1-marketplace-backend.onrender.com`, sin el sufijo `-staging`. No se usó ese servicio para este retest.
 
@@ -39,3 +39,16 @@ El [registro previo del 27/11](../2026-11-27/TASK-F006-INT-001-verificacion.md) 
 - `node --check scripts/catalog-h4/check-f006-featured-real.mjs`: PASS.
 - `git diff --cached --check`: PASS.
 - Este commit agrega documentación; no modifica código ni configuración de servicios. Los checks del SHA se informan por separado.
+
+## Retest independiente de Vercel Preview · 08/12/2026
+
+La Preview de Frontend `qa/c001-staging` se observó en [esta URL](https://g1-marketplace-frontend-6ydyoq48b-andres-projects-3859b690.vercel.app/), servida con el SHA FE [`7c0738785031c0a5e998a24105c645c953bcb955`](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/commit/7c0738785031c0a5e998a24105c645c953bcb955). Inicio terminó de cargar sin pantalla en blanco; se vieron el carrusel, categorías y la sección de productos.
+
+Desde la Preview se observaron estas respuestas FE→BFF:
+
+- `GET /api/catalog/home`: HTTP `200`, `X-Catalog-Source: REAL`, 11 categorías y un producto QA aprobado en `featuredProducts` (`g6-qa-marketplace-ord-001`). `X-Request-Id: f3f3128d-eea9-4ecb-be7b-98832c283270`; `Date: Tue, 08 Dec 2026 19:22:56 GMT`; duración `3647 ms`; `Cache-Control: no-store`; `traceparent: 00-aa90f6f55b414cf086c088661faed02a-d9eb1cf31ee849e1-01`.
+- `GET /api/catalog/products?page=0&pageSize=48`: HTTP `200`, fuente `REAL`, 50 resultados. `X-Request-Id: 8d8010fb-101c-4c76-9003-8cd76a23002e`; mismo `Date`; duración `3484 ms`.
+
+La UI mostró 10 productos habituales. No mostró el producto QA del arreglo de Home: `selection.ts` del SHA FE usa `QA_PATTERN`/`isShowcaseProduct` para excluirlo intencionalmente de las tarjetas visibles. Esto no se registra como fallo ni como si el producto QA hubiera aparecido en pantalla.
+
+Esta comprobación cubre la navegación Preview y sus respuestas FE→BFF. El `traceparent` se conserva como header FE observado; no se correlacionó esta visita con logs de Render ni con trazas APIM/G6. Las verificaciones negativas/timeout autorizadas y la traza web→BFF→G6 siguen pendientes para el DoD de #45.
