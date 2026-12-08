@@ -51,7 +51,20 @@ Desde la Preview se observaron estas respuestas FE→BFF:
 
 La UI mostró 10 productos habituales. No mostró el producto QA del arreglo de Home: `selection.ts` del SHA FE usa `QA_PATTERN`/`isShowcaseProduct` para excluirlo intencionalmente de las tarjetas visibles. Esto no se registra como fallo ni como si el producto QA hubiera aparecido en pantalla.
 
-Esta comprobación cubre la navegación Preview y sus respuestas FE→BFF. El `traceparent` se conserva como header FE observado; no se correlacionó esta visita con logs de Render ni con trazas APIM/G6. Las verificaciones negativas/timeout autorizadas y la traza web→BFF→G6 siguen pendientes para el DoD de #45.
+Esta comprobación cubre la navegación Preview y sus respuestas FE→BFF. Una consulta de solo lectura a los logs de Render staging encontró el mismo `X-Request-Id` en ambos eventos a las `19:22:56Z`:
+
+- `CatalogRequestInterceptor`: `/api/v1/catalog/home`, fuente `REAL`, HTTP `200`, `durationMs=3059`.
+- `HttpAccess`: `GET /api/v1/catalog/home`, HTTP `200`, `elapsedMs=3060`.
+
+Ambos eventos pertenecen a la instancia `srv-dc92ocgjo6nc73ba61q0-gh4fr`. El deploy `dep-dcc40ls9v7es73e4fh70` estaba activo durante esa ventana y su metadata identifica el commit de Render `b6c933eda90fbcaf9ddd5d61dad525d87d794751`. Esto correlaciona la respuesta de la Preview con el BFF de staging y su commit de despliegue. Los eventos del BFF no registran el `traceparent` observado en la respuesta ni un ID de correlación/APIM de G6, así que no enlazan la llamada aguas abajo.
+
+La lectura de logs de `/api/v1/catalog/home` entre `17:00Z` y `20:00Z` encontró respuestas `200`; no se observó un negativo o timeout de Home en esa ventana. La única entrada `CATALOG_TIMEOUT` visible fue para variantes a las `17:16:35.376Z` (request `93ba63d4-1505-4852-8706-daadd3bc8697`), correspondiente a otro caso y no acreditada como prueba de #45.
+
+Las verificaciones negativas/timeout desde el corte publicado y la traza web→BFF→G6 siguen pendientes para el DoD de #45. La simulación local de esta rama no se presenta como una prueba integrada.
+
+## Consulta de la traza histórica del 27/11
+
+La consulta de solo lectura al servicio staging actual no devolvió un evento para el request `97fe5ce7-b37c-4e72-8718-7e41e8a33740` de las `20:04:39Z` del 27/11. Render también devolvió `404` al consultar el deploy histórico `dep-dc4t1jh5efls73akful0` dentro del servicio `g1-marketplace-backend-staging`; este servicio fue creado el 04/12. El registro del 27/11 apunta al hostname `g1-marketplace-backend.onrender.com`, sin el sufijo `-staging`. No se consultó ese servicio fuera del alcance staging, por lo que no hay aquí una traza APIM/G6 recuperable para esa ejecución histórica.
 
 ## Evidencia complementaria SIMULADA · 08/12/2026
 
