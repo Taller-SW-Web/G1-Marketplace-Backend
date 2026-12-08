@@ -67,7 +67,7 @@ jobs:
           retention-days: 14
 
   shipping-and-promotions:
-    if: inputs.scope == 'g2-g6'
+    if: inputs.scope == 'g2-g6' && github.ref == 'refs/heads/develop'
     name: Cotización G2 y promociones G6 (BE #298)
     environment: qa
     runs-on: ubuntu-latest
@@ -77,6 +77,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Ejecutar pruebas unitarias del runner G2/G6
+        run: node --test scripts/verify-g2-g6-sandboxes.test.mjs
       - name: Verificar integración con G2 y G6
         env:
           G7_CLIENT_ID: ${{ secrets.G7_CLIENT_ID }}
