@@ -22,7 +22,8 @@ Se enviaron 6 intentos consecutivos con un correo sintético inexistente y sin t
 
 | Caso | Cuenta | Operación observada | Hora UTC | HTTP | `requestId` (Render) | Resultado |
 |---|---|---|---|---:|---|---|
-| **F-037** vacío | Cuenta QA A | `GET /api/v1/wishlist` | `15:17:49.588Z` | `200` | `d70332d2-39bc-4871-acd4-5b7614a7f998` | Lista vacía (`0 productos`) tras quitar ítem previo (`DELETE` `204`, `15:17:53.394Z`, `ce63bdea-1d8d-47fa-a258-56baaf1e1a3a`). |
+| **F-037** vacío | Cuenta QA A | `GET /api/v1/wishlist` | `15:17:49.588Z` | `200` | `d70332d2-39bc-4871-acd4-5b7614a7f998` | Lista vacía (`0 productos`). |
+| **F-038** quitar | Cuenta QA A | `DELETE /api/v1/wishlist/items/:productId` | `15:17:53.394Z` | `204` | `ce63bdea-1d8d-47fa-a258-56baaf1e1a3a` | Borrado registrado por separado, después del GET vacío. |
 | **F-036** agregar | Cuenta QA A | `POST /api/v1/wishlist/items` | `15:17:57.408Z` | `201` | `e005da30-947a-4669-8b3c-590ddd681708` | Agregado producto disponible (`adidas Copa Pure 2 League FG`, `S/ 299.00`). |
 | **F-037** listado + responsive | Cuenta QA A | `GET /api/v1/wishlist` | `15:18:00.828Z` | `200` | `ec0f87f5-19a3-4607-b454-374266ebc3a1` | `1 producto` en escritorio y en vista móvil responsive (botón compacto `Quitar`). |
 | **F-037 / #214** aislamiento A/B | Cuenta QA B | `POST /api/v1/auth/login` + `GET /api/v1/wishlist` | `15:18:19.109Z` / `15:18:23.280Z` | `200` / `200` | `d6c3e0b8-a2c5-48fa-aca2-b4742d9d2865` / `e91b7858-ff99-4e58-be12-6ab5c4ec1831` | Cuenta QA B en sesión incógnito ve únicamente su propio favorito (`adidas Santos 18`, `S/ 34.90`) y **no** el de Cuenta QA A. |
