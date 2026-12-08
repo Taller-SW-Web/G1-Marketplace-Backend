@@ -188,6 +188,21 @@ describe('CheckoutService', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('returns a stock conflict when the quoting provider reports insufficient stock', async () => {
+    gateway.createQuote.mockRejectedValue(new ProviderError(409, 'STOCK_NOT_AVAILABLE'));
+
+    await expect(service.createQuote(
+      customerId,
+      'valid-test-token',
+      { addressId: 'ADR-1', cartVersion: 8 },
+    )).rejects.toMatchObject({
+      status: 409,
+      response: { error: { code: 'STOCK_NOT_AVAILABLE' } },
+    });
+
+    expect(gateway.createOrder).not.toHaveBeenCalled();
+  });
+
   it('passes all persisted SKU, quantity and product IDs to the quoting gateway', async () => {
     const lines = [
       { sku: 'SKU-A', quantity: 2, productId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },

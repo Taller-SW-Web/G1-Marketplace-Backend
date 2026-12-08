@@ -1461,6 +1461,7 @@ export class CheckoutService {
       SHIPPING_QUOTE_NOT_EXACT: { status: 409, code: 'SHIPPING_QUOTE_NOT_EXACT' },
       SHIPPING_ADDRESS_CHANGED: { status: 409, code: 'SHIPPING_ADDRESS_CHANGED' },
       LINE_NOT_AVAILABLE: { status: 409, code: 'LINE_NOT_AVAILABLE' },
+      STOCK_NOT_AVAILABLE: { status: 409, code: 'STOCK_NOT_AVAILABLE' },
       QUOTE_UNAVAILABLE: { status: 503, code: 'QUOTE_UNAVAILABLE' },
       QUOTE_TIMEOUT: { status: 503, code: 'QUOTE_UNAVAILABLE' },
       G6_PRICE_NOT_AVAILABLE: { status: 409, code: 'LINE_NOT_AVAILABLE' },
