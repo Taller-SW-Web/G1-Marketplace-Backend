@@ -9,7 +9,8 @@ const env = { NODE_ENV: 'production', CATALOG_SOURCE: 'real', BFF_MODE: 'real',
   CATALOG_INTEGRATION_APPROVED: 'true', PRODUCTOS_BASE_URL: 'https://g6.example',
   PRODUCTOS_CONTRACT_VERSION: CONTRACT_VERSION, PRODUCTOS_CONTRACT_SHA: CONTRACT_SHA,
   PRODUCTOS_MEDIA_HOSTS: 'images.example', PRODUCTOS_AUTH_MODE: 'client-credentials',
-  G7_TOKEN_URL: 'https://g7.example/api/v1/auth/token', PRODUCTOS_CLIENT_SECRET: 'synthetic-client-secret',
+  G7_TOKEN_URL: 'https://g7.example/seguridad/v1/auth/token', G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
+  PRODUCTOS_CLIENT_SECRET: 'synthetic-client-secret',
   PRODUCTOS_SERVICE_TOKEN: 'synthetic-residual-static-token' };
 const product = () => ({ product_id: id, slug: 'polo-real', name: 'Polo', marca_id: 'brand', categoria_id: 'cat',
   marca: { marca_id: 'brand', name: 'Marca' }, images: ['https://images.example/polo.png'], attributes: [] });
@@ -21,7 +22,10 @@ describe('shared G6 authentication for catalog and F011', () => {
   ('uses the selected %s production mode for REAL detail without visitor credentials', async mode => {
     const issuer = jest.fn(async () => issued());
     const fetcher = jest.fn(async (url: URL, options: RequestInit) => {
-      if (url.origin === 'https://g7.example') return issuer();
+      if (url.origin === 'https://g7.example') {
+        expect(new Headers(options.headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
+        return issuer();
+      }
       expect(url.href).toBe('https://g6.example/api/v1/productos/por-slug/polo-real?canal=MARKETPLACE');
       expect(options).toMatchObject({ method: 'GET', credentials: 'omit', redirect: 'error' });
       const headers = new Headers(options.headers);
@@ -40,7 +44,7 @@ describe('shared G6 authentication for catalog and F011', () => {
   it.each([
     { PRODUCTOS_AUTH_MODE: 'unknown' }, { PRODUCTOS_AUTH_MODE: 'demo-no-auth' },
     { G7_TOKEN_URL: 'http://g7.example/api/v1/auth/token' },
-    { G7_TOKEN_URL: 'https://g7.example/other' }, { G7_TOKEN_URL: 'https://g7.example/api/v1/auth/token?aud=other' },
+    { G7_TOKEN_URL: 'https://g7.example/other' }, { G7_TOKEN_URL: 'https://g7.example/seguridad/v1/auth/token?aud=other' },
     { G7_TOKEN_URL: 'https://user:pass@g7.example/api/v1/auth/token' },
     { PRODUCTOS_CLIENT_SECRET: '' },
   ])('rejects the same invalid authentication configuration in both consumers: %j', override => {

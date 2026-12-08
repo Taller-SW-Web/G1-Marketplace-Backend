@@ -26,7 +26,8 @@ describe('F-005 password reset BFF adapter (G7 contract double, not G7 REAL)', (
   const calls: { path: string; body: Record<string, unknown>; headers: Record<string, unknown> }[] = [];
   const output: string[] = [];
   let reply: Reply = res => { res.statusCode = 204; res.end(); };
-  const settings: Record<string, unknown> = { NODE_ENV: 'test', AUTH_ENABLED: 'true', G7_REGISTRATION_ENABLED: 'false',
+  const settings: Record<string, unknown> = { NODE_ENV: 'test', AUTH_ENABLED: 'true',
+    G7_APIM_SUBSCRIPTION_KEY: 'synthetic-test-apim-key', G7_REGISTRATION_ENABLED: 'false',
     G7_RECOVERY_ENABLED: 'true', G1_WEB_ORIGIN: origin, HTTP_TIMEOUT_MS: 300 };
   const storage = { create: jest.fn(), remove: jest.fn(), locked: jest.fn() };
 

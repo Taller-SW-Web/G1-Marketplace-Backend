@@ -13,10 +13,10 @@ info:
       behavior: Las líneas y la versión provienen del carrito vigente; el cliente no puede enviar importes.
     shipping-quote:
       status: implemented-mock-only
-      behavior: El BFF valida addressId contra las direcciones del titular antes de cotizar. La cotización de envío no tiene proveedor REAL en este corte.
+      behavior: El BFF valida addressId contra las direcciones del titular. En g6-checkout usa temporalmente S/ 15.00 como mock académico; G2 no está integrado.
     benefits:
-      status: implemented-mock-only
-      behavior: El adaptador devuelve elegibilidad y descuento; omitir couponCode solicita una cotización base.
+      status: implemented-mock-and-approved-real
+      behavior: En g6-checkout G6 evalúa cupones y promociones automáticas. Los cupones no aplicables devuelven couponValidation.valid=false y se conserva cualquier promoción automática; las promociones automáticas se envían a G5 como descuento sin inventar un código de cupón.
     inventory:
       status: implemented-mock-only
       behavior: La preparación revalida el contexto; PREPARED no representa pedido creado, pago ni reserva externa.
@@ -108,15 +108,15 @@ paths:
         implementation: 'CheckoutController.createQuote -> CheckoutService.createQuote'
         authentication: 'AuthGuard; customerId y carrito se resuelven desde el contexto autenticado.'
         ownership: 'addressId debe pertenecer al titular; cartVersion debe coincidir con el carrito vigente.'
-        downstreamCompatibility: 'Carrito G1 y validación de dirección del titular por la fuente de direcciones configurada (G7 o doble local). Cotización comercial y de envío con fixture/doble; sin ruta externa G6 verificada para cotizar.'
+        downstreamCompatibility: 'Carrito G1 y validación de dirección del titular por la fuente configurada. CHECKOUT_COMMERCE_SOURCE=g6 conserva checkout de solo lectura. CHECKOUT_COMMERCE_SOURCE=g6-checkout cotiza envío exacto con G2 y usa pedido G5; S/ 15.00 solo se conserva en checkout MOCK.'
         errorCodes:
           '400': [REQUEST_VALIDATION_ERROR, CART_VERSION_REQUIRED]
           '401': [UNAUTHENTICATED]
           '404': [ADDRESS_NOT_FOUND]
-          '409': [CART_NOT_FOUND, CART_CHANGED, CART_EMPTY, CART_OWNERSHIP_CONFLICT, NO_SHIPPING_COVERAGE, LINE_NOT_AVAILABLE]
+          '409': [CART_NOT_FOUND, CART_CHANGED, CART_EMPTY, CART_OWNERSHIP_CONFLICT, NO_SHIPPING_COVERAGE, SHIPPING_QUOTE_NOT_EXACT, LINE_NOT_AVAILABLE, PRICE_CHANGED]
           '503': [ADDRESS_SERVICE_UNAVAILABLE, QUOTE_UNAVAILABLE]
-        timeoutBehavior: 'Timeout de direcciones o cotización se normaliza a 503; no se acepta una cotización parcial.'
-        runtimeEvidence: 'La compra histórica con Ventas REAL usó cotización MOCK aun con direcciones G7 REAL. Cotización REAL NOT_RUN.'
+        timeoutBehavior: 'Timeout o respuesta inválida del proveedor de envío se normaliza a 503; no se acepta una cotización parcial ni estimada.'
+        runtimeEvidence: 'Pruebas sintéticas de contrato G2; cotización REAL NOT_RUN.'
       description: >-
         cartVersion es control optimista; el servidor obtiene el carrito y el
         titular de la sesión autenticada. No se aceptan importes del cliente.
@@ -183,7 +183,7 @@ paths:
         authentication: 'AuthGuard; operación y carrito se asocian al titular autenticado.'
         ownership: 'Idempotency-Key se restringe al titular; quoteId/cartVersion se verifican contra el contexto vigente.'
         idempotency: 'UUID con variante RFC; repetición idéntica recupera la operación, reutilización incompatible devuelve 409.'
-        downstreamCompatibility: 'G6 Inventory/revalidation (MOCK only); G7 Security.'
+        downstreamCompatibility: 'G6 Inventory/revalidation (MOCK por defecto; G6 REAL requiere aprobaciones explícitas); respuesta expone revalidationSource y revalidatedAt. No reserva stock.'
         errorCodes:
           '400': [IDEMPOTENCY_KEY_REQUIRED, SIMULATION_NOT_CONFIRMED, REQUEST_VALIDATION_ERROR, CART_VERSION_REQUIRED]
           '401': [UNAUTHENTICATED]
@@ -218,19 +218,23 @@ paths:
       description: >-
         La respuesta 202 representa un envío pendiente o resultado incierto;
         no equivale a pedido pagado. Solo un resultado autoritativo de Ventas
-        con estado PAGADO se expone como SUCCEEDED.
+        con estado PAGADO se expone como SUCCEEDED. En G6 checkout se recotiza
+        el envío exacto justo antes de enviar a Ventas. Si cambia el costo, se
+        persiste el nuevo total y se devuelve 409 SHIPPING_PRICE_CHANGED sin
+        crear el pedido; la persona debe confirmar y reenviar la marca de tiempo
+        de la cotización devuelta.
       x-traceability:
         featureIssues: ['#131', '#132']
         implementation: 'CheckoutController.createOrder -> CheckoutService.createOrder'
         authentication: 'AuthGuard; el checkoutOperationId debe pertenecer al titular autenticado.'
         ownership: 'La operación y carrito se consultan por customerId derivado del principal.'
         idempotency: 'Idempotency-Key UUID v4; la clave y el fingerprint impiden crear pedidos duplicados.'
-        downstreamCompatibility: 'G5 Sales según configuración; G7 Security.'
+        downstreamCompatibility: 'G5 Sales según configuración; para CHECKOUT_COMMERCE_SOURCE=g6-checkout requiere una cotización exacta G2 autorizada; el total confirmado es el que se envía a Ventas.'
         errorCodes:
           '400': [IDEMPOTENCY_KEY_REQUIRED, CONTACT_VALIDATION_ERROR]
           '401': [UNAUTHENTICATED]
           '404': [OPERATION_NOT_FOUND]
-          '409': [IDEMPOTENCY_KEY_REUSED, OPERATION_NOT_PREPARED, ORDER_CREATION_PENDING, ORDER_NOT_COMPLETED, QUOTE_EXPIRED, CHECKOUT_CONTEXT_CHANGED, PAGO_NO_COMPLETADO]
+          '409': [IDEMPOTENCY_KEY_REUSED, OPERATION_NOT_PREPARED, ORDER_CREATION_PENDING, ORDER_NOT_COMPLETED, QUOTE_EXPIRED, CHECKOUT_CONTEXT_CHANGED, PAGO_NO_COMPLETADO, SHIPPING_RATE_NOT_AUTHORIZED, SHIPPING_QUOTE_CONTEXT_UNAVAILABLE, SHIPPING_ADDRESS_CHANGED, SHIPPING_PRICE_CHANGED, NO_SHIPPING_COVERAGE, SHIPPING_QUOTE_NOT_EXACT]
           '429': [SALES_RATE_LIMITED]
           '503': [SALES_UNAVAILABLE, ORDER_CREATION_PENDING]
         timeoutBehavior: 'Timeout o respuesta incierta de creación/consulta mantiene el resultado no pagado: 202 con recoveryRequired cuando la operación queda incierta; nunca inferir SUCCEEDED.'
@@ -376,6 +380,84 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/OrdersRateLimited' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/orders/{orderId}/lines:
+    get:
+      operationId: getMyOrderLines
+      tags: [Sales]
+      summary: Consultar los productos de un pedido propio
+      description: >-
+        Lectura sin efectos. El BFF resuelve la sesión del comprador y Ventas
+        verifica la titularidad del pedido. Un pedido inexistente o ajeno
+        devuelve 404 ORDER_NOT_AVAILABLE.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Líneas históricas del pedido propio, con ficha de catálogo cuando se puede verificar.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [sku, quantity]
+                      properties:
+                        sku: { type: string, minLength: 1 }
+                        description: { type: string }
+                        quantity: { type: integer, minimum: 1 }
+                        purchaseUnitPrice:
+                          type: object
+                          additionalProperties: false
+                          description: Precio unitario guardado por Ventas al momento de la compra.
+                          required: [amount, currency]
+                          properties:
+                            amount: { type: number, minimum: 0 }
+                            currency: { type: string, pattern: '^[A-Z]{3}$' }
+                        product:
+                          type: object
+                          additionalProperties: false
+                          required: [productId, slug, name]
+                          description: Datos actuales del catálogo. Se omite si el checkout no conserva el vínculo con el SKU o el catálogo no lo confirma.
+                          properties:
+                            productId: { type: string, format: uuid }
+                            slug: { type: string, minLength: 1, maxLength: 120, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' }
+                            name: { type: string, minLength: 1 }
+                            image:
+                              type: object
+                              additionalProperties: false
+                              required: [url, alt]
+                              properties:
+                                url: { type: string, format: uri }
+                                alt: { type: string }
+              example:
+                data:
+                  - sku: SKU-POLO-AZUL-M
+                    quantity: 1
+                    product:
+                      productId: 11111111-1111-4111-8111-111111111111
+                      slug: polo-azul
+                      name: Polo azul
+                      image:
+                        url: https://images.example.org/polo-azul.jpg
+                        alt: Polo azul
+                  - sku: SKU-ANTERIOR
+                    quantity: 2
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/orders/{orderId}/tracking:
     get:
       operationId: getMyOrderTracking
@@ -402,6 +484,152 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/OrdersForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/orders/{orderId}/reorder-preview:
+    get:
+      operationId: previewReorder
+      tags: [Cart, Sales]
+      summary: Consultar artículos y precios vigentes para la recompra
+      description: Requiere un pedido propio elegible. No modifica el carrito ni reserva stock.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Artículos del pedido verificados para recompra
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [sku, quantity, status]
+                      properties:
+                        sku: { type: string }
+                        quantity: { type: integer, minimum: 1 }
+                        description: { type: string }
+                        product:
+                          type: object
+                          required: [productId, slug, name]
+                          properties:
+                            productId: { type: string, format: uuid }
+                            slug: { type: string }
+                            name: { type: string }
+                            variantLabel: { type: string, maxLength: 200 }
+                            image:
+                              type: object
+                              required: [url, alt]
+                              properties:
+                                url: { type: string, format: uri }
+                                alt: { type: string }
+                        status:
+                          type: string
+                          enum: [AVAILABLE, NOT_AVAILABLE, OUT_OF_STOCK, STOCK_LIMIT, COMMERCE_DATA_UNAVAILABLE]
+                        maxQuantity:
+                          type: integer
+                          minimum: 1
+                          maximum: 99
+                          description: Límite del carrito. El stock para la cantidad final se verifica al agregar.
+                        unitPrice: { $ref: '#/components/schemas/ReorderPrice' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/orders/{orderId}/reorder:
+    post:
+      operationId: reorderOrder
+      tags: [Cart, Sales]
+      summary: Volver a agregar al carrito los artículos disponibles de un pedido propio
+      description: >-
+        Requiere que la recompra esté habilitada en el entorno. Solo acepta pedidos
+        propios en estado PAGADO, EN_PREPARACION, DESPACHADO o ENTREGADO. La misma
+        Idempotency-Key UUID v4 para el mismo titular y pedido reproduce el resultado
+        original para la misma selección. Una selección distinta con la misma clave devuelve 409.
+        Si el precio cambió desde la vista previa, responde 409 antes de modificar el carrito.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - bearerAuth: []
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+            pattern: '^[A-Za-z0-9-]{1,100}$'
+        - $ref: '#/components/parameters/OrderIdempotencyKey'
+      requestBody:
+        required: false
+        description: Omitir o enviar un objeto vacío para repetir el pedido completo. Para recompra selectiva, enviar los artículos elegidos con el precio confirmado en la vista previa.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [sku, quantity, unitPrice]
+                    properties:
+                      sku: { type: string, pattern: '^[A-Za-z0-9._-]{1,100}$' }
+                      quantity: { type: integer, minimum: 1, maximum: 99 }
+                      unitPrice: { $ref: '#/components/schemas/ReorderPrice' }
+      responses:
+        '200':
+          description: Recompra aplicada o resultado idempotente reproducido
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [cartId, version, added, adjustments]
+                    properties:
+                      cartId: { type: string, format: uuid }
+                      version: { type: integer, minimum: 0 }
+                      added:
+                        type: array
+                        items:
+                          type: object
+                          required: [sku, quantity]
+                          properties:
+                            sku: { type: string }
+                            quantity: { type: integer, minimum: 1 }
+                      adjustments:
+                        type: array
+                        items:
+                          type: object
+                          required: [sku, reason]
+                          properties:
+                            sku: { type: string }
+                            reason:
+                              type: string
+                              enum: [NOT_AVAILABLE, OUT_OF_STOCK, STOCK_LIMIT, COMMERCE_DATA_UNAVAILABLE]
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/OrdersForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/OrdersRateLimited' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/webhooks/ventas/envios:
@@ -442,6 +670,16 @@ paths:
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    ordersSessionCookie:
+      type: apiKey
+      in: cookie
+      name: g1_session
+      description: Cookie de sesión opaca para desarrollo y pruebas.
+    ordersSessionCookieProd:
+      type: apiKey
+      in: cookie
+      name: __Host-g1_session
+      description: Cookie de sesión opaca con atributo Secure en producción.
     salesWebhookToken:
       type: apiKey
       in: header
@@ -528,6 +766,13 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorEnvelope' }
   schemas:
+    ReorderPrice:
+      type: object
+      additionalProperties: false
+      required: [amount, currency]
+      properties:
+        amount: { type: number, minimum: 0, exclusiveMinimum: true }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
     OrderSummary:
       type: object
       required: [orderId, state, total, createdAt]
@@ -607,6 +852,9 @@ components:
             fields:
               type: array
               items: { type: string }
+            previousShippingAmount: { type: number, minimum: 0 }
+            shippingQuote: { $ref: '#/components/schemas/ShippingPriceQuote' }
+            total: { $ref: '#/components/schemas/Money' }
     AddressInput:
       type: object
       additionalProperties: false
@@ -678,6 +926,11 @@ components:
           pattern: '^[A-Za-z0-9_-]+$'
           description: El DTO lo admite como opcional; el flujo G5 normal requiere un método efectivo.
         deliveryRecipient: { type: string, minLength: 2, maxLength: 120 }
+        shippingQuoteConfirmedAt:
+          type: string
+          format: date-time
+          maxLength: 40
+          description: Requerido en el reenvío cuando una recotización anterior cambió el costo; debe coincidir con shippingQuote.quotedAt.
         contact:
           type: object
           additionalProperties: false
@@ -702,14 +955,72 @@ components:
       properties:
         sku: { type: string, minLength: 1 }
         quantity: { type: integer, minimum: 1 }
+        productId: { type: string, minLength: 1 }
+        unitPrice: { $ref: '#/components/schemas/Money' }
+        availability: { type: string, enum: [AVAILABLE, STOCK_LOW, OUT_OF_STOCK, UNDETERMINED] }
+    QuoteSources:
+      type: object
+      additionalProperties: false
+      required: [pricing, shipping, benefits, inventoryRevalidation]
+      properties:
+        pricing: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
+        shipping: { type: string, enum: [G2_REAL, G5_FIXTURE, MOCK, NOT_QUOTED] }
+        benefits: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK, NOT_QUOTED] }
+        inventoryRevalidation: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
     SelectedBenefit:
       type: object
       additionalProperties: false
       required: [type, id, discount]
       properties:
-        type: { type: string, enum: [COUPON] }
+        type: { type: string, enum: [COUPON, PROMOTION] }
         id: { type: string, minLength: 1 }
         discount: { $ref: '#/components/schemas/Money' }
+        code: { type: string, minLength: 1, maxLength: 30 }
+    CouponValidation:
+      type: object
+      additionalProperties: false
+      required: [valid]
+      properties:
+        valid: { type: boolean }
+        reason: { type: string, minLength: 1 }
+    ShippingPriceQuote:
+      type: object
+      additionalProperties: false
+      required: [amount, currency, estimatedDays, quotedAt]
+      properties:
+        amount: { type: number, minimum: 0 }
+        currency: { type: string, enum: [PEN] }
+        estimatedDays: { type: integer, minimum: 0 }
+        quotedAt: { type: string, format: date-time }
+    G2ShippingQuoteSnapshot:
+      type: object
+      description: Snapshot interno devuelto por G2 y persistido con la operación de checkout.
+      additionalProperties: false
+      required: [destination, lines, amount, currency, estimatedDays, quotedAt]
+      properties:
+        destination:
+          type: object
+          additionalProperties: false
+          required: [street, district]
+          properties:
+            street: { type: string, minLength: 1 }
+            district: { type: string, minLength: 1 }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [sku, quantity]
+            properties:
+              sku: { type: string, minLength: 1 }
+              quantity: { type: integer, minimum: 1 }
+        amount: { type: number, minimum: 0 }
+        currency: { type: string, enum: [PEN] }
+        estimatedDays: { type: integer, minimum: 0 }
+        quotedAt: { type: string, format: date-time }
+        zoneName: { type: string }
+        estimatedDeliveryDate: { type: string, format: date }
     QuoteResult:
       type: object
       description: Cotización recalculada por el servidor a partir del carrito y proveedor.
@@ -739,7 +1050,10 @@ components:
               items: { $ref: '#/components/schemas/QuoteLine' }
             addressId: { type: string, minLength: 1 }
             cartVersion: { type: integer, minimum: 0 }
+            g2ShippingQuote: { $ref: '#/components/schemas/G2ShippingQuoteSnapshot' }
             selectedBenefit: { $ref: '#/components/schemas/SelectedBenefit' }
+            couponValidation: { $ref: '#/components/schemas/CouponValidation' }
+            sources: { $ref: '#/components/schemas/QuoteSources' }
     CheckoutOperation:
       type: object
       required: [checkoutOperationId, state]
@@ -751,6 +1065,7 @@ components:
         total: { $ref: '#/components/schemas/Money' }
         createdAt: { type: string, format: date-time }
         revalidatedAt: { type: string, format: date-time }
+        revalidationSource: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
         simulationConsent: { type: string, enum: [RECORDED] }
         failureCode: { type: string }
         recoveryRequired: { type: boolean }

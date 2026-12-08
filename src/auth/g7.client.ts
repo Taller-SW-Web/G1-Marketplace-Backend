@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiError } from '../http/api-error';
+import { g7ApimSubscriptionHeaders } from './g7-apim';
 
 export type G7Session = {
   accessToken: string; refreshToken: string; tokenType: 'Bearer'; expiresIn: number;
@@ -24,6 +25,7 @@ export class G7Client {
     let phase = 'configuration';
     try {
       const base = new URL(this.config.getOrThrow<string>('G7_API_URL'));
+      const apimHeaders = g7ApimSubscriptionHeaders(this.config.get('G7_APIM_SUBSCRIPTION_KEY'));
       const local = ['localhost', '127.0.0.1'].includes(base.hostname);
       if (base.username || base.password || base.search || base.hash
         || (base.protocol !== 'https:' && !(base.protocol === 'http:' && local
@@ -36,7 +38,8 @@ export class G7Client {
       response = await fetch(`${base.href.replace(/\/$/, '')}/${path}`, {
         method: body === undefined ? 'GET' : 'POST', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' } : {}),
+        headers: { Accept: 'application/json', ...apimHeaders,
+          ...(body !== undefined ? { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         ...(body !== undefined ? { body: form ? new URLSearchParams(body as Record<string, string>).toString() : JSON.stringify(body) } : {}),
       });

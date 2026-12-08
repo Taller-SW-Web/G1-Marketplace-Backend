@@ -1,0 +1,25 @@
+# G1 diagnostic logs for authorized QA
+
+`QA_DIAGNOSTIC_LOGS_ENABLED` is validated as `true|false` and defaults to `false`. Enable it only for an approved QA window, then disable it. Disabling stops new diagnostic events; it does not erase events already retained by the platform. Run #304 with this flag off, or with exactly the same setting for both artifacts.
+
+All new `QaDiagnostic` events are structured JSON and pass through an allowlist of metadata keys. They do not include request/response bodies, tokens, contact fields, addresses, order IDs, SKU values, email addresses, provider message IDs, or message content. `correlationId` values are either generated references, a stable SHA-256 prefix of a local operation/quote/order reference, or the opaque C-001 delivery tag. G1 acceptance of an email is not evidence of inbox receipt.
+
+## Evidence map
+
+| Plan issues / cases | G1 diagnostic evidence |
+| --- | --- |
+| #128, quote/preparation, stock/coupon/expiry/timeout negatives | `checkout_quote_finished` records source, line count, totals/currency, and expiry; G2/G6 `provider_call_started`/`provider_call_finished` and `provider_result` record operation, correlation, HTTP outcome, duration, validated quote/price/inventory metadata; `checkout_preparation_state` records `PREPARED`, source, totals, line count, and a content fingerprint. Rejections and DTO/guard failures are recorded by `api_diagnostic_rejection` with route, request ID, HTTP status, and safe error code. Use request logs to confirm no order-creation request occurred. |
+| #133, #134, #138, T‑V01; R‑01/R‑02; M1 portion of #295 | `checkout_operation_transition`, `checkout_order_submission_finished`, `checkout_order_finished`, and `checkout_operation_read_finished` capture claimed/submitted/succeeded/failed/pending/recovery states, safe error codes, and order states without order IDs. G5 create/read events share a hashed checkout-operation reference for create, read, timeout, and explicit replay. `api_diagnostic_rejection` captures owner/input negatives and response status. G5 `orders_list`/`order_detail` events capture real read status and safe result state. |
+| #167 / C‑001; #168/#169 evidence support | `mail_attempt_started` / `mail_attempt_finished` capture Brevo HTTP acceptance, rejection, or uncertainty with the C‑001 tag and duration. `c001_delivery_state` captures claim, suppression, unconfirmed result, and `SENT` state; `c001_reconciliation_finished` records lookup, no-match, and single-row reconciliation outcomes. These prove G1's own actions only—not receipt. #168 security scans/review and #169 documentation still require their specified artifacts/reviews. |
+| #213 | Existing catalog provider/request events record source and request/provider correlation; the new G6 diagnostic events apply specifically to Checkout/reorder calls. A G1 trace cannot prove G7 client issuance or G6-side grant/scope decisions. |
+| #295 CSAT portion | `csat_order_eligibility`, provider request events, and `csat_finished` record G5 eligibility/read outcome, the submit HTTP result, local/provider duplicate reconciliation, and the local `SUBMITTED` transition without feedback content or order/customer identifiers. |
+| #310 / #394 APIM portion | Existing HTTP access and catalog correlation events support locating the G1 side of an individual request. They do not prove APIM policy revision, subscription, cache HIT/MISS, JWT rejection boundary, or `Retry-After`; retain the approved APIM evidence separately. |
+| #315 | Existing `security_user_event_processed`, `security_user_event_duplicate`, `security_user_event_retried`, and `security_user_event_dead_lettered` events record G1 consumer outcomes, retry count/backoff, and correlation. Broker queue depth/delivery, actual DLQ placement, and publisher evidence must come from the dedicated QA broker/publisher. |
+| #394 H‑05 portion | Existing `shipment_webhook_processed`, `shipment_webhook_persistence_failed`, and rejection events record G1 webhook handling and correlation. Preserve this separately from RabbitMQ evidence; G1 logs do not prove the sender's retry policy. |
+| #304 | Diagnostic flag stays off (or is identical in both runs). Performance evidence comes from the approved isolated runner and resource measurements, not application diagnostics. |
+
+## Correlating a run
+
+Use the Render QA service's execution/request logs for the matching UTC window, not build logs. Join `requestId` with G1 HTTP access logs; join provider calls with the emitted provider `correlationId`; join checkout state transitions and G5 calls by the same hashed operation correlation. When the provider has its own independent reference, correlate the layers by the approved request/correlation headers and UTC timestamps; do not assume unrelated IDs are equal. Sanitize all evidence before sharing it and do not publish raw IDs or provider receipts.
+
+These events are instrumentation, not authorization to deploy, call external services, create orders, send email, publish broker events, or close issues. Existing guards remain unchanged; in particular, G5 order creation still requires a `G2_REAL` shipping quote.

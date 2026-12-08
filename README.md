@@ -127,11 +127,19 @@ Las pruebas Jest usan SWC para transformar TypeScript; el build de producción N
 
 `DATABASE_URL` es obligatorio al arrancar. `CORS_ORIGINS` acepta orígenes separados por coma; en Render debe configurarse en el dashboard antes de permitir llamadas desde el frontend. Las migraciones siguen gestionándose con `prisma migrate deploy` durante el arranque del servicio; este setup no cambia el esquema ni las migraciones.
 
+### Benchmark local del catálogo (MOCK)
+
+`npm run perf:local` sólo ejecuta el cliente: primero compila y arranca el backend MOCK en `127.0.0.1:10000`, con `CATALOG_CACHE_TTL_MS=0`. Luego ejecuta el comando desde otra terminal. Consulta la [guía de arranque y medición local](docs/performance/h5-304.md#ejecución-local-del-runner-mock). No uses `localhost` ni un entorno desplegado; el runner sólo acepta HTTP sobre IP loopback. La salida no es evidencia de aceptación de #304.
+
 ### F-028 — historial de pedidos (corte local H3)
 
 Los endpoints `GET /api/v1/orders/me?page=0&pageSize=10` y `GET /api/v1/orders/:orderId` exigen bearer JWT y usan el `sub` autenticado; no aceptan identidad por header/query/body y `clienteId` no es un parámetro válido. En desarrollo/pruebas, `ORDERS_SOURCE=mock` sirve fixtures sólo a principals sintéticos conocidos; `mock` se rechaza en producción. Las respuestas llevan `Cache-Control: no-store`.
 
 El modo `real` llama `GET /api/v1/pedidos/me` con el mismo token de usuario y traduce la paginación local (base 0) a G5 (base 1); el detalle también reenvía el JWT de cliente. Checkout puede seleccionar G5 con `CHECKOUT_SALES_SOURCE=g5`, pero exige `AUTH_ENABLED=true`, `USE_MOCKS=false`, `CHECKOUT_ADDRESS_SOURCE=g7`, `G5_SALES_INTEGRATION_APPROVED=true`, un origen `VENTAS_BASE_URL` HTTPS y credenciales G7 de servicio en el gestor privado. Los defaults mantienen G5 desactivado. El POST usa `client_credentials` de G7 sin pedir `scope` ni `audience`; lecturas usan el JWT del comprador. El mapeo falla cerrado si faltan precio/producto, método de pago o importes coherentes. El fallback contractual `PROD-101`/`SKU-AUR-01` es opt-in y está sujeto a cotización válida. La preparación local, sus límites y pruebas están en [H5-G5-CHECKOUT-PREPARE.md](docs/evidencias/H5/H5-G5-CHECKOUT-PREPARE.md); no acredita disponibilidad ni homologación runtime con G5/G7 y no autoriza despliegue o creación de pedidos.
+
+`CHECKOUT_COMMERCE_SOURCE=g6` conserva el modo de solo lectura de un SKU. El modo `g6-checkout` consulta G6 para precio, stock y promociones, G2 para el envío exacto y G5 para crear el pedido; un envío MOCK no autoriza un pedido REAL. No requiere `CHECKOUT_G5_TEST_FIXTURE`.
+
+El modo multilínea se habilita con `CHECKOUT_G6_MULTILINE_ENABLED=true` solo después de comprobar en QA `POST /api/v1/inventario/disponibilidad/comercial/verificar` con el grant de Marketplace y las aprobaciones existentes. Por defecto se conserva el checkout de un SKU. Con el flag activo se usa el `productId` guardado en cada línea (si falta, hay que volver a agregar el producto), no `CHECKOUT_G6_SKU`/`CHECKOUT_G6_PRODUCT_ID`. G1 cotiza un carrito de hasta 100 líneas, el límite de la consulta G6; el máximo operativo en conjunto debe validarse con los proveedores. Antes de preparar, G1 verifica nuevamente cantidades y precios. Si cambia un precio, se requiere otra cotización; no se crean pedidos parciales ni se reserva inventario durante la preparación.
 
 ---
 
@@ -158,7 +166,7 @@ Se incorpora el carrito del develop actual sin sustituir el catálogo. Se restau
 
 ## Configuración de autenticación en Render
 
-El servicio requiere `AUTH_ISSUER` y `AUTH_JWKS_URL` como variables de entorno. En `render.yaml` quedan marcadas como `sync: false`: deben configurarse con los valores del issuer y el endpoint JWKS entregados por Seguridad/Ops; no usar los valores locales de `.env.example` en producción. El despliegue falla de forma cerrada si faltan o no corresponden al token recibido.
+El servicio requiere `AUTH_ISSUER` y `AUTH_JWKS_URL` como variables de entorno. Para G7 por APIM, configurar `G7_API_URL=https://g7-seguridad-apim.azure-api.net/seguridad/v1` y la clave privada `G7_APIM_SUBSCRIPTION_KEY`; la clave se envía como `Ocp-Apim-Subscription-Key` en las solicitudes a G7, incluido el token, y nunca al frontend. En `render.yaml`, la clave, el issuer y JWKS quedan como `sync: false`: configurar issuer/JWKS con los valores confirmados por Seguridad/Ops o dejar que se deriven de `G7_API_URL`. No usar los valores locales de `.env.example` en producción. El despliegue falla de forma cerrada si falta la clave o si issuer/JWKS no corresponden al token recibido.
 
 ## Conexión parcial G6 — demo H3 (17/10/2026)
 

@@ -156,6 +156,7 @@ test("client_credentials mode obtains one scoped token and attaches it only to G
     NODE_ENV: "production",
     PRODUCTOS_AUTH_MODE: "client-credentials",
     G7_TOKEN_URL: g7TokenUrl,
+    G7_APIM_SUBSCRIPTION_KEY: "synthetic-apim-key",
     PRODUCTOS_CLIENT_SECRET: "synthetic-test-secret",
   }, async (url, options) => {
     requests.push({ url, options });
@@ -181,6 +182,7 @@ test("client_credentials mode obtains one scoped token and attaches it only to G
   const tokenRequest = tokenRequests[0];
   expect(tokenRequest.options.method).toBe("POST");
   expect(new Headers(tokenRequest.options.headers).get("Content-Type")).toBe("application/x-www-form-urlencoded");
+  expect(new Headers(tokenRequest.options.headers).get("Ocp-Apim-Subscription-Key")).toBe("synthetic-apim-key");
   const form = new URLSearchParams(String(tokenRequest.options.body));
   expect(form.get("grant_type")).toBe("client_credentials");
   expect(form.get("client_id")).toBe("modulo-marketplace");
@@ -220,6 +222,7 @@ test("client_credentials mode never falls back to a configured static token afte
     PRODUCTOS_AUTH_MODE: "client-credentials",
     PRODUCTOS_SERVICE_TOKEN: "stale-static-token-must-not-be-used",
     G7_TOKEN_URL: "https://g7.example/api/v1/auth/token",
+    G7_APIM_SUBSCRIPTION_KEY: "synthetic-apim-key",
     PRODUCTOS_CLIENT_SECRET: "synthetic-test-secret",
   }, async (url) => {
     if (url.hostname === "g7.example") return new Response(

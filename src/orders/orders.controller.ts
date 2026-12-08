@@ -1,9 +1,17 @@
 import {
   Controller,
+  BadRequestException,
+  ForbiddenException,
   HttpException,
   UnauthorizedException,
+  NotFoundException,
+  Optional,
+  Body,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
+  Post,
   Query,
   Res,
   Req,
@@ -12,6 +20,9 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { parseOrdersQuery } from './dto/orders-query.dto';
 import { OrdersService } from './orders.service';
+import { ReorderService } from './reorder.service';
+import { parseReorderSelection } from './reorder-selection';
+import { OrderLineProductsService } from './order-line-products.service';
 import { AuthGuard } from '../security/auth.guard';
 import { AuthenticatedRequest } from '../security/auth.types';
 
@@ -29,6 +40,8 @@ export class OrdersController {
   constructor(
     private readonly orders: OrdersService,
     private readonly config: ConfigService,
+    private readonly reorders: ReorderService,
+    @Optional() private readonly lineProducts?: OrderLineProductsService,
   ) {}
 
   @Get('me')
@@ -64,6 +77,33 @@ export class OrdersController {
       return await this.orders.getOrderForCustomer(customerId, orderId, token);
     } catch (error) {
       this.setRetryAfter(response, error);
+      if (error instanceof ForbiddenException || error instanceof NotFoundException) {
+        throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
+      }
+      throw error;
+    }
+  }
+
+  @Get(':orderId/lines')
+  async getOrderLines(
+    @Req() request: AuthenticatedRequest,
+    @Param('orderId') orderId: string,
+    @Res({ passthrough: true }) response: ResponseHeaders,
+  ) {
+    response.setHeader('Cache-Control', 'no-store');
+    const { customerId, token } = this.buyerSession(request);
+    try {
+      const order = await this.orders.getOrderForReorder(customerId, orderId, token);
+      if (order.orderId !== orderId) throw new NotFoundException();
+      const data = this.lineProducts
+        ? await this.lineProducts.enrich(customerId, orderId, order.lines)
+        : order.lines;
+      return { data };
+    } catch (error) {
+      this.setRetryAfter(response, error);
+      if (error instanceof ForbiddenException || error instanceof NotFoundException) {
+        throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
+      }
       throw error;
     }
   }
@@ -86,6 +126,45 @@ export class OrdersController {
       this.setRetryAfter(response, error);
       throw error;
     }
+  }
+
+  @Get(':orderId/reorder-preview')
+  async previewReorder(
+    @Req() request: AuthenticatedRequest,
+    @Param('orderId') orderId: string,
+    @Res({ passthrough: true }) response: ResponseHeaders,
+  ) {
+    response.setHeader('Cache-Control', 'no-store');
+    const { customerId, token } = this.buyerSession(request);
+    try {
+      return await this.reorders.preview(customerId, orderId, token, this.lineProducts);
+    } catch (error) {
+      this.setRetryAfter(response, error);
+      throw error;
+    }
+  }
+
+  @Post(':orderId/reorder')
+  @HttpCode(HttpStatus.OK)
+  async reorder(
+    @Req() request: AuthenticatedRequest,
+    @Param('orderId') orderId: string,
+    @Body() body: unknown,
+  ) {
+    const { customerId, token } = this.buyerSession(request);
+    if (!/^[A-Za-z0-9-]{1,100}$/.test(orderId)) {
+      throw new BadRequestException({ error: { code: 'INVALID_ORDER_ID' } });
+    }
+    const selection = parseReorderSelection(body);
+    const rawKey = request.headers['idempotency-key'];
+    const idempotencyKey = Array.isArray(rawKey) ? rawKey[0] : rawKey;
+    if (typeof idempotencyKey !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) {
+      throw new BadRequestException({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' } });
+    }
+    return selection
+      ? this.reorders.reorder(customerId, orderId, idempotencyKey, token, selection)
+      : this.reorders.reorder(customerId, orderId, idempotencyKey, token);
   }
 
   private buyerSession(request: AuthenticatedRequest): { customerId: string; token: string } {

@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { RealWishlistCatalog, WISHLIST_G6_REVISION, WISHLIST_G6_VERSION } from './real-wishlist-catalog';
+import { catalogTestJwt } from '../../test/fixtures/g7-catalog-jwt';
 
 describe('G6 wishlist projection and quantity contract (simulated HTTP)', () => {
   const original = global.fetch;
@@ -102,22 +103,28 @@ describe('G6 wishlist projection and quantity contract (simulated HTTP)', () => 
 
   it('obtains one G7 token with both commerce scopes and never sends it to public Catalog', async () => {
     const publicId = '2ee6399e-2333-5916-847b-f6d2a0f03527';
+    const issuedCommerceToken = catalogTestJwt({
+      aud: ['api-despacho', 'api-productos', 'api-ventas'],
+      scope: 'precios:leer inventario:disponibilidad:leer',
+    });
     config.PRODUCTOS_AUTH_MODE = 'public-read-only';
     config.WISHLIST_COMMERCE_AUTH_MODE = 'client-credentials';
     config.G7_TOKEN_URL = 'http://127.0.0.1/api/v1/auth/token';
+    config.G7_APIM_SUBSCRIPTION_KEY = 'synthetic-apim-key';
     config.PRODUCTOS_CLIENT_SECRET = 'synthetic-secret';
     reply.mockImplementation(async (url: URL, options: RequestInit) => {
-      if (url.pathname === '/api/v1/auth/token') return json({ accessToken: 'issued-commerce-token', tokenType: 'Bearer',
+      if (url.pathname === '/api/v1/auth/token') return json({ accessToken: issuedCommerceToken, tokenType: 'Bearer',
         expiresIn: 3600, scopes: ['precios:leer', 'inventario:disponibilidad:leer'] });
       if (url.pathname.includes('/productos/')) return json({ ...product, product_id: publicId });
       if (url.pathname.includes('/precios/')) return json(price);
-      expect(new Headers(options.headers).get('Authorization')).toBe('Bearer issued-commerce-token');
+      expect(new Headers(options.headers).get('Authorization')).toBe(`Bearer ${issuedCommerceToken}`);
       return json({ items: [{ sku: 'SKU1', status: 'DISPONIBLE' }] });
     });
 
     await expect(catalog.project(publicId)).resolves.toMatchObject({ availability: 'AVAILABLE' });
     const tokenCalls = reply.mock.calls.filter(([url]: [URL]) => url.pathname === '/api/v1/auth/token');
     expect(tokenCalls).toHaveLength(1);
+    expect(new Headers(tokenCalls[0][1].headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
     expect(new URLSearchParams(String(tokenCalls[0][1].body)).get('scope'))
       .toBe('precios:leer inventario:disponibilidad:leer');
     const detailCall = reply.mock.calls.find(([url]: [URL]) => url.pathname.includes('/productos/'));
@@ -167,5 +174,52 @@ describe('G6 wishlist projection and quantity contract (simulated HTTP)', () => 
     await expect(catalog.project('P1')).resolves.toMatchObject({ price: { amount: 100, currency: 'PEN' } });
     expect(peak).toBe(4);
     await expect(catalog.resolveSku('P1')).rejects.toMatchObject({ status: 422 });
+  });
+
+  it('supports client-credentials for catalog reads alongside commerce reads', async () => {
+    const publicId = '2ee6399e-2333-5916-847b-f6d2a0f03527';
+    const issuedCatalogToken = catalogTestJwt({
+      aud: ['api-productos'],
+      scope: 'catalogo:leer',
+    });
+    const issuedCommerceToken = catalogTestJwt({
+      aud: ['api-despacho', 'api-productos', 'api-ventas'],
+      scope: 'precios:leer inventario:disponibilidad:leer',
+    });
+    config.PRODUCTOS_AUTH_MODE = 'client-credentials';
+    config.WISHLIST_COMMERCE_AUTH_MODE = 'client-credentials';
+    config.G7_TOKEN_URL = 'http://127.0.0.1/api/v1/auth/token';
+    config.G7_APIM_SUBSCRIPTION_KEY = 'synthetic-apim-key';
+    config.PRODUCTOS_CLIENT_SECRET = 'synthetic-secret';
+    reply.mockImplementation(async (url: URL, options: RequestInit) => {
+      if (url.pathname === '/api/v1/auth/token') {
+        const scope = new URLSearchParams(String(options.body)).get('scope') ?? 'catalogo:leer';
+        const token = scope === 'catalogo:leer' ? issuedCatalogToken : issuedCommerceToken;
+        return json({ accessToken: token, tokenType: 'Bearer', expiresIn: 3600, scopes: scope.split(' ') });
+      }
+      if (url.pathname.includes('/productos/')) {
+        return json({ ...product, product_id: publicId });
+      }
+      if (url.pathname.includes('/precios/')) return json(price);
+      return json({ items: [{ sku: 'SKU1', status: 'DISPONIBLE' }] });
+    });
+
+    await expect(catalog.project(publicId)).resolves.toMatchObject({
+      name: 'Producto',
+      slug: 'producto',
+      price: { amount: 80, currency: 'PEN' },
+      availability: 'AVAILABLE',
+    });
+    const productCall = reply.mock.calls.find(([url]: [URL]) => url.pathname.includes('/productos/'));
+    expect(new Headers(productCall?.[1]?.headers).get('Authorization')).toBe(`Bearer ${issuedCatalogToken}`);
+    const commerceCalls = reply.mock.calls.filter(([url]: [URL]) => url.pathname.includes('/precios/') || url.pathname.includes('/inventario/'));
+    expect(commerceCalls).toHaveLength(2);
+    for (const [, opts] of commerceCalls) {
+      expect(new Headers(opts.headers).get('Authorization')).toBe(`Bearer ${issuedCommerceToken}`);
+    }
+    const tokenScopes = reply.mock.calls
+      .filter(([url]: [URL]) => url.pathname === '/api/v1/auth/token')
+      .map(([, opts]: [URL, RequestInit]) => new URLSearchParams(String(opts.body)).get('scope'));
+    expect(tokenScopes).toEqual([null, 'precios:leer inventario:disponibilidad:leer']);
   });
 });

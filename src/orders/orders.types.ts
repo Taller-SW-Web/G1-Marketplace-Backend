@@ -10,6 +10,27 @@ export interface OrderSummary {
   createdAt: string;
 }
 
+export interface HistoricalOrderLine {
+  purchaseUnitPrice?: OrderTotal;
+  sku: string;
+  description?: string;
+  quantity: number;
+}
+
+export interface OrderLineView extends HistoricalOrderLine {
+  product?: {
+    productId: string;
+    slug: string;
+    name: string;
+    variantLabel?: string;
+    image?: { url: string; alt: string };
+  };
+}
+
+export interface ReorderOrder extends OrderSummary {
+  lines: HistoricalOrderLine[];
+}
+
 export interface OrdersPage {
   number: number;
   size: number;
@@ -39,6 +60,7 @@ export interface OrdersProvider {
     accessToken?: string,
   ): Promise<OrdersHistoryResponse>;
   getForCustomer(orderId: string, accessToken?: string, customerId?: string): Promise<OrderSummary>;
+  getForReorder?(orderId: string, accessToken?: string, customerId?: string): Promise<ReorderOrder>;
 }
 
 export const ORDERS_PROVIDER = Symbol('ORDERS_PROVIDER');

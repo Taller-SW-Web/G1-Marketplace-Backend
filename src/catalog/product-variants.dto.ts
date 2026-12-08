@@ -38,6 +38,7 @@ export interface ProductVariantDTO {
 export interface ProductVariantsDTO {
   productId: string;
   hasVariants: boolean;
+  baseSku?: string;
   attributes: VariantAttributeDTO[];
   variants: ProductVariantDTO[];
 }
@@ -90,8 +91,10 @@ export function isProductVariantsResponse(
   }
 
   if (!data.hasVariants) {
-    return data.attributes.length === 0 && data.variants.length === 0;
+    return data.attributes.length === 0 && data.variants.length === 0 &&
+      (data.baseSku === undefined || isNonEmptyString(data.baseSku));
   }
+  if (data.baseSku !== undefined) return false;
   if (data.attributes.length === 0 || data.variants.length === 0) return false;
 
   const attributeValues = new Map<string, Set<string>>();

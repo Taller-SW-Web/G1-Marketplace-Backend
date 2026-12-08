@@ -56,4 +56,17 @@ export class MockOrdersProvider implements OrdersProvider {
       createdAt: order.createdAt,
     };
   }
+
+  async getForReorder(orderId: string, _accessToken?: string, customerId?: string) {
+    const order = MOCK_ORDERS.find((candidate) => candidate.orderId === orderId);
+    if (!order) throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
+    if (order.ownerCustomerId !== customerId) throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
+    return {
+      orderId: order.orderId,
+      state: order.state,
+      total: order.total,
+      createdAt: order.createdAt,
+      lines: order.lines.map((line) => ({ ...line })),
+    };
+  }
 }
