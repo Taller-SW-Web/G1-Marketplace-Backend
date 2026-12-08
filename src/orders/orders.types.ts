@@ -11,6 +11,7 @@ export interface OrderSummary {
 }
 
 export interface HistoricalOrderLine {
+  purchaseUnitPrice?: OrderTotal;
   sku: string;
   description?: string;
   quantity: number;
