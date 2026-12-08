@@ -151,6 +151,29 @@ describe('G5OrdersProvider', () => {
     expect(serialized).not.toContain('CARD-FIXTURE-001');
   });
 
+  it('projects only the buyer-facing delivery and dated order history', async () => {
+    http.get.mockReturnValue(of({ status: 200, data: {
+      pedidoId: 'PED-2026-00001', estado: 'DESPACHADO', fechaCreacion: '2026-11-24T15:00:00Z',
+      envio: { direccion: 'Avenida de prueba 123', distrito: 'Chorrillos', provincia: 'Lima', referencia: 'private reference' },
+      historialEstados: [
+        { estado: 'DESPACHADO', fecha: '2026-11-25T11:00:00Z', actor: 'private actor' },
+        { estado: 'PAGADO', fecha: '2026-11-24T15:15:00Z', motivo: 'private reason' },
+        { estado: 'ENTREGADO', fecha: 'not a date' },
+      ],
+      pago: { total: 91.9, moneda: 'PEN', subtotal: 89.9, descuentoCupon: 10, costoEnvio: 12 },
+    } }));
+    const order = await provider.getForCustomer('PED-2026-00001', 'user-token-A', 'customer-a');
+    expect(JSON.parse(JSON.stringify(order))).toMatchObject({
+      delivery: { address: 'Avenida de prueba 123', district: 'Chorrillos', province: 'Lima' },
+      payment: { subtotal: 89.9, discount: 10, shipping: 12 },
+      history: [
+        { state: 'PAGADO', at: '2026-11-24T15:15:00.000Z' },
+        { state: 'DESPACHADO', at: '2026-11-25T11:00:00.000Z' },
+      ],
+    });
+    expect(JSON.stringify(order)).not.toContain('private');
+  });
+
   it('waits for Retry-After before retrying a rate-limited customer read', async () => {
     const limited = Object.assign(new Error('rate limited'), { response: {
       status: 429, headers: { 'retry-after': '0' }, data: {},
