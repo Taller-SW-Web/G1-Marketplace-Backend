@@ -19,6 +19,7 @@ El `servers[0].url` declara el origen backend confirmado que debe quedar configu
 | Path en OpenAPI | URL pública con sufijo `v1` | Ruta backend |
 | --- | --- | --- |
 | `/catalog/products` | `/v1/catalog/products` | `/api/v1/catalog/products` |
+| `/orders/{orderId}/lines` | `/v1/orders/{orderId}/lines` | `/api/v1/orders/{orderId}/lines` |
 | `/cart/current` | `/v1/cart/current` | `/api/cart/current` |
 | `/health` | `/v1/health` | `/health` |
 | `/docs/specs` | `/v1/docs/specs` | `/docs/specs` |
@@ -29,7 +30,8 @@ La policy copia los query parameters. Los 18 aliases de carrito siguen marcados 
 
 ## Seguridad incluida en el candidato
 
-- `validate-jwt` se aplica solo a las **25 operaciones cuya seguridad OpenAPI exige Bearer en todas las alternativas** y exige el claim `tipo=acceso`, igual que `AuthGuard`. Los paths públicos, los flujos con cookies, las operaciones de carrito que permiten acceso anónimo, el webhook y las métricas no se bloquean por un JWT genérico.
+- `validate-jwt` se aplica solo a las **24 operaciones cuya seguridad OpenAPI exige Bearer en todas las alternativas** y exige el claim `tipo=acceso`, igual que `AuthGuard`. Los paths públicos, los flujos con cookies, las operaciones de carrito que permiten acceso anónimo, el webhook y las métricas no se bloquean por un JWT genérico.
+- La consulta de líneas deja pasar la cookie original al BFF para que valide la sesión y obtenga el token. El BFF también admite un Bearer explícito.
 - El BFF continúa siendo responsable de validar cookies, el token del webhook y las credenciales de cada servicio.
 - `GET /metrics` conserva `x-internal: true` y el esquema `X-Metrics-Token`. La policy candidata devuelve `401` antes de enrutar si el token no coincide con el Named Value secreto `metrics-api-key`; ese Named Value debe contener exactamente el mismo secreto que el `METRICS_API_KEY` del backend. No se incluye ningún valor secreto.
 - Se conserva la configuración documentada de CORS, correlación, límite de 60 llamadas por minuto y caché limitada a `GET /v1/health` y `GET /v1/docs/specs`. La suscripción APIM debe seguir requerida con el header `api-key`.
@@ -43,6 +45,15 @@ La policy en `azure-apim/policies/api-policy.xml` no se modifica. El XML de `mar
 En QA, verificar la caché externa con lecturas repetidas de `/v1/health` y `/v1/docs/specs`; probar `/v1/cart/current` y `/v1/carts/current`, y confirmar que `GET /v1/catalog/products?page=0&pageSize=10` llega al backend con ambos query params intactos. Para `/v1/metrics`, probar token ausente e inválido (401) y token válido (APIM permite llegar al BFF, que vuelve a validar el secreto). Estos checks de runtime siguen pendientes; los checks offline solo inspeccionan la policy candidata. Por eso el artefacto no certifica que el APIM activo esté listo para tráfico.
 
 No usar [`marketplace-bff-v1.subset.openapi.yaml`](./marketplace-bff-v1.subset.openapi.yaml) ni [`v1-backend-rewrite.policy.xml`](./v1-backend-rewrite.policy.xml) para esta importación completa: son candidatos históricos para un subset de 41 operaciones y sus paths incluyen `/v1`, por lo que no corresponden al API con sufijo `v1`.
+
+### Retest de líneas de pedido en APIM QA
+
+Tras aplicar el contrato y la policy, comprobar que ninguna policy heredada exige Bearer en esta operación. Usar el mismo pedido sintético propio y la misma suscripción APIM en las dos solicitudes a `GET /v1/orders/{orderId}/lines`:
+
+1. Enviar solo la cookie de sesión válida del titular (`g1_session` o `__Host-g1_session`, según el entorno), sin `Authorization`. Esperar 200 con las líneas en `data` y `Cache-Control: no-store`.
+2. Repetir sin cookie ni `Authorization`. Esperar 401 del BFF.
+
+Registrar el estado HTTP, la hora y el identificador de correlación de cada solicitud. El 401 debe poder correlacionarse con el backend para distinguirlo de un rechazo de APIM. Omitir cookies, tokens y la clave de suscripción de la evidencia.
 
 ## Generación y validación offline
 

@@ -386,8 +386,13 @@ paths:
       tags: [Sales]
       summary: Consultar los productos de un pedido propio
       description: >-
-        Lectura sin efectos. Ventas verifica la titularidad del pedido. Un pedido
-        inexistente o ajeno devuelve 404 ORDER_NOT_AVAILABLE.
+        Lectura sin efectos. El BFF resuelve la sesión del comprador y Ventas
+        verifica la titularidad del pedido. Un pedido inexistente o ajeno
+        devuelve 404 ORDER_NOT_AVAILABLE.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/OrderId'
       responses:
@@ -551,6 +556,16 @@ paths:
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    ordersSessionCookie:
+      type: apiKey
+      in: cookie
+      name: g1_session
+      description: Cookie de sesión opaca para desarrollo y pruebas.
+    ordersSessionCookieProd:
+      type: apiKey
+      in: cookie
+      name: __Host-g1_session
+      description: Cookie de sesión opaca con atributo Secure en producción.
     salesWebhookToken:
       type: apiKey
       in: header

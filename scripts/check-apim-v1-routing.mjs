@@ -96,7 +96,21 @@ const orderLines = openapi.paths[orderLinesPath]?.get;
 assert.equal(orderLines?.operationId, 'getMyOrderLines', 'F-028 must be registered as a GET under the v1 API');
 assert.equal(policyBackendPath(orderLinesPath.replace('{orderId}', 'PED-2026-00109')),
   '/api/v1/orders/PED-2026-00109/lines', 'The rewrite must preserve the order ID');
-assert.ok(policyBearerOperations.includes(`GET ${orderLinesPath}`), 'Order lines must require Bearer at APIM');
+const orderLinesCredentials = orderLines.security.map((requirement) => {
+  const [name] = Object.keys(requirement);
+  assert.deepEqual(requirement, { [name]: [] }, 'Each credential must work on its own');
+  const scheme = openapi.components.securitySchemes[name];
+  if (bearerSchemes.has(name)) return 'bearer';
+  assert.equal(scheme?.type, 'apiKey');
+  assert.equal(scheme?.in, 'cookie');
+  return scheme.name;
+}).sort();
+assert.deepEqual(orderLinesCredentials, ['__Host-g1_session', 'bearer', 'g1_session']);
+assert.ok(!policyBearerOperations.includes(`GET ${orderLinesPath}`),
+  'Order lines must reach the backend with just a session cookie');
+assert.doesNotMatch(policy, /<set-header\b[^>]*name="Cookie"/iu,
+  'APIM must forward the original session cookie');
+assert.ok(orderLines.responses['401'], 'The backend must advertise unauthenticated responses');
 assert.match(policy, /<validate-jwt header-name="Authorization" failed-validation-httpcode="401"/u);
 assert.match(policy, /<openid-config url="https:\/\/g7-auth-service\.onrender\.com\/api\/v1\/auth\/\.well-known\/openid-configuration" \/>/u);
 assert.match(policy, /<issuer>https:\/\/g7-auth-service\.onrender\.com\/api\/v1\/auth<\/issuer>/u);
