@@ -5,7 +5,7 @@ import { AxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
 import { randomUUID } from 'node:crypto';
 import { ApiError } from '../../http/api-error';
-import { OrdersHistoryResponse, OrdersProvider, ListOrdersQuery, ReorderOrder } from '../orders.types';
+import { OrderDetail, OrdersHistoryResponse, OrdersProvider, ListOrdersQuery, ReorderOrder } from '../orders.types';
 import { diagnosticCorrelation, qaDiagnostic } from '../../observability/qa-diagnostic-log';
 
 type G5Order = {
@@ -85,7 +85,7 @@ export class G5OrdersProvider implements OrdersProvider {
     }
   }
 
-  async getForCustomer(orderId: string, accessToken?: string, _customerId?: string): Promise<NonNullable<ReturnType<typeof mapOrder>>> {
+  async getForCustomer(orderId: string, accessToken?: string, _customerId?: string): Promise<OrderDetail> {
     const correlationId = diagnosticCorrelation(orderId);
     const startedAt = Date.now();
     const base = this.baseUrl();
@@ -118,7 +118,7 @@ export class G5OrdersProvider implements OrdersProvider {
       qaDiagnostic('sales_order_result', { provider: 'G5', operation: 'order_detail', correlationId,
         orderState: mapped.state, totalAmount: mapped.total.amount, currency: mapped.total.currency,
         createdAt: mapped.createdAt, outcome: 'response_validated' });
-      return mapped;
+      return { ...mapped, ...mapDetailFields(response.data, response.data.pago, mapped.total.amount) };
     } catch (error) {
       const diagnosticStatus = upstreamStatus ?? (error as AxiosError).response?.status;
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'order_detail', correlationId,
@@ -235,6 +235,45 @@ function readRetryAfter(value: unknown): number | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const publicStates = new Set<string>(['CREADO', 'PAGADO', 'EN_PREPARACION', 'DESPACHADO', 'ENTREGADO', 'ANULADO']);
+
+function mapDetailFields(data: Record<string, unknown>, pago: Record<string, unknown>, total: number) {
+  const payment = {
+    subtotal: asAmount(pago.subtotal),
+    discount: asAmount(pago.descuentoCupon),
+    shipping: asAmount(pago.costoEnvio),
+  };
+  const { subtotal, discount, shipping } = payment;
+  const reconciles = subtotal === undefined || discount === undefined || shipping === undefined ||
+    Math.round(subtotal * 100) - Math.round(discount * 100) + Math.round(shipping * 100) === Math.round(total * 100);
+  const envio = isRecord(data.envio) ? data.envio : {};
+  const delivery = {
+    address: asDeliveryText(envio.direccion, 300),
+    district: asDeliveryText(envio.distrito, 100),
+    province: asDeliveryText(envio.provincia, 100),
+    department: asDeliveryText(envio.departamento, 100),
+  };
+  const history = Array.isArray(data.historialEstados) ? data.historialEstados.flatMap((event): NonNullable<OrderDetail['history']> => {
+    if (!isRecord(event) || typeof event.estado !== 'string' || !publicStates.has(event.estado) ||
+        typeof event.fecha !== 'string' || !Number.isFinite(Date.parse(event.fecha))) return [];
+    return [{ state: event.estado as NonNullable<OrderDetail['history']>[number]['state'], at: new Date(event.fecha).toISOString() }];
+  }).sort((a, b) => a.at.localeCompare(b.at)) : [];
+
+  return {
+    ...(reconciles && Object.values(payment).some((value) => value !== undefined) ? { payment } : {}),
+    ...(Object.values(delivery).some(Boolean) ? { delivery } : {}),
+    ...(history.length ? { history } : {}),
+  };
+}
+
+function asAmount(value: unknown) {
+  return typeof value === 'number' && value >= 0 && Number.isSafeInteger(Math.round(value * 100)) ? value : undefined;
+}
+
+function asDeliveryText(value: unknown, limit: number) {
+  return typeof value === 'string' ? value.trim().slice(0, limit) || undefined : undefined;
 }
 
 function mapOrder(value: unknown) {
