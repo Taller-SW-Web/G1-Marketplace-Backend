@@ -250,10 +250,8 @@ function mapDetailFields(data: Record<string, unknown>, pago: Record<string, unk
     Math.round(subtotal * 100) - Math.round(discount * 100) + Math.round(shipping * 100) === Math.round(total * 100);
   const envio = isRecord(data.envio) ? data.envio : {};
   const delivery = {
-    address: asDeliveryText(envio.direccion, 300),
-    district: asDeliveryText(envio.distrito, 100),
-    province: asDeliveryText(envio.provincia, 100),
-    department: asDeliveryText(envio.departamento, 100),
+    district: asDeliveryArea(envio.distrito),
+    province: asDeliveryArea(envio.provincia),
   };
   const history = Array.isArray(data.historialEstados) ? data.historialEstados.flatMap((event): NonNullable<OrderDetail['history']> => {
     if (!isRecord(event) || typeof event.estado !== 'string' || !publicStates.has(event.estado) ||
@@ -272,8 +270,8 @@ function asAmount(value: unknown) {
   return typeof value === 'number' && value >= 0 && Number.isSafeInteger(Math.round(value * 100)) ? value : undefined;
 }
 
-function asDeliveryText(value: unknown, limit: number) {
-  return typeof value === 'string' ? value.trim().slice(0, limit) || undefined : undefined;
+function asDeliveryArea(value: unknown) {
+  return typeof value === 'string' ? value.trim().slice(0, 100) || undefined : undefined;
 }
 
 function mapOrder(value: unknown) {

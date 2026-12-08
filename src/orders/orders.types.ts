@@ -19,10 +19,8 @@ export interface OrderPaymentBreakdown {
 export interface OrderDetail extends OrderSummary {
   payment?: OrderPaymentBreakdown;
   delivery?: {
-    address?: string;
     district?: string;
     province?: string;
-    department?: string;
   };
   history?: Array<{ state: PublishedOrderState; at: string }>;
 }

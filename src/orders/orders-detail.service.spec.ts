@@ -53,6 +53,18 @@ describe('buyer-authorized order detail', () => {
     },
   );
 
+  it('does not expose a stored checkout snapshot to another customer', async () => {
+    await expect(orders.getOrderDetail(customerId, orderId, token)).resolves.toMatchObject({
+      payment: { subtotal: 89.9, discount: 10, shipping: 12 },
+    });
+    findFirst.mockClear();
+    getForCustomer.mockRejectedValueOnce(new ForbiddenException());
+    await expect(orders.getOrderDetail('customer-b', orderId, 'other-buyer-session'))
+      .rejects.toHaveProperty('status', 403);
+    expect(getForCustomer).toHaveBeenLastCalledWith(orderId, 'other-buyer-session', 'customer-b');
+    expect(findFirst).not.toHaveBeenCalled();
+  });
+
   it('does not read checkout if Ventas denies the buyer or returns a different order', async () => {
     getForCustomer.mockRejectedValueOnce(new ForbiddenException());
     getForCustomer.mockResolvedValueOnce({ ...summary, orderId: 'PED-2026-00002' });

@@ -154,7 +154,7 @@ describe('G5OrdersProvider', () => {
   it('projects only the buyer-facing delivery and dated order history', async () => {
     http.get.mockReturnValue(of({ status: 200, data: {
       pedidoId: 'PED-2026-00001', estado: 'DESPACHADO', fechaCreacion: '2026-11-24T15:00:00Z',
-      envio: { direccion: 'Avenida de prueba 123', distrito: 'Chorrillos', provincia: 'Lima', referencia: 'private reference' },
+      envio: { direccion: 'Avenida de prueba 123', distrito: 'Chorrillos', provincia: 'Lima', departamento: 'Lima', referencia: 'private reference' },
       historialEstados: [
         { estado: 'DESPACHADO', fecha: '2026-11-25T11:00:00Z', actor: 'private actor' },
         { estado: 'PAGADO', fecha: '2026-11-24T15:15:00Z', motivo: 'private reason' },
@@ -164,14 +164,14 @@ describe('G5OrdersProvider', () => {
     } }));
     const order = await provider.getForCustomer('PED-2026-00001', 'user-token-A', 'customer-a');
     expect(JSON.parse(JSON.stringify(order))).toMatchObject({
-      delivery: { address: 'Avenida de prueba 123', district: 'Chorrillos', province: 'Lima' },
       payment: { subtotal: 89.9, discount: 10, shipping: 12 },
       history: [
         { state: 'PAGADO', at: '2026-11-24T15:15:00.000Z' },
         { state: 'DESPACHADO', at: '2026-11-25T11:00:00.000Z' },
       ],
     });
-    expect(JSON.stringify(order)).not.toContain('private');
+    expect(order.delivery).toEqual({ district: 'Chorrillos', province: 'Lima' });
+    expect(JSON.stringify(order)).not.toMatch(/Avenida de prueba|private/);
   });
 
   it('waits for Retry-After before retrying a rate-limited customer read', async () => {
