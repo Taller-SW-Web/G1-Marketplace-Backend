@@ -22,6 +22,27 @@ describe('G5OrdersProvider', () => {
     provider = new G5OrdersProvider(http as unknown as NestHttpService, config as ConfigService);
   });
 
+  it('keeps the purchased unit price from G5, including zero, and omits invalid prices', async () => {
+    http.get.mockReturnValue(of({ status: 200, data: {
+      pedidoId: 'PED-2026-00126', estado: 'PAGADO', fechaCreacion: '2026-12-07T15:00:00Z',
+      pago: { total: 87.9, moneda: 'PEN' },
+      items: [
+        { sku: 'POLO-AZUL', cantidad: 1, precioUnitario: 79.9 },
+        { sku: 'BONO', cantidad: 1, precioUnitario: 0 },
+        { sku: 'ANTERIOR', cantidad: 1 },
+        { sku: 'INVALIDO', cantidad: 1, precioUnitario: -1 },
+      ],
+    } }));
+    const order = await provider.getForReorder('PED-2026-00126', 'user-token-A');
+    expect(order.lines).toEqual([
+      { sku: 'POLO-AZUL', quantity: 1, purchaseUnitPrice: { amount: 79.9, currency: 'PEN' } },
+      { sku: 'BONO', quantity: 1, purchaseUnitPrice: { amount: 0, currency: 'PEN' } },
+      { sku: 'ANTERIOR', quantity: 1 },
+      { sku: 'INVALIDO', quantity: 1 },
+    ]);
+    expect(order.total).toEqual({ amount: 87.9, currency: 'PEN' });
+  });
+
   it('forwards the authenticated user token, translates page 0 to G5 page 1, and maps the response', async () => {
     http.get.mockReturnValue(of({ status: 200, data: {
       items: [{ pedidoId: 'PED-2026-00001', estado: 'CREADO', total: 49.9, moneda: 'PEN', fechaCreacion: '2026-11-24T15:00:00Z' }],

@@ -66,6 +66,20 @@ describe('F-031 reorder PostgreSQL integration (synthetic order/catalog provider
 
   afterAll(async () => prisma.$disconnect());
 
+  it('writes only the selected quantity at the current price and persists a replayable receipt', async () => {
+    const selection = [{ sku: skuA, quantity: 3, unitPrice: { amount: 42.5, currency: 'PEN' } }];
+    const [result, retry] = await Promise.all([
+      service.reorder(customerId, orderId, idempotencyKey, 'synthetic-token', selection),
+      service.reorder(customerId, orderId, idempotencyKey, 'synthetic-token', selection),
+    ]);
+
+    expect(retry).toEqual(result);
+    const items = await prisma.cartItem.findMany({ where: { cartId: result.data.cartId } });
+    expect(items.map(item => [item.sku, item.quantity, Number(item.unitPriceSnapshot)]))
+      .toEqual([[skuA, 3, 42.5]]);
+    expect(await prisma.cartReorderOperation.count({ where: { customerId, externalOrderId: orderId } })).toBe(1);
+  });
+
   it('serializes same-key retries and preserves a durable owner-scoped receipt', async () => {
     const [first, retry] = await Promise.all([
       service.reorder(customerId, orderId, idempotencyKey, 'synthetic-token'),
