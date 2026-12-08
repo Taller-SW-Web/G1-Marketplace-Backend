@@ -38,6 +38,11 @@ const saved = (description: string) => ({
   },
 });
 
+const csatOrderId = {
+  name: 'orderId', in: 'path', required: true,
+  schema: { type: 'string', maxLength: 100, pattern: '^PED-[0-9]{4}-[0-9]{5,}$' },
+};
+
 const document = {
   openapi: '3.0.3',
   info: {
@@ -52,11 +57,34 @@ const document = {
   ],
   paths: {
     '/api/v1/orders/{orderId}/csat': {
+      get: {
+        operationId: 'getPostDeliveryCsatInvitation', tags: ['CSAT'], summary: 'Consultar si Mis pedidos puede mostrar Evaluar',
+        description: 'Consulta individual con JWT del titular. Verifica titularidad y ENTREGADO con G5 y crea ELIGIBLE si aún no existe. Devuelve true para ELIGIBLE o SHOWN y false para SUBMITTED o DISMISSED. No registra la presentación. Cache-Control: private, no-store.',
+        security: [{ bearerAuth: [] }],
+        parameters: [csatOrderId],
+        responses: {
+          '200': {
+            description: 'Elegibilidad del pedido',
+            content: {
+              'application/json': {
+                schema: { type: 'object', required: ['eligible'], properties: { eligible: { type: 'boolean' } } },
+                example: { eligible: true },
+              },
+            },
+          },
+          '400': error('Solicitud inválida', 'INVALID_REQUEST'),
+          '401': error('Autenticación requerida', 'UNAUTHORIZED'),
+          '403': error('Pedido ajeno', 'ORDER_FORBIDDEN'),
+          '404': error('Pedido no disponible', 'ORDER_NOT_AVAILABLE'),
+          '422': error('Pedido no entregado', 'ORDER_NOT_DELIVERED'),
+          '503': unavailable('CSAT_UNAVAILABLE', 'SALES_UNAVAILABLE', 'AUTH_UNAVAILABLE'),
+        },
+      },
       post: {
         operationId: 'submitPostDeliveryCsat', tags: ['CSAT'], summary: 'F-040: evaluación de pedido entregado del titular',
-        description: 'Desactivado por defecto. Requiere CSAT_ENABLED, CSAT_INTEGRATION_APPROVED y CSAT_PROMPT_APPROVED. Prompt propio SHOWN previamente autorizado; no crea ni muestra prompts. Conserva estado ante respuesta incierta, sin reintento automático. Cache-Control: no-store, private.',
+        description: 'Desactivado por defecto. Requiere CSAT_ENABLED, CSAT_INTEGRATION_APPROVED y CSAT_PROMPT_APPROVED. Requiere prompt propio SHOWN y vuelve a validar titularidad y entrega. Conserva shownAt y el estado ante respuesta incierta, sin reintento automático. Cache-Control: no-store, private.',
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: 'orderId', in: 'path', required: true, schema: { type: 'string', maxLength: 100, pattern: '^PED-[0-9]{4}-[0-9]{5,}$' } }],
+        parameters: [csatOrderId],
         requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/SubmitCsat' } } } },
         responses: {
           '201': { description: 'Ventas confirmó la evaluación; sin cuerpo. Prompt local SUBMITTED.' },
@@ -66,7 +94,23 @@ const document = {
           '404': error('Pedido no disponible', 'ORDER_NOT_AVAILABLE'),
           '409': { description: 'PROMPT_NOT_ELIGIBLE o CSAT_ALREADY_SUBMITTED. Sólo duplicado canónico confirmado por Ventas reconcilia el prompt.' },
           '422': error('Pedido no entregado', 'ORDER_NOT_DELIVERED'),
+          '502': error('Resultado de evaluación por confirmar', 'RESULT_UNCERTAIN'),
           '503': unavailable('CSAT_UNAVAILABLE', 'SALES_UNAVAILABLE', 'AUTH_UNAVAILABLE'),
+        },
+      },
+    },
+    '/api/v1/orders/{orderId}/csat/shown': {
+      post: {
+        operationId: 'markPostDeliveryCsatInvitationShown', tags: ['CSAT'], summary: 'Registrar que se mostró la invitación',
+        description: 'Enviar sin cuerpo ni query una vez visible Evaluar en lista o detalle. Pasa el prompt propio de ELIGIBLE a SHOWN y registra shownAt con la hora del servidor. Una confirmación repetida devuelve 204 sin cambiar shownAt.',
+        security: [{ bearerAuth: [] }],
+        parameters: [csatOrderId],
+        responses: {
+          '204': { description: 'Presentación registrada, sin cuerpo' },
+          '400': error('Solicitud inválida', 'INVALID_REQUEST'),
+          '401': error('Autenticación requerida', 'UNAUTHORIZED'),
+          '409': error('Evaluación no habilitada', 'PROMPT_NOT_ELIGIBLE'),
+          '503': unavailable('CSAT_UNAVAILABLE', 'AUTH_UNAVAILABLE'),
         },
       },
     },

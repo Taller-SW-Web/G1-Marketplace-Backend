@@ -29,10 +29,10 @@ const expectedOperations = expectedOperationKeys(result);
 const parsedRoutes = outputPathOperations(artifact);
 const operationIds = [...artifact.matchAll(/^\s*(?:"operationId"|operationId)\s*:\s*(?:"([^"]+)"|'([^']+)'|([^\s,]+))/gmu)]
   .map((match) => match[1] ?? match[2] ?? match[3]);
-assert.equal(result.contractedOperations.length, 44, 'Deben existir exactamente 44 operaciones de negocio bajo /api/v1');
-assert.equal(result.allOperations.length, 70, 'El inventario completo debe contener exactamente 70 operaciones');
-assert.equal(parsedRoutes.operations.length, 70, 'El OpenAPI debe contener exactamente 70 operaciones');
-assert.equal(operationIds.length, 70, 'Cada operación debe tener operationId');
+assert.equal(result.contractedOperations.length, 46, 'Deben existir exactamente 46 operaciones de negocio bajo /api/v1');
+assert.equal(result.allOperations.length, 72, 'El inventario completo debe contener exactamente 72 operaciones');
+assert.equal(parsedRoutes.operations.length, 72, 'El OpenAPI debe contener exactamente 72 operaciones');
+assert.equal(operationIds.length, 72, 'Cada operación debe tener operationId');
 assert.equal(new Set(operationIds).size, operationIds.length, 'Los operationId deben ser únicos');
 assert.equal(result.allOperations.filter(({ kind }) => kind === 'alias').length, 18,
   'Deben incluirse los 18 aliases de carrito');
@@ -40,7 +40,7 @@ assert.equal(result.allOperations.filter(({ kind }) => kind === 'operational').l
   'Deben añadirse las siete rutas operativas no descritas en los contratos fuente');
 assert.deepEqual(parsedRoutes.operations, expectedOperations, 'Las rutas/metodos consolidados deben coincidir con las fuentes');
 assert.equal(new Set(parsedRoutes.paths).size, parsedRoutes.paths.length, 'No debe haber paths duplicados');
-assert.equal(parsedRoutes.paths.length, 65, 'El OpenAPI completo debe contener 65 paths públicos');
+assert.equal(parsedRoutes.paths.length, 66, 'El OpenAPI completo debe contener 66 paths públicos');
 assert.ok(parsedRoutes.paths.every((path) => path.startsWith('/')),
   'Todos los paths importados deben ser absolutos respecto al sufijo');
 assert.ok(parsedRoutes.paths.every((path) => path !== '/v1' && !path.startsWith('/v1/')),
@@ -65,7 +65,7 @@ assert.match(artifact, /^  - url: "https:\/\/g1-marketplace-backend\.onrender\.c
 assert.match(artifact, /^x-apim-api-id: "marketplace-api"$/m);
 assert.match(artifact, /^x-apim-api-url-suffix: "v1"$/m);
 assert.doesNotMatch(artifact, /^security:/m, 'No se debe filtrar la seguridad global de un contrato a otros dominios');
-assert.match(artifact, /^  business: 44$/m);
+assert.match(artifact, /^  business: 46$/m);
 assert.match(artifact, /^  deprecated-cart-aliases: 18$/m);
 assert.match(artifact, /^  operational: 8$/m);
 
@@ -177,7 +177,7 @@ for (const { file, id } of SOURCE_CONTRACTS) {
   if (id !== 'checkout') continue;
   const checkoutBearer = result.renames.get(id).get('securitySchemes/bearerAuth') ?? 'bearerAuth';
   const checkoutOperations = result.contractedOperations.filter((operation) => operation.file === file);
-  assert.equal(checkoutOperations.length, 14, 'Checkout debe mantener sus catorce operaciones documentadas, incluidas líneas del pedido y recompra');
+  assert.equal(checkoutOperations.length, 14, 'Checkout debe mantener sus catorce operaciones documentadas, incluidas líneas del pedido, recompra y CSAT');
   for (const operation of checkoutOperations) {
     if (operation.sourcePath === '/api/v1/webhooks/ventas/envios') {
       const pathItem = parsedRoutes.pathEntries.find(({ key }) => key === operation.publicPath);

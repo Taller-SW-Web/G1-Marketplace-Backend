@@ -8,7 +8,7 @@
 - Gateway: `https://apim-g1-marketplace-20.azure-api.net/v1`
 - Backend origin: `https://g1-marketplace-backend.onrender.com`
 
-El contrato OpenAPI 3.0.3 contiene **70 operaciones en 65 paths**: 44 operaciones de negocio, 18 aliases de carrito obsoletos y 8 rutas operativas. Los paths OpenAPI son relativos al sufijo APIM `v1`: por ejemplo, el path `/catalog/products` queda publicado en `/v1/catalog/products`. Así se evita importar paths `/v1/...` dentro de un API cuyo sufijo ya es `/v1`.
+El contrato OpenAPI 3.0.3 contiene **72 operaciones en 66 paths**: 46 operaciones de negocio, 18 aliases de carrito obsoletos y 8 rutas operativas. Los paths OpenAPI son relativos al sufijo APIM `v1`: por ejemplo, el path `/catalog/products` queda publicado en `/v1/catalog/products`. Así se evita importar paths `/v1/...` dentro de un API cuyo sufijo ya es `/v1`.
 
 Las cinco especificaciones en `docs/contratos/` son la fuente de los contratos de negocio. Las rutas nuevas de recompra y las operativas se describen a partir de sus controladores. El generador conserva la seguridad por operación y adapta las formas de nulabilidad OpenAPI 3.1 a OpenAPI 3.0.3.
 
@@ -30,7 +30,7 @@ La policy copia los query parameters. Los 18 aliases de carrito siguen marcados 
 
 ## Seguridad incluida en el candidato
 
-- `validate-jwt` se aplica solo a las **23 operaciones cuya seguridad OpenAPI exige Bearer en todas las alternativas** y exige el claim `tipo=acceso`, igual que `AuthGuard`. Los paths públicos, los flujos con cookies, las operaciones de carrito que permiten acceso anónimo, el webhook y las métricas no se bloquean por un JWT genérico.
+- `validate-jwt` se aplica solo a las **25 operaciones cuya seguridad OpenAPI exige Bearer en todas las alternativas** y exige el claim `tipo=acceso`, igual que `AuthGuard`. Los paths públicos, los flujos con cookies, las operaciones de carrito que permiten acceso anónimo, el webhook y las métricas no se bloquean por un JWT genérico.
 - La consulta de líneas deja pasar la cookie original al BFF para que valide la sesión y obtenga el token. El BFF también admite un Bearer explícito.
 - El BFF continúa siendo responsable de validar cookies, el token del webhook y las credenciales de cada servicio.
 - `GET /metrics` conserva `x-internal: true` y el esquema `X-Metrics-Token`. La policy candidata devuelve `401` antes de enrutar si el token no coincide con el Named Value secreto `metrics-api-key`; ese Named Value debe contener exactamente el mismo secreto que el `METRICS_API_KEY` del backend. No se incluye ningún valor secreto.
@@ -65,4 +65,4 @@ npm run check:apim:v1:routing
 npm run check:apim:v1:rewrite
 ```
 
-`check:apim:v1` valida las 70 operaciones, los 65 paths, aliases, seguridad declarada y referencias locales. `check:apim:v1:openapi` valida el documento contra el esquema OpenAPI. `check:apim:v1:routing` verifica cobertura del rewrite candidato para las 70 operaciones, query preservation, cache allowlist y token `tipo=acceso` frente a `AuthGuard`; también comprueba los resultados esperados para token de métricas ausente, inválido y válido. No ejecuta el runtime de APIM ni su caché externa. `check:apim:v1:rewrite` conserva únicamente la comprobación del candidato histórico de 41 operaciones.
+`check:apim:v1` valida las 72 operaciones, los 66 paths, aliases, seguridad declarada y referencias locales. `check:apim:v1:openapi` valida el documento contra el esquema OpenAPI. `check:apim:v1:routing` verifica cobertura del rewrite candidato para las 72 operaciones, query preservation, cache allowlist y token `tipo=acceso` frente a `AuthGuard`; también comprueba los resultados esperados para token de métricas ausente, inválido y válido. No ejecuta el runtime de APIM ni su caché externa. `check:apim:v1:rewrite` conserva únicamente la comprobación del candidato histórico de 41 operaciones.
