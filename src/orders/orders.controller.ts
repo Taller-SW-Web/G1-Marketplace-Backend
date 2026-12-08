@@ -74,7 +74,7 @@ export class OrdersController {
     response.setHeader('Cache-Control', 'no-store');
     const { customerId, token } = this.buyerSession(request);
     try {
-      return await this.orders.getOrderForCustomer(customerId, orderId, token);
+      return await this.orders.getOrderDetail(customerId, orderId, token);
     } catch (error) {
       this.setRetryAfter(response, error);
       if (error instanceof ForbiddenException || error instanceof NotFoundException) {

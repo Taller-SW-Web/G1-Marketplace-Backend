@@ -1,4 +1,5 @@
 import { Inject, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { CheckoutOperationState } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import {
   ListOrdersQuery,
@@ -6,6 +7,8 @@ import {
   OrdersHistoryResponse,
   OrdersProvider,
   ReorderOrder,
+  OrderDetail,
+  OrderTotal,
 } from './orders.types';
 import { MOCK_CUSTOMER_IDS } from './fixtures/orders.fixture';
 import { PrismaService } from '../prisma/prisma.service';
@@ -62,6 +65,37 @@ export class OrdersService {
       throw new ServiceUnavailableException({ error: { code: 'MOCK_CUSTOMER_NOT_CONFIGURED' } });
     }
     return this.provider.getForCustomer(orderId, accessToken, customerId);
+  }
+
+  async getOrderDetail(customerId: string, orderId: string, accessToken: string): Promise<OrderDetail> {
+    const order = await this.getOrderForCustomer(customerId, orderId, accessToken);
+    if (order.orderId !== orderId) throw new NotFoundException({ error: { code: 'ORDER_NOT_FOUND' } });
+    if (this.config.get<string>('ORDERS_SOURCE') !== 'real' ||
+        (order.payment?.subtotal !== undefined && order.payment.discount !== undefined && order.payment.shipping !== undefined)) {
+      return order;
+    }
+
+    // A failure to read optional historical amounts must not hide the authorized order.
+    const checkout = await this.prisma.checkoutOperation.findFirst({
+      where: { customerId, externalOrderId: orderId, state: CheckoutOperationState.SUCCEEDED },
+      orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
+      select: { preparedQuoteSnapshot: true },
+    }).catch(() => null);
+    const snapshot = checkout?.preparedQuoteSnapshot;
+    if (typeof snapshot !== 'object' || snapshot === null || Array.isArray(snapshot)) return order;
+
+    const subtotal = snapshotCents(snapshot.subtotal, order.total);
+    const discount = snapshotCents(snapshot.discount, order.total);
+    const shipping = snapshotCents(snapshot.shipping, order.total);
+    if (subtotal === undefined || discount === undefined || shipping === undefined ||
+        subtotal - discount + shipping !== Math.round(order.total.amount * 100)) return order;
+
+    const payment = { subtotal: subtotal / 100, discount: discount / 100, shipping: shipping / 100 };
+    if (Object.entries(payment).some(([key, value]) => {
+      const fromSales = order.payment?.[key as keyof typeof payment];
+      return fromSales !== undefined && Math.round(fromSales * 100) !== Math.round(value * 100);
+    })) return order;
+    return { ...order, payment };
   }
 
   async getOrderForReorder(customerId: string, orderId: string, accessToken: string): Promise<ReorderOrder> {
@@ -151,4 +185,11 @@ export class OrdersService {
       milestones,
     };
   }
+}
+
+function snapshotCents(value: unknown, total: OrderTotal): number | undefined {
+  if (typeof value !== 'object' || value === null || !('amount' in value) || !('currency' in value) ||
+      value.currency !== total.currency || typeof value.amount !== 'number' || value.amount < 0) return undefined;
+  const cents = Math.round(value.amount * 100);
+  return Number.isSafeInteger(cents) ? cents : undefined;
 }
