@@ -46,3 +46,37 @@ La respuesta FE incluyó `traceparent`, pero esta prueba no verificó su propaga
 Para retomar el caso controlado, G6/OPS debe habilitar una falla o latencia reproducible y acotada a la petición de QA (o una instancia aislada), informar cómo correlacionarla desde G1 y facilitar la ventana. Debe conservarse el SHA/configuración del runtime y la traza upstream. La variable global de timeout no es una forma aislada de provocar el caso en el servicio compartido. Los harnesses locales con fetchers simulados que aparecen en la evidencia del 6/12 siguen siendo `MOCK`; no se cuentan como esta integración REAL.
 
 **Estado:** #49 continúa abierta; este retest acredita positivo, vacío y límites en los cortes indicados, pero no satisface todavía error/timeout controlado, correlación G6 ni revisión de este nuevo corte.
+
+## Retest REAL GET-only contra el corte Live actual · 08/12/2026
+
+Como Render publicó un corte nuevo después de la ventana anterior, repetí positivo, vacío y límites en el despliegue Live actual; los resultados anteriores se conservan como evidencia histórica.
+
+- **Backend staging:** servicio `g1-marketplace-backend-staging`, `srv-dc92ocgjo6nc73ba61q0`; deploy Live `dep-dcc8571srm7s73fecc7g`, SHA `4823b81feef1d515fe8f5c744ac42f4ec4a26385`, terminado a las `22:21:07.823Z` UTC. No se hicieron cambios de configuración.
+- Render devuelve los nombres `CATALOG_SOURCE`, `CATALOG_INTEGRATION_APPROVED` y `PRODUCTOS_TIMEOUT_MS` entre las variables configuradas. La herramienta permite leer sus nombres, no valores; no se afirma el valor activo de ninguna.
+- **Ventana de lecturas:** `23:30:27.145–23:30:31.817Z` (08/12, `18:30:27–18:30:31` America/Lima). Todas fueron `GET /api/v1/catalog/products`, `page=0&pageSize=2`; positivo añadió `sort=NAME_ASC`. No se hicieron escrituras.
+
+| Caso | Consulta | BFF | Request ID | Confirmación Render |
+| --- | --- | --- | --- | --- |
+| Positivo | `G6 QA Marketplace Desempate` (27 caracteres) | `200 REAL`, 2 productos, total 2 / 1 página; 2284 ms cliente | `d307695e-f6e6-4c79-95b0-a5b632bcb6a9` | `23:30:29.295Z`, status 200, `durationMs=1866`, `queryHash=628f6a2c62e6d0b6772254d9125539a115f39ab4796a3f92cb8b0ab179ee3096` |
+| Vacío | `giuliano-control-no-match-20261208` | `200 REAL`, `data=[]`, total 0 / 0 páginas; 634 ms cliente | `6e6eb6c1-5689-4416-80f4-082a09a28888` | `23:30:29.970Z`, status 200, `durationMs=413`, `queryHash=38288674dfeae5a316f496ee9b6fa48da48118dc14afdac6a9c33cc7c52012d9` |
+| Mínimo rechazado | `a` (1 carácter) | `400 INVALID_SEARCH_QUERY`; 215 ms cliente | `249d2651-3210-45ad-92ed-004d63be6cbf` | `23:30:30.189Z`, status 400, `durationMs=1`; validación local |
+| Mínimo aceptado | `xx` (2 caracteres) | `200 REAL`, 0 resultados; 695 ms cliente | `20e20b5f-6f1e-4e61-a37b-dbc02bcae3b6` | `23:30:30.882Z`, status 200, `durationMs=413`, `queryHash=5dde896887f6754c9b15bfe3a441ae4806df2fde94001311e08bf110622e0bbe` |
+| Máximo aceptado | `x` × 120 | `200 REAL`, 0 resultados; 627 ms cliente | `dfd9490e-e77d-44ca-b9b8-e154bd0a3e63` | `23:30:31.509Z`, status 200, `durationMs=412`, `queryHash=13f05a0b594787f5ecd315edc96141bd3243203d1b7d4f0836f37308b276ba98` |
+| Máximo rechazado | `x` × 121 | `400 INVALID_SEARCH_QUERY`; 216 ms cliente | `6842b56e-6d60-43c6-ab8c-b15952f31a41` | `23:30:31.728Z`, status 400, `durationMs=0`; validación local |
+
+Los logs disponibles confirman el `requestId` de respuesta, `path`, modo `REAL`, estado, duración y `queryHash` para lecturas aceptadas; para 1 y 121 registran `catalog_error/INVALID_SEARCH_QUERY` antes del proveedor. El BFF no devolvió `traceparent` y estos logs no contienen `correlationId` ni `providerRequestId` de G6/APIM. Una consulta separada de logs de request por 503/504 en los 30 días anteriores no devolvió filas; no se atribuye esto a una prueba de error.
+
+## Simulación de transporte manual pendiente en el Preview de FE #30
+
+El Preview que usó #30 sigue `READY`: deployment `dpl_EiuXVkmoeFmmMw2sqRfPWAM6dquN`, SHA FE `7c0738785031c0a5e998a24105c645c953bcb955`, rama `qa/c001-staging`; URL [`/catalogo`](https://g1-marketplace-frontend-6ydyoq48b-andres-projects-3859b690.vercel.app/catalogo). Para que Giuliano complete la comprobación interactiva sin bloquear otras lecturas:
+
+1. Abrir Chrome DevTools en ese Preview, conservar el registro de Network y abrir **More tools → Request conditions** (en versiones anteriores: **Network request blocking**).
+2. Habilitar bloqueo y agregar una regla **Block** con este patrón literal: `*://g1-marketplace-frontend-6ydyoq48b-andres-projects-3859b690.vercel.app/api/catalog/products*`.
+3. En «Buscar productos», enviar `G6 QA Marketplace Desempate`. Capturar la URL/query conservada, el mensaje de error, «Reintentar» y el request marcado `ERR_BLOCKED_BY_CLIENT`.
+4. Deshabilitar la regla sin recargar la página y pulsar «Reintentar» una vez. Capturar el mismo query con `200`, `X-Catalog-Source: REAL`, `X-Request-Id`, `Date`/`traceparent` si vienen en la respuesta y las dos tarjetas/total 2. Registrar hora UTC/Lima y revisar Render por el ID de este reintento.
+
+Esta regla simula un fallo **de transporte en el navegador**: la petición bloqueada no llega a Next/BFF/Render y no produce un 503 HTTP ni un timeout de G6. El reintento es una lectura REAL. La prueba HTTP local ya publicada en `f2e34d1` cubre por separado la traducción backend con upstream sintético: `503 → 503 CATALOG_UNAVAILABLE`, demora mayor al timeout local → `503 CATALOG_TIMEOUT`, luego `200` para el mismo query. Los resultados `REAL` de esos tests solo describen el modo del adapter; no prueban G6.
+
+**Pendiente para cerrar el DoD de integración #49:** no existe en el servicio staging compartido un failpoint acotado por request para búsqueda y `PRODUCTOS_TIMEOUT_MS` es global; no se modificó. No se observó un error/timeout del proveedor en el corte Live `4823b81`, y no hay traza APIM/G6 que una el request ID del BFF con un ID upstream. Se necesita una respuesta de error/timeout de este corte controlada por petición (o una instancia aislada autorizada), su configuración efectiva y la traza/correlation ID de G6/APIM, además de revisión independiente. La validación manual anterior solo acredita estado/reintento de UI ante bloqueo de transporte.
+
+**Comprobaciones locales en el merge de `develop` con la rama F-007 (`51f96c7`):** `test/catalog-g6-contract.e2e-spec.ts` 16/16; repetición de `src/catalog/catalog-review.spec.ts` 17/17; TypeScript estricto focal del spec PASS; `git diff --check` PASS. Estas pruebas usan el upstream sintético local y no sustituyen la integración REAL.
