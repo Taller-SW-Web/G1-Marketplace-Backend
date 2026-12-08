@@ -17,12 +17,14 @@ import { CartModule } from '../cart/cart.module';
 import { ReorderService } from './reorder.service';
 import { MockReorderCommerceProvider } from './providers/mock-reorder-commerce.provider';
 import { REORDER_COMMERCE_PROVIDER } from './reorder.types';
+import { OrderLineProductsService } from './order-line-products.service';
 
 @Module({
   imports: [G7IntegrationModule, HttpModule, PrismaModule, CartModule],
   controllers: [OrdersController],
   providers: [
     OrdersService,
+    OrderLineProductsService,
     ReorderService,
     MockReorderCommerceProvider,
     MockOrdersProvider,
