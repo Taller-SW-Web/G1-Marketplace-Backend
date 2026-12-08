@@ -28,15 +28,22 @@ Se enviaron 6 intentos consecutivos con un correo sintético inexistente y sin t
 | **F-037** listado + responsive | Cuenta QA A | `GET /api/v1/wishlist` | `15:18:00.828Z` | `200` | `ec0f87f5-19a3-4607-b454-374266ebc3a1` | `1 producto` en escritorio y en vista móvil responsive (botón compacto `Quitar`). |
 | **F-037 / #214** aislamiento A/B | Cuenta QA B | `POST /api/v1/auth/login` + `GET /api/v1/wishlist` | `15:18:19.109Z` / `15:18:23.280Z` | `200` / `200` | `d6c3e0b8-a2c5-48fa-aca2-b4742d9d2865` / `e91b7858-ff99-4e58-be12-6ab5c4ec1831` | Cuenta QA B en sesión incógnito ve únicamente su propio favorito (`adidas Santos 18`, `S/ 34.90`) y **no** el de Cuenta QA A. |
 
-## 3. Retest `08/12 UTC` (`16:22–16:23Z`): `F-038` limpio (ítem → eliminar → Deshacer), `F-039` (`200` + `422`) y negativos `401`
+## 3. Evolución de `F-039`, retest limpio de `F-038` y negativos `401` (`08/12/2026 UTC`)
 
-Tras habilitar `H3_WISHLIST_CART_ENABLED=true` en Vercel Production (`df8bd04` → `52fb4a4`), se ejecutó la secuencia limpia e independiente sobre **Cuenta QA A** junto con los controles sin sesión (`401`):
+### 3.1 Habilitación de `H3_WISHLIST_CART_ENABLED=true` y respuesta `422` del backend (`15:27:33Z UTC`)
+
+Tras habilitar `H3_WISHLIST_CART_ENABLED=true` en Vercel Production (`df8bd04` → `52fb4a4`), se ejecutó la primera prueba de **F-039** sobre un producto multivariante (`adidas Copa Pure 2 League FG`):
+
+| Caso | Operación observada | Hora UTC | HTTP | `requestId` (Render) | Resultado observado |
+|---|---|---|---:|---|---|
+| **F-039** variante (`422`) | `POST /api/v1/wishlist/items/:productId/add-to-cart` | `15:27:33.005Z` | **`422`** | `7d4b1c7e-9eb5-4f2c-909e-2a097ee95452` | Producto multivariante rechazado con enlace a ficha y favorito conservado (`1300 ms`). El selector modal para elegir variante sin salir de `/favoritos` quedó implementado en `FE PR #252` (`9db32a7`), pendiente de promover `FE PR #253` a `main`. |
+
+### 3.2 Retest de `F-039` (`200`), `F-038` limpio (ítem → eliminar → Deshacer) y negativos `401` (`16:22–16:23Z UTC`)
 
 | Caso | Operación observada | Hora UTC | HTTP | `requestId` (Render) | Resultado observado |
 |---|---|---|---:|---|---|
 | **F-038** precondición | `GET /api/v1/wishlist` | `16:22:31.266Z` | `200` | `681d6769-f93d-43cd-b19b-cb1a41eb26ab` | Favorito existente visible en `/favoritos` antes de eliminar. |
 | **F-039** positivo (simple) | `POST /api/v1/wishlist/items/:productId/add-to-cart` | `16:22:44.719Z` | **`200`** | `c3f0ccc2-ab97-4f90-8b1c-8fe03efe3c56` | `adidas Messi Club` (`hasVariants: false`) agregado al carrito conservando el favorito (`3423 ms`). |
-| **F-039** variante (`422`) | `POST /api/v1/wishlist/items/:productId/add-to-cart` | `15:27:33.005Z` | **`422`** | `7d4b1c7e-9eb5-4f2c-909e-2a097ee95452` | Producto multivariante (`adidas Copa Pure 2 League FG`) rechazado con enlace a ficha y favorito conservado (selector modal implementado en FE PR #252 / #253). |
 | **F-038** eliminar | `DELETE /api/v1/wishlist/items/:productId` | `16:22:52.922Z` | **`204`** | `bd928b4b-0160-4723-8a0f-ac3f3c3b2451` | Eliminación del favorito existente (`17 ms`). |
 | **F-038** Deshacer | `POST /api/v1/wishlist/items` | `16:22:58.666Z` | **`201`** | `96f86982-97d0-455d-96ad-cd9fb180bddb` | Restauración explícita al pulsar **Deshacer** (`1140 ms`, traza separada de F-036). |
 | **F-038** confirmación | `GET /api/v1/wishlist` | `16:23:02.620Z` | **`200`** | `fb7ab59e-ec9a-4b05-967c-511e71f548e3` | Favorito confirmado tras recarga (`3575 ms`). |
