@@ -1,7 +1,10 @@
 import { createG6Client } from '../catalog/g6-client';
 import { OrderLineProductsService } from './order-line-products.service';
 
-jest.mock('../catalog/g6-client', () => ({ createG6Client: jest.fn() }));
+jest.mock('../catalog/g6-client', () => ({
+  ...jest.requireActual('../catalog/g6-client'),
+  createG6Client: jest.fn(),
+}));
 
 describe('OrderLineProductsService', () => {
   const customerId = '11111111-1111-4111-8111-111111111111';
@@ -16,21 +19,20 @@ describe('OrderLineProductsService', () => {
   };
   const findFirst = jest.fn();
   const get = jest.fn();
-  const service = new OrderLineProductsService({ checkoutOperation: { findFirst } } as never);
+  let service: OrderLineProductsService;
 
   beforeEach(() => {
     findFirst.mockReset().mockResolvedValue({ preparedLines: [{ sku, productId }] });
     get.mockReset();
     jest.mocked(createG6Client).mockReset().mockReturnValue({ get, mediaHosts: new Set(['images.example']) } as never);
+    service = new OrderLineProductsService({ checkoutOperation: { findFirst } } as never);
   });
 
-  it('uses the verified checkout SKU and prefers the variant image to the product image', async () => {
-    get.mockResolvedValue({ ...catalogProduct, tiene_variantes: true, variants: [{
-      variant_id: 'blue-m', sku, identifying_attributes: [{
-        caracteristica_id: 'color', nombre: 'Color', valor_id: 'blue', valor: 'Azul',
-      }],
-      images: ['https://images.example/entrada-blue.jpg'],
-    }] });
+  it('uses the exact variant image even when variants omit identifying attributes', async () => {
+    get.mockResolvedValue({ ...catalogProduct, tiene_variantes: true, variants: [
+      { variant_id: 'blue-l', sku: 'ADI-ENT22-AZU-L', images: ['https://images.example/other.jpg'] },
+      { variant_id: 'blue-m', sku, images: ['https://images.example/entrada-blue.jpg'] },
+    ] });
 
     expect(await service.enrich(customerId, orderId, [line])).toEqual([{
       ...line,
@@ -44,6 +46,26 @@ describe('OrderLineProductsService', () => {
       select: { preparedLines: true },
     }));
     expect(get).toHaveBeenCalledWith(`/api/v1/productos/${productId}?canal=MARKETPLACE`, undefined, expect.anything());
+  });
+
+  it('uses the parent image when the selected variant has no allowed image', async () => {
+    get.mockResolvedValue({ ...catalogProduct, tiene_variantes: true, variants: [
+      { variant_id: 'blue-m', sku, images: ['https://images.example.evil/entrada-blue.jpg'] },
+    ] });
+    const [resolved] = await service.enrich(customerId, orderId, [line]);
+    expect(resolved.product?.image?.url).toBe('https://images.example/entrada.jpg');
+  });
+
+  it('shares one G6 client across concurrent and later order reads', async () => {
+    get.mockResolvedValue({ ...catalogProduct, tiene_variantes: false, sku_base: sku, variants: [] });
+    await Promise.all([
+      service.enrich(customerId, orderId, [line]),
+      service.enrich(customerId, 'PED-2026-00113', [line]),
+    ]);
+    await service.enrich(customerId, 'PED-2026-00112', [line]);
+
+    expect(createG6Client).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(3);
   });
 
   it('uses the main image for a simple product and ignores a different SKU', async () => {

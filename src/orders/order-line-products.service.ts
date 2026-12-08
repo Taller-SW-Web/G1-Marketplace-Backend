@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { CheckoutOperationState } from '@prisma/client';
-import { createG6Client } from '../catalog/g6-client';
+import { createG6Client, G6_CLIENT_CONFIG_KEYS } from '../catalog/g6-client';
 import { projectProductDetail } from '../catalog/product-detail.real';
-import { projectProductVariants } from '../catalog/product-variants.real';
 import { PrismaService } from '../prisma/prisma.service';
 import type { HistoricalOrderLine, OrderLineView } from './orders.types';
 
@@ -11,6 +10,26 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function variantImage(images: unknown, name: string, mediaHosts: Set<string>) {
+  if (!Array.isArray(images)) return undefined;
+  for (const image of images) {
+    if (typeof image !== 'string') continue;
+    const url = URL.parse(image);
+    if (url?.protocol === 'https:' && !url.username && !url.password &&
+        !url.hash && mediaHosts.has(url.hostname)) return { url: url.href, alt: name };
+  }
+  return undefined;
+}
+
+function findVariant(variants: unknown[], sku: string) {
+  const [match, duplicate] = variants.filter((variant): variant is Record<string, unknown> =>
+    isRecord(variant) && variant.sku === sku,
+  );
+  if (!match || duplicate || typeof match.variant_id !== 'string' || !match.variant_id.trim()) return undefined;
+  const status = match.status ?? match.estado;
+  return status === undefined || status === 'ACTIVE' || status === 'ACTIVA' ? match : undefined;
 }
 
 function checkoutProductIds(preparedLines: unknown) {
@@ -27,7 +46,17 @@ function checkoutProductIds(preparedLines: unknown) {
 
 @Injectable()
 export class OrderLineProductsService {
+  private realClient?: { values: Array<string | undefined>; client: ReturnType<typeof createG6Client> };
+
   constructor(private readonly prisma: PrismaService) {}
+
+  private configuredClient() {
+    const values = G6_CLIENT_CONFIG_KEYS.map(key => process.env[key]);
+    if (this.realClient?.values.every((value, index) => value === values[index])) return this.realClient.client;
+    const client = createG6Client(process.env);
+    this.realClient = { values, client };
+    return client;
+  }
 
   /** Call only after Ventas has authorized the order for this customer. */
   async enrich(customerId: string, orderId: string, lines: HistoricalOrderLine[]): Promise<OrderLineView[]> {
@@ -45,7 +74,7 @@ export class OrderLineProductsService {
       }))];
       if (!productIds.length) return lines;
 
-      const client = createG6Client(process.env);
+      const client = this.configuredClient();
       const signal = AbortSignal.timeout(4000);
       const catalog = new Map<string, Awaited<ReturnType<typeof this.readProduct>>>();
       let cursor = 0;
@@ -62,9 +91,9 @@ export class OrderLineProductsService {
         const entry = id ? catalog.get(id) : undefined;
         if (!entry) return line;
         const { product, variants, baseSku, hasVariants } = entry;
-        const variant = variants.find(item => item.sku === line.sku);
+        const variant = hasVariants ? findVariant(variants, line.sku) : undefined;
         if (hasVariants ? !variant : baseSku !== line.sku) return line;
-        const image = variant?.image ?? product.image;
+        const image = variantImage(variant?.images, product.name, client.mediaHosts) ?? product.image;
         return { ...line, product: { ...product, ...(image ? { image } : {}) } };
       });
     } catch {
@@ -79,14 +108,16 @@ export class OrderLineProductsService {
     });
     if (!isRecord(payload) || payload.product_id !== id || typeof payload.name !== 'string' ||
         !payload.name.trim() || typeof payload.slug !== 'string' ||
-        payload.slug.length > 120 || !SLUG.test(payload.slug)) return undefined;
+        payload.slug.length > 120 || !SLUG.test(payload.slug) ||
+        (payload.status !== undefined && payload.status !== 'ACTIVO') ||
+        typeof payload.tiene_variantes !== 'boolean' || !Array.isArray(payload.variants) ||
+        (!payload.tiene_variantes && payload.variants.length !== 0)) return undefined;
 
-    const { data } = projectProductVariants(payload, payload.slug, client.mediaHosts);
     const product: NonNullable<OrderLineView['product']> = { productId: id, slug: payload.slug, name: payload.name };
     try {
       const [image] = projectProductDetail(payload, payload.slug, client.mediaHosts).data.media;
       if (image) product.image = { url: image.url, alt: image.alt };
     } catch { /* Variant media and the verified product name remain usable. */ }
-    return { product, ...data };
+    return { product, hasVariants: payload.tiene_variantes, baseSku: payload.sku_base, variants: payload.variants };
   }
 }
