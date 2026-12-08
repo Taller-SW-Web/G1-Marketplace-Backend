@@ -52,3 +52,7 @@ Desde la Preview se observaron estas respuestas FE→BFF:
 La UI mostró 10 productos habituales. No mostró el producto QA del arreglo de Home: `selection.ts` del SHA FE usa `QA_PATTERN`/`isShowcaseProduct` para excluirlo intencionalmente de las tarjetas visibles. Esto no se registra como fallo ni como si el producto QA hubiera aparecido en pantalla.
 
 Esta comprobación cubre la navegación Preview y sus respuestas FE→BFF. El `traceparent` se conserva como header FE observado; no se correlacionó esta visita con logs de Render ni con trazas APIM/G6. Las verificaciones negativas/timeout autorizadas y la traza web→BFF→G6 siguen pendientes para el DoD de #45.
+
+## Evidencia complementaria SIMULADA · 08/12/2026
+
+La [simulación local de fallo/timeout/recuperación](TASK-F006-INT-001-failure-recovery-simulation.md) prueba las capas `CatalogService` → provider → HTTP upstream sintético y confirma la recuperación en la misma instancia. No es una prueba negativa/timeout REAL en staging ni aporta traza APIM/G6; esos gates continúan pendientes.
