@@ -128,4 +128,29 @@ describe('HttpMetricsRegistry, MetricsController & AlertEvaluator (BE #224)', ()
     expect(healthy.alertTriggered).toBe(false);
     expect(healthy.reasons).toEqual([]);
   });
+
+  it('tracks outbound calls, failures and latency per external module (G5, G6, G7) in JSON and Prometheus', () => {
+    const registry = new HttpMetricsRegistry();
+    registry.recordExternalCall('G5', 200, 120);
+    registry.recordExternalCall('G5', 503, 400);
+    registry.recordExternalCall('G6', 200, 80);
+    registry.recordExternalCall('G7', null, 2500);
+
+    const snap = registry.snapshot();
+    expect(snap.externalModules).toEqual({
+      G5: { totalCalls: 2, errors: 1, avgDurationMs: 260, maxDurationMs: 400, lastStatusCode: 503 },
+      G6: { totalCalls: 1, errors: 0, avgDurationMs: 80, maxDurationMs: 80, lastStatusCode: 200 },
+      G7: { totalCalls: 1, errors: 1, avgDurationMs: 2500, maxDurationMs: 2500, lastStatusCode: null },
+    });
+
+    const prom = registry.toPrometheusText();
+    expect(prom).toContain('g1_external_calls_total{module="G5"} 2');
+    expect(prom).toContain('g1_external_call_errors_total{module="G5"} 1');
+    expect(prom).toContain('g1_external_calls_total{module="G6"} 1');
+    expect(prom).toContain('g1_external_call_errors_total{module="G7"} 1');
+    expect(prom).toContain('g1_external_call_duration_avg_ms{module="G7"} 2500');
+
+    registry.reset();
+    expect(registry.snapshot().externalModules.G5.totalCalls).toBe(0);
+  });
 });

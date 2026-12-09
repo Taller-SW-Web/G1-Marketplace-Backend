@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiError } from '../http/api-error';
+import { httpMetricsRegistry } from '../observability/http-metrics.registry';
 import { g7ApimSubscriptionHeaders } from './g7-apim';
 
 export type G7Session = {
@@ -35,6 +36,7 @@ export class G7Client {
       // for G1 persistence and response before the frontend's 20 s deadline.
       const timeoutMs = ['auth/login', 'auth/otp/solicitar', 'auth/otp/verificar'].includes(path)
         ? 15000 : this.config.get<number>('HTTP_TIMEOUT_MS', 5000);
+      const startedAt = Date.now();
       response = await fetch(`${base.href.replace(/\/$/, '')}/${path}`, {
         method: body === undefined ? 'GET' : 'POST', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.timeout(timeoutMs),
@@ -43,9 +45,13 @@ export class G7Client {
           ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         ...(body !== undefined ? { body: form ? new URLSearchParams(body as Record<string, string>).toString() : JSON.stringify(body) } : {}),
       });
+      httpMetricsRegistry.recordExternalCall('G7', response.status, Date.now() - startedAt);
     } catch (error) {
       const kind = error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name) ? 'timeout'
         : phase === 'configuration' ? 'configuration' : 'network';
+      if (phase === 'request') {
+        httpMetricsRegistry.recordExternalCall('G7', null, 0);
+      }
       warn(kind);
       throw new ApiError(503, 'AUTH_UNAVAILABLE', 'Acceso no disponible temporalmente.');
     }

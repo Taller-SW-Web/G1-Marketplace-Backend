@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { ApiError } from '../http/api-error';
+import { httpMetricsRegistry } from '../observability/http-metrics.registry';
 import { qaDiagnostic } from '../observability/qa-diagnostic-log';
 
 export interface SalesCsatRequest {
@@ -40,13 +41,17 @@ export class SalesCsatGateway extends CsatGateway {
           Accept: 'application/json', 'X-Correlation-Id': correlationId, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
+      const durationMs = Date.now() - startedAt;
+      httpMetricsRegistry.recordExternalCall('G5', response.status, durationMs);
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation, correlationId,
         outcome: response.status >= 500 ? 'http_failure' : 'response_received', httpStatus: response.status,
-        durationMs: Date.now() - startedAt });
+        durationMs });
       return response;
     } catch {
+      const durationMs = Date.now() - startedAt;
+      httpMetricsRegistry.recordExternalCall('G5', null, durationMs);
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation, correlationId,
-        outcome: 'uncertain', durationMs: Date.now() - startedAt });
+        outcome: 'uncertain', durationMs });
       if (body) throw new ApiError(502, 'RESULT_UNCERTAIN', 'Resultado de evaluación por confirmar');
       throw new ApiError(503, 'SALES_UNAVAILABLE', 'Evaluación no disponible temporalmente');
     }
