@@ -49,6 +49,7 @@ export class HealthService {
     try {
       const base = new URL(trimmed);
       if (base.protocol !== 'http:' && base.protocol !== 'https:') return null;
+      if (!pathSuffix) return base;
       const normalizedBase = trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
       return new URL(pathSuffix.replace(/^\//, ''), normalizedBase);
     } catch {
@@ -87,7 +88,7 @@ export class HealthService {
       });
       await response.body?.cancel?.().catch(() => {});
       const latencyMs = Date.now() - startedAt;
-      const reachable = response.status < 500;
+      const reachable = response.ok;
       httpMetricsRegistry.recordExternalCall(
         name.toUpperCase() as ExternalModuleName,
         response.status,
@@ -128,6 +129,7 @@ export class HealthService {
       'health',
     );
     const g7JwksUrl = this.config.get<string>('AUTH_JWKS_URL')?.trim();
+    const g7ApiBase = this.buildDependencyTarget(this.config.get<string>('G7_API_URL'), '');
     const g7Target = g7JwksUrl
       ? this.buildDependencyTarget(g7JwksUrl, '')
       : this.buildDependencyTarget(
@@ -135,8 +137,15 @@ export class HealthService {
           'auth/.well-known/jwks.json',
         );
     const g7ApiKey = this.config.get<string>('G7_APIM_SUBSCRIPTION_KEY')?.trim();
-    const g7Headers: Record<string, string> = g7ApiKey
-      ? { 'Ocp-Apim-Subscription-Key': g7ApiKey }
+    const sendG7ApimKey = Boolean(
+      g7ApiKey &&
+      g7Target &&
+      g7ApiBase &&
+      g7Target.protocol === 'https:' &&
+      g7Target.origin === g7ApiBase.origin,
+    );
+    const g7Headers: Record<string, string> = sendG7ApimKey
+      ? { 'Ocp-Apim-Subscription-Key': g7ApiKey as string }
       : {};
 
     const [g5, g6, g7] = await Promise.all([
