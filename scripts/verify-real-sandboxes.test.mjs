@@ -231,3 +231,28 @@ test('rejects HTTP 200 when the scoped endpoint does not return a JWKS', async (
   assert.equal(report.modules[0].status, 'FAIL');
   assert.equal(report.modules[0].checks[0].reason, 'INVALID_JWKS');
 });
+
+test('sends X-Request-Id alongside X-Correlation-Id and marks correlationEchoed when X-Request-Id is returned', async () => {
+  const correlationId = 'h5-298-request-id-check';
+  let seenHeaders;
+  const report = await runRealSandboxSuite({
+    scope: 'g7-jwks',
+    correlationId,
+    env: {
+      G7_SANDBOX_JWKS_URL: 'https://g7.example.invalid/seguridad/v1/auth/.well-known/jwks.json',
+      G7_SANDBOX_API_KEY: 'fixture-key',
+    },
+    fetchImpl: (_url, init) => {
+      seenHeaders = init.headers;
+      return new Response(JSON.stringify({ keys: [{ kty: 'RSA', kid: 'k1' }] }), {
+        status: 200,
+        headers: { 'x-request-id': correlationId },
+      });
+    },
+  });
+
+  assert.equal(seenHeaders['X-Request-Id'], correlationId);
+  assert.equal(seenHeaders['X-Correlation-Id'], correlationId);
+  assert.equal(report.modules[0].status, 'PASS');
+  assert.equal(report.modules[0].checks[0].correlationEchoed, true);
+});
