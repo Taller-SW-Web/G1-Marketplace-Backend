@@ -304,7 +304,7 @@ postgresSuite('Ventas H-05 webhook — disposable PostgreSQL persistence', () =>
       estimatedDelivery: event.data.estimatedDeliveryDate,
       milestones: [{ state: 'DESPACHADO', at: event.timestamp }],
     });
-    expect(provider.getForCustomer).toHaveBeenCalledWith(event.data.orderId, 'synthetic-session', 'synthetic-owner');
+    expect(provider.getForCustomer).toHaveBeenCalledWith(event.data.orderId, 'synthetic-session', 'synthetic-owner', true);
 
     const queued = await prisma.shipmentMailNotice.findUnique({ where: { eventId: event.eventId } });
     expect(queued).toMatchObject({ eventId: event.eventId, sentAt: null, attemptedAt: null });
