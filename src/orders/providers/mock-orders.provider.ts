@@ -29,6 +29,7 @@ export class MockOrdersProvider implements OrdersProvider {
         state: order.state,
         total: order.total,
         createdAt: order.createdAt,
+        ...(query.includeLines ? { lines: order.lines } : {}),
       }))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const start = query.page * query.pageSize;

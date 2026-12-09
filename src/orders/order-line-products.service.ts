@@ -54,6 +54,8 @@ function checkoutProductIds(preparedLines: unknown) {
   return ids;
 }
 
+type ProductLookup = { line: HistoricalOrderLine; productId?: string | null };
+
 @Injectable()
 export class OrderLineProductsService {
   private realClient?: { values: Array<string | undefined>; client: ReturnType<typeof createG6Client> };
@@ -78,12 +80,20 @@ export class OrderLineProductsService {
         select: { preparedLines: true },
       });
       const ids = checkoutProductIds(checkout?.preparedLines);
-      const productIds = [...new Set(lines.flatMap(({ sku }) => {
-        const id = ids.get(sku);
-        return id ? [id] : [];
-      }))];
-      if (!productIds.length) return lines;
+      return await this.enrichByProductId(lines.map(line => ({ line, productId: ids.get(line.sku) })), includeVariantLabel);
+    } catch {
+      // A display lookup must never hide historical SKU and quantity.
+      return lines;
+    }
+  }
 
+  /** Uses only identifiers from an authorized order. Product reads are shared within the page. */
+  async enrichByProductId(entries: ProductLookup[], includeVariantLabel = false): Promise<OrderLineView[]> {
+    const productIds = [...new Set(entries.flatMap(({ productId }) =>
+      productId && PRODUCT_ID.test(productId) ? [productId] : [],
+    ))];
+    if (!productIds.length) return entries.map(({ line }) => line);
+    try {
       const client = this.configuredClient();
       const signal = AbortSignal.timeout(4000);
       const catalog = new Map<string, Awaited<ReturnType<typeof this.readProduct>>>();
@@ -96,9 +106,8 @@ export class OrderLineProductsService {
       };
       await Promise.all(Array.from({ length: Math.min(3, productIds.length) }, worker));
 
-      return lines.map(line => {
-        const id = ids.get(line.sku);
-        const entry = id ? catalog.get(id) : undefined;
+      return entries.map(({ line, productId }) => {
+        const entry = productId ? catalog.get(productId) : undefined;
         if (!entry) return line;
         const { product, variants, baseSku, hasVariants } = entry;
         const variant = hasVariants ? findVariant(variants, line.sku) : undefined;
@@ -108,8 +117,7 @@ export class OrderLineProductsService {
         return { ...line, product: { ...product, ...(image ? { image } : {}), ...(variantLabel ? { variantLabel } : {}) } };
       });
     } catch {
-      // A display lookup must never hide historical SKU and quantity.
-      return lines;
+      return entries.map(({ line }) => line);
     }
   }
 

@@ -9,7 +9,7 @@ const allowedStates = new Set<PublishedOrderState>([
   'ENTREGADO',
   'ANULADO',
 ]);
-const allowedKeys = new Set(['page', 'pageSize', 'state', 'from', 'to']);
+const allowedKeys = new Set(['page', 'pageSize', 'state', 'from', 'to', 'includeLines']);
 const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/;
 
 function badRequest(code: string, message: string): never {
@@ -61,6 +61,11 @@ export function parseOrdersQuery(raw: Record<string, unknown>): ListOrdersQuery 
     badRequest('PAGINACION_INVALIDA', 'pageSize debe estar entre 1 y 50.');
   }
 
+  const includeLines = optionalScalar(raw, 'includeLines');
+  if (includeLines !== undefined && includeLines !== 'true' && includeLines !== 'false') {
+    badRequest('FORMATO_INVALIDO', 'includeLines debe ser true o false.');
+  }
+
   const stateValue = optionalScalar(raw, 'state');
   if (stateValue !== undefined && !allowedStates.has(stateValue as PublishedOrderState)) {
     badRequest('FORMATO_INVALIDO', 'El estado no pertenece al catálogo publicado.');
@@ -80,6 +85,7 @@ export function parseOrdersQuery(raw: Record<string, unknown>): ListOrdersQuery 
   return {
     page,
     pageSize,
+    ...(includeLines === 'true' ? { includeLines: true } : {}),
     ...(stateValue ? { state: stateValue as PublishedOrderState } : {}),
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
