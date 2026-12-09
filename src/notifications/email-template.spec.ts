@@ -51,6 +51,23 @@ describe('plantilla comercial F-033', () => {
     expect(reprogrammed.text).toContain(config.trackingUrl);
   });
 
+  it.each([
+    ['ASIGNADO', 'Asignado'],
+    ['EN_CAMINO', 'En camino'],
+    ['INCIDENCIA', 'Incidencia en la entrega'],
+  ] as const)('renderiza %s con semántica equivalente en HTML y texto plano', (state, stateLabel) => {
+    const snapshot = { ...shipment, state } as const satisfies EmailSnapshot;
+    const message = renderTransactionalEmail(snapshot, config);
+
+    expect(message).toEqual(renderTransactionalEmail(snapshot, config));
+    expect(message.payloadVersion).toBe('v1');
+    expect(message.subject).toContain(stateLabel);
+    expect(message.html).toMatch(new RegExp('<th[^>]*>Estado</th>\\s*<td[^>]*>' + stateLabel + '</td>'));
+    expect(message.text).toContain('Estado: ' + stateLabel);
+    expect(message.html).toContain('Ver seguimiento');
+    expect(message.text).toContain('Ver seguimiento: ' + config.trackingUrl);
+  });
+
   it('rechaza URLs con otro origen o parámetros de credenciales', () => {
     for (const orderUrl of ['https://external.example.invalid/mis-pedidos', `${config.orderUrl}?token=fixture`]) {
       expect(() => renderTransactionalEmail(confirmation, { ...config, orderUrl })).toThrow('EMAIL_URL_NOT_ALLOWED');
