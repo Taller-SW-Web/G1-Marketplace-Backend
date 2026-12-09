@@ -91,6 +91,7 @@ describe('Deterministic HTTP doubles (timeout, 5xx, duplicate) against PostgreSQ
           load: [() => ({
             NODE_ENV: 'test',
             HTTP_TIMEOUT_MS: 200,
+            CSAT_SUBMIT_TIMEOUT_MS: 200,
             CSAT_ENABLED: 'true',
             CSAT_INTEGRATION_APPROVED: 'true',
             CSAT_PROMPT_APPROVED: 'true',
