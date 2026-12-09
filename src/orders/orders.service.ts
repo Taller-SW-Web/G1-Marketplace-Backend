@@ -136,18 +136,14 @@ export class OrdersService {
       ...(summary.maskedContact ? { maskedContact: summary.maskedContact } : {}),
       ...(orderMilestones?.length ? { orderMilestones } : {}),
     };
+    const pending = summary.state === 'EN_PREPARACION' ? { orderState: summary.state } as const : null;
     const trackingSource = this.config.get<string>('ORDERS_TRACKING_SOURCE', 'g5-inbox');
     if (trackingSource === 'g2') {
       if (!this.g2Tracking) {
         throw new ServiceUnavailableException({ error: { code: 'TRACKING_UNAVAILABLE' } });
       }
       const tracking = await this.g2Tracking.getTracking(orderId);
-      if (!tracking) return null;
-      const beforeDispatch = ['CREADO', 'PAGADO', 'EN_PREPARACION', 'PREPARANDO', 'ASIGNADO', 'PROGRAMADO', 'PENDIENTE'];
-      const shipmentStarted = tracking.milestones.some(({ state }) =>
-        ['DESPACHADO', 'EN_CAMINO', 'EN_RUTA', 'EN_TRANSITO', 'ENTREGADO'].includes(state.toUpperCase()),
-      );
-      return beforeDispatch.includes(tracking.state.toUpperCase()) && !shipmentStarted ? null : { ...tracking, ...context };
+      return tracking ? { ...tracking, ...context } : pending;
     }
     if (trackingSource !== 'g5-inbox') {
       throw new ServiceUnavailableException({ error: { code: 'TRACKING_UNAVAILABLE' } });
@@ -191,7 +187,7 @@ export class OrdersService {
       }
     }
 
-    if (state === 'CREADO' || state === 'PAGADO' || state === 'EN_PREPARACION') return null;
+    if (state === 'CREADO' || state === 'PAGADO' || state === 'EN_PREPARACION') return pending;
     return {
       state,
       ...(trackingNumber ? { trackingNumber } : {}),
