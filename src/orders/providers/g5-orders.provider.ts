@@ -1,11 +1,12 @@
 import { HttpService } from '@nestjs/axios';
-import { HttpException, Injectable, ServiceUnavailableException, UnauthorizedException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { HttpException, Injectable, ServiceUnavailableException, UnauthorizedException, ForbiddenException, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
 import { randomUUID } from 'node:crypto';
 import { ApiError } from '../../http/api-error';
-import { OrderDetail, OrdersHistoryResponse, OrdersProvider, ListOrdersQuery, ReorderOrder } from '../orders.types';
+import { OrderLineProductsService } from '../order-line-products.service';
+import { HistoricalOrderLine, OrderDetail, OrdersHistoryResponse, OrdersProvider, ListOrdersQuery, ReorderOrder } from '../orders.types';
 import { diagnosticCorrelation, qaDiagnostic } from '../../observability/qa-diagnostic-log';
 
 type G5Order = {
@@ -18,7 +19,11 @@ type G5Order = {
 
 @Injectable()
 export class G5OrdersProvider implements OrdersProvider {
-  constructor(private readonly http: HttpService, private readonly config: ConfigService) {}
+  constructor(
+    private readonly http: HttpService,
+    private readonly config: ConfigService,
+    @Optional() private readonly products?: OrderLineProductsService,
+  ) {}
 
   async listForCustomer(_customerId: string, query: ListOrdersQuery, accessToken?: string): Promise<OrdersHistoryResponse> {
     const correlationId = randomUUID();
@@ -41,6 +46,7 @@ export class G5OrdersProvider implements OrdersProvider {
         params: {
           page,
           pageSize: query.pageSize,
+          ...(query.includeLines ? { incluirItems: true } : {}),
           ...(query.state ? { estado: query.state } : {}),
           ...(query.from ? { desde: query.from } : {}),
           ...(query.to ? { hasta: query.to } : {}),
@@ -56,13 +62,28 @@ export class G5OrdersProvider implements OrdersProvider {
       if (response.status !== 200 || !isRecord(response.data) || !Array.isArray(response.data.items) ||
           !Number.isSafeInteger(response.data.total) || Number(response.data.total) < 0 ||
           response.data.page !== page || response.data.pageSize !== query.pageSize) throw this.unavailable();
-      const orders = response.data.items.map(mapOrder);
-      if (orders.some((order) => !order)) throw this.unavailable();
+      const mapped = response.data.items.map((raw) => {
+        const order = mapOrder(raw);
+        if (!order || !isRecord(raw)) throw this.unavailable();
+        const lines = query.includeLines ? mapListLines(raw.items, order.total.currency) : undefined;
+        return { order, lines };
+      });
+      const entries = mapped.flatMap(({ lines }) => lines ?? []);
+      const enriched = entries.length && this.products
+        ? await this.products.enrichByProductId(entries)
+        : entries.map(({ line }) => line);
+      let offset = 0;
+      const orders = mapped.map(({ order, lines }) => {
+        if (lines === undefined) return order;
+        const start = offset;
+        offset += lines.length;
+        return { ...order, lines: enriched.slice(start, offset) };
+      });
       const totalElements = Number(response.data.total);
       qaDiagnostic('sales_orders_list_result', { provider: 'G5', operation: 'orders_list', correlationId,
         outcome: 'response_validated', itemCount: orders.length, totalElements, pageNumber: query.page, pageSize: query.pageSize });
       return {
-        data: orders as NonNullable<typeof orders[number]>[],
+        data: orders,
         page: { number: query.page, size: query.pageSize, totalElements, totalPages: Math.ceil(totalElements / query.pageSize) },
       };
     } catch (error) {
@@ -164,19 +185,9 @@ export class G5OrdersProvider implements OrdersProvider {
       });
       if (!summary) throw this.unavailable();
       const lines = response.data.items.map((line) => {
-        if (!isRecord(line) || typeof line.sku !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(line.sku)
-          || !Number.isSafeInteger(line.cantidad) || Number(line.cantidad) < 1
-          || (line.descripcion !== undefined && line.descripcion !== null && typeof line.descripcion !== 'string')) {
-          throw this.unavailable();
-        }
-        return {
-          sku: line.sku,
-          ...(typeof line.precioUnitario === 'number' && Number.isFinite(line.precioUnitario) &&
-            line.precioUnitario >= 0 && /^[A-Z]{3}$/.test(summary.total.currency)
-            ? { purchaseUnitPrice: { amount: line.precioUnitario, currency: summary.total.currency } } : {}),
-          ...(typeof line.descripcion === 'string' ? { description: line.descripcion.slice(0, 200) } : {}),
-          quantity: Number(line.cantidad),
-        };
+        const mapped = mapHistoricalLine(line, summary.total.currency);
+        if (!mapped) throw this.unavailable();
+        return mapped;
       });
       return { ...summary, lines };
     } catch (error) {
@@ -274,6 +285,34 @@ function asAmount(value: unknown) {
 
 function asDeliveryText(value: unknown, limit: number) {
   return typeof value === 'string' ? value.trim().slice(0, limit) || undefined : undefined;
+}
+
+function mapHistoricalLine(value: unknown, currency: string): HistoricalOrderLine | undefined {
+  if (!isRecord(value) || typeof value.sku !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(value.sku) ||
+      !Number.isSafeInteger(value.cantidad) || Number(value.cantidad) < 1 ||
+      (value.descripcion !== undefined && value.descripcion !== null && typeof value.descripcion !== 'string')) {
+    return undefined;
+  }
+  return {
+    sku: value.sku,
+    ...(typeof value.precioUnitario === 'number' && Number.isFinite(value.precioUnitario) &&
+        value.precioUnitario >= 0 && /^[A-Z]{3}$/.test(currency)
+      ? { purchaseUnitPrice: { amount: value.precioUnitario, currency } } : {}),
+    ...(typeof value.descripcion === 'string' ? { description: value.descripcion.slice(0, 200) } : {}),
+    quantity: Number(value.cantidad),
+  };
+}
+
+function mapListLines(value: unknown, currency: string) {
+  if (!Array.isArray(value)) return undefined;
+  const entries: { line: HistoricalOrderLine; productId?: string }[] = [];
+  for (const item of value) {
+    const line = mapHistoricalLine(item, currency);
+    if (!line || !isRecord(item)) return undefined;
+    if (line.description?.trim() === '') delete line.description;
+    entries.push({ line, productId: typeof item.productoId === 'string' ? item.productoId : undefined });
+  }
+  return entries;
 }
 
 function mapOrder(value: unknown) {

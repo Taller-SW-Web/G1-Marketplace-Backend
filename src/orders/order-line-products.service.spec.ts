@@ -48,6 +48,23 @@ describe('OrderLineProductsService', () => {
     expect(get).toHaveBeenCalledWith(`/api/v1/productos/${productId}?canal=MARKETPLACE`, undefined, expect.anything());
   });
 
+  it('uses a verified G5 product ID once per page and ignores mismatched or invalid identifiers', async () => {
+    const other = { sku: 'OTHER-SKU', quantity: 2 };
+    get.mockResolvedValue({ ...catalogProduct, tiene_variantes: false, sku_base: sku, variants: [] });
+    const result = await service.enrichByProductId([
+      { line, productId },
+      { line: { ...line, quantity: 2 }, productId },
+      { line: other, productId },
+      { line, productId: 'invalid-id' },
+    ]);
+    expect(result[0].product?.image?.url).toBe('https://images.example/entrada.jpg');
+    expect(result[1].product?.name).toBe('adidas Entrada 22');
+    expect(result[2]).toEqual(other);
+    expect(result[3]).toEqual(line);
+    expect(findFirst).not.toHaveBeenCalled();
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the parent image when the selected variant has no allowed image', async () => {
     get.mockResolvedValue({ ...catalogProduct, tiene_variantes: true, variants: [
       { variant_id: 'blue-m', sku, images: ['https://images.example.evil/entrada-blue.jpg'] },
