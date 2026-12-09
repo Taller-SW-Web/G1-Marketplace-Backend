@@ -5,7 +5,7 @@ import { AxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
 import { randomUUID } from 'node:crypto';
 import { ApiError } from '../../http/api-error';
-import { OrderLineProductsService } from '../order-line-products.service';
+import { OrderLineProductsService, PRODUCT_ID } from '../order-line-products.service';
 import { HistoricalOrderLine, OrderDetail, OrdersHistoryResponse, OrdersProvider, ListOrdersQuery, ReorderOrder } from '../orders.types';
 import { diagnosticCorrelation, qaDiagnostic } from '../../observability/qa-diagnostic-log';
 
@@ -191,8 +191,10 @@ export class G5OrdersProvider implements OrdersProvider {
       if (!summary) throw this.unavailable();
       const lines = response.data.items.map((line) => {
         const mapped = mapHistoricalLine(line, summary.total.currency);
-        if (!mapped) throw this.unavailable();
-        return mapped;
+        if (!mapped || !isRecord(line)) throw this.unavailable();
+        const productId = typeof line.productoId === 'string' && PRODUCT_ID.test(line.productoId)
+          ? line.productoId : undefined;
+        return { ...mapped, ...(productId ? { productId } : {}) };
       });
       return { ...summary, lines };
     } catch (error) {

@@ -18,7 +18,11 @@ describe('ReorderService', () => {
     REORDER_G6_CONTRACT_BLOB: CHECKOUT_G6_PIN.gitBlob,
   };
   let config: { get: jest.Mock };
-  let prisma: { cartReorderOperation: { findUnique: jest.Mock }; $transaction: jest.Mock };
+  let prisma: {
+    cartReorderOperation: { findUnique: jest.Mock };
+    checkoutOperation: { findFirst: jest.Mock };
+    $transaction: jest.Mock;
+  };
   let orders: { getOrderForReorder: jest.Mock };
   let cart: {
     getCurrentCart: jest.Mock;
@@ -44,6 +48,7 @@ describe('ReorderService', () => {
     } as Record<string, unknown>)[name] ?? fallback) };
     prisma = {
       cartReorderOperation: { findUnique: jest.fn().mockResolvedValue(null) },
+      checkoutOperation: { findFirst: jest.fn().mockResolvedValue(null) },
       $transaction: jest.fn((callback: (transaction: unknown) => unknown) => callback(tx)),
     };
     orders = { getOrderForReorder: jest.fn().mockResolvedValue({
@@ -123,6 +128,30 @@ describe('ReorderService', () => {
     expect(result.data.added).toEqual([{ sku: 'SKU-A', quantity: 2 }]);
     expect(result.data.adjustments).toEqual([{ sku: 'SKU-B', reason: 'OUT_OF_STOCK' }]);
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['sales', 'checkout'] as const)('writes the product ID needed by checkout from %s', async (source) => {
+    const productId = '12345678-1234-1234-1234-123456789abc';
+    config.get.mockImplementation((name: string, fallback?: unknown) => (
+      (g6Config as Record<string, unknown>)[name] ?? fallback
+    ));
+    orders.getOrderForReorder.mockResolvedValueOnce({
+      orderId, state: 'PAGADO',
+      lines: [{ sku: 'SKU-A', quantity: 2, ...(source === 'sales' ? { productId } : {}) }],
+    });
+    prisma.checkoutOperation.findFirst.mockResolvedValueOnce({ preparedLines: [{ sku: 'SKU-A', productId }] });
+
+    await service.reorder(customerId, orderId, key, 'fixture-token', [
+      { sku: 'SKU-A', quantity: 1, unitPrice: { amount: 25, currency: 'PEN' } },
+    ]);
+
+    expect(cart.addItemInTransaction).toHaveBeenCalledWith(
+      expect.any(Object), { customerId, sku: 'SKU-A', productId, quantity: 1 }, expect.any(Function), 2,
+    );
+    if (source === 'sales') expect(prisma.checkoutOperation.findFirst).not.toHaveBeenCalled();
+    else expect(prisma.checkoutOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { customerId, externalOrderId: orderId, state: 'SUCCEEDED' },
+    }));
   });
 
   it('does not inspect the cart when the source order is not owned', async () => {
