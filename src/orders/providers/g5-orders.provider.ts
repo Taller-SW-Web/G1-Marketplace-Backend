@@ -106,7 +106,7 @@ export class G5OrdersProvider implements OrdersProvider {
     }
   }
 
-  async getForCustomer(orderId: string, accessToken?: string, _customerId?: string): Promise<OrderDetail> {
+  async getForCustomer(orderId: string, accessToken?: string, _customerId?: string, includeTrackingContact = false): Promise<OrderDetail> {
     const correlationId = diagnosticCorrelation(orderId);
     const startedAt = Date.now();
     const base = this.baseUrl();
@@ -139,7 +139,12 @@ export class G5OrdersProvider implements OrdersProvider {
       qaDiagnostic('sales_order_result', { provider: 'G5', operation: 'order_detail', correlationId,
         orderState: mapped.state, totalAmount: mapped.total.amount, currency: mapped.total.currency,
         createdAt: mapped.createdAt, outcome: 'response_validated' });
-      return { ...mapped, ...mapDetailFields(response.data, response.data.pago, mapped.total.amount) };
+      const maskedContact = includeTrackingContact ? maskTrackingContact(response.data.contacto) : undefined;
+      return {
+        ...mapped,
+        ...mapDetailFields(response.data, response.data.pago, mapped.total.amount),
+        ...(maskedContact ? { maskedContact } : {}),
+      };
     } catch (error) {
       const diagnosticStatus = upstreamStatus ?? (error as AxiosError).response?.status;
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'order_detail', correlationId,
@@ -249,6 +254,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const publicStates = new Set<string>(['CREADO', 'PAGADO', 'EN_PREPARACION', 'DESPACHADO', 'ENTREGADO', 'ANULADO']);
+
+function maskTrackingContact(value: unknown): OrderDetail['maskedContact'] {
+  if (!isRecord(value)) return undefined;
+
+  const email = typeof value.email === 'string' && value.email.length <= 254
+    ? /^([a-z0-9])[^@\s]*@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/iu.exec(value.email.trim())
+    : null;
+  const digits = typeof value.telefono === 'string' && /^\+?[0-9 ().-]{7,24}$/u.test(value.telefono.trim())
+    ? value.telefono.replace(/\D/g, '')
+    : '';
+  const maskedEmail = email ? email[1] + '***@' + email[2] : undefined;
+  const maskedPhone = digits.length >= 7 && digits.length <= 15 ? '*** *** ' + digits.slice(-3) : undefined;
+  if (!maskedEmail && !maskedPhone) return undefined;
+  return { ...(maskedEmail ? { email: maskedEmail } : {}), ...(maskedPhone ? { phone: maskedPhone } : {}) };
+}
 
 function mapDetailFields(data: Record<string, unknown>, pago: Record<string, unknown>, total: number) {
   const payment = {

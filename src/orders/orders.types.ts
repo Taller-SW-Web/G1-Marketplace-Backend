@@ -25,6 +25,7 @@ export interface OrderDetail extends OrderSummary {
     department?: string;
   };
   history?: Array<{ state: PublishedOrderState; at: string }>;
+  maskedContact?: { email?: string; phone?: string };
 }
 
 export interface HistoricalOrderLine {
@@ -77,7 +78,7 @@ export interface OrdersProvider {
     query: ListOrdersQuery,
     accessToken?: string,
   ): Promise<OrdersHistoryResponse>;
-  getForCustomer(orderId: string, accessToken?: string, customerId?: string): Promise<OrderDetail>;
+  getForCustomer(orderId: string, accessToken?: string, customerId?: string, includeTrackingContact?: boolean): Promise<OrderDetail>;
   getForReorder?(orderId: string, accessToken?: string, customerId?: string): Promise<ReorderOrder>;
 }
 

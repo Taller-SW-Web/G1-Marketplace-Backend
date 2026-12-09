@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { NotFoundFilter } from '../src/http/not-found.filter';
-import { ORDERS_PROVIDER, OrderSummary, OrdersProvider } from '../src/orders/orders.types';
+import { ORDERS_PROVIDER, OrderDetail, OrdersProvider } from '../src/orders/orders.types';
 import { OrdersController } from '../src/orders/orders.controller';
 import { OrdersService } from '../src/orders/orders.service';
 import { ReorderService } from '../src/orders/reorder.service';
@@ -22,14 +22,16 @@ describe('A01 local tracking account isolation (MOCK)', () => {
   let getForCustomer: jest.Mock;
   let findMany: jest.Mock;
 
-  const summaries: Record<string, OrderSummary> = {
+  const summaries: Record<string, OrderDetail> = {
     [orderA]: {
       orderId: orderA, state: 'DESPACHADO', total: { amount: 31, currency: 'PEN' },
       createdAt: '2026-11-30T10:00:00.000Z',
+      maskedContact: { phone: '*** *** 123' },
     },
     [orderB]: {
       orderId: orderB, state: 'DESPACHADO', total: { amount: 42, currency: 'PEN' },
       createdAt: '2026-11-30T11:00:00.000Z',
+      maskedContact: { phone: '*** *** 456' },
     },
   };
   const owners = new Map([[orderA, customerA], [orderB, customerB]]);
@@ -108,7 +110,7 @@ describe('A01 local tracking account isolation (MOCK)', () => {
       .expect(200);
 
     expect(response.headers['cache-control']).toBe('no-store');
-    expect(response.body.data).toMatchObject({ state: 'DESPACHADO', trackingNumber: ownTracking });
+    expect(response.body.data).toMatchObject({ state: 'DESPACHADO', trackingNumber: ownTracking, maskedContact: summaries[ownOrder].maskedContact });
     expect(JSON.stringify(response.body)).not.toContain(foreignTracking);
   });
 
@@ -126,7 +128,8 @@ describe('A01 local tracking account isolation (MOCK)', () => {
     expect(foreign.body).toEqual(missing.body);
     expect(JSON.stringify(foreign.body)).not.toContain(orderA);
     expect(JSON.stringify(foreign.body)).not.toContain('SYN-TRACK-A');
-    expect(getForCustomer).toHaveBeenNthCalledWith(1, orderA, tokenB, customerB);
+    expect(JSON.stringify(foreign.body)).not.toContain('*** *** 123');
+    expect(getForCustomer).toHaveBeenNthCalledWith(1, orderA, tokenB, customerB, true);
     expect(findMany).not.toHaveBeenCalled();
   });
 });
