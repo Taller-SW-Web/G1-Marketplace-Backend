@@ -6,6 +6,8 @@ import { CatalogError } from './errors';
 import { CatalogService } from './catalog.service';
 import type { CatalogRequest } from './catalog.controller';
 
+const MAX_QUERY_HASH_CHARS = 256;
+
 @Injectable()
 export class CatalogRequestInterceptor implements NestInterceptor {
   private readonly logger = new Logger(CatalogRequestInterceptor.name);
@@ -24,12 +26,19 @@ export class CatalogRequestInterceptor implements NestInterceptor {
     response.setHeader('Cache-Control', 'no-store');
     const url = new URL(request.url || '/', 'http://marketplace.local');
     const q = (url.searchParams.get('q') || '').trim().replace(/\s+/gu, ' ');
+    const queryHash = q && q.length <= MAX_QUERY_HASH_CHARS
+      ? createHash('sha256').update(q).digest('hex')
+      : undefined;
+    const simulationFields = request.qaSimulation === true ? {
+      simulation: 'SIMULADA', noG6: true,
+      runId: request.qaSimulationRunId, scenario: request.qaSimulationScenario,
+    } : {};
     return next.handle().pipe(
       tap(() => {
         response.setHeader('Cache-Control', this.catalog.cacheControlFor(url));
         this.logger.log(JSON.stringify({
           event: 'catalog_read', requestId, path: url.pathname, source: this.catalog.source, status: 200,
-          queryHash: q ? createHash('sha256').update(q).digest('hex') : undefined,
+          queryHash, ...simulationFields,
           durationMs: Date.now() - startedAt,
         }));
       }),
@@ -37,7 +46,7 @@ export class CatalogRequestInterceptor implements NestInterceptor {
         const safe = error instanceof CatalogError ? error : new CatalogError();
         this.logger.warn(JSON.stringify({
           event: 'catalog_error', requestId, code: safe.code, diagnostic: safe.diagnostic,
-          status: safe.status, durationMs: Date.now() - startedAt,
+          status: safe.status, queryHash, ...simulationFields, durationMs: Date.now() - startedAt,
         }));
         return throwError(() => safe);
       }),
