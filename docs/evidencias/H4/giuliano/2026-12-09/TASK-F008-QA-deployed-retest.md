@@ -7,7 +7,7 @@
 - Servicio Render QA Free: `g1-f007-qa-simulation-v2` (`srv-dccbrn942hec73cs1a6g`), solo del equipo de prueba.
 - Deployment manual: [`dep-dccdn45bedkc73dr832g`](https://dashboard.render.com/web/srv-dccbrn942hec73cs1a6g/deploys/dep-dccdn45bedkc73dr832g), Live, SHA `77f03443f5f688805f068306160c5e51cc1c1024`.
 - Inicio: `2026-12-09T04:39:44Z` (08/12, 23:39:44 hora Lima); quedó Live a `04:40:46Z` (23:40:46 Lima).
-- La rama asociada al servicio siguió siendo `integration/giuliano-f007-query-edges-20261127`; auto-deploy permaneció apagado y no se modificaron variables. El deploy F-007 previo (`dep-dccbrnh42hec73cs1cgg`, SHA `425253b914036c24f915c21ab281ec47b80d02e6`) quedó deactivated al activarse F-008.
+- La rama asociada al servicio siguió siendo `integration/giuliano-f007-query-edges-20261127`; auto-deploy permaneció apagado y no se modificaron variables. El deploy F-007 previo (`dep-dccbrnh42hec73cs1cgg`, SHA `425253b914036c24f915c21ab281ec47b80d02e6`) quedó deactivated al activarse F-008. Tras la corrida, Giuliano restauró el SHA F-007 por deploy manual [`dep-dcce82c9v7es73ch5je0`](https://dashboard.render.com/web/srv-dccbrn942hec73cs1a6g/deploys/dep-dcce82c9v7es73ch5je0), que quedó `live` a `2026-12-09T05:17:03Z` (00:17:03 hora Lima).
 - Billing consultado antes de la prueba: Free Instance Hours `114.42/750`, Pipeline `39/500 min`, Bandwidth `130 MB/5 GB`. La corrida cabe holgadamente en los incluidos; el campo de accrued charges no aparecía en la captura, así que el costo `$0` se considera esperado, no un monto de cargos acumulados verificado.
 
 ## Solicitudes y resultados
@@ -25,6 +25,7 @@ Los bodies/headers compartidos por Giuliano para timeout, recuperación y rango 
 ## Estado y reversión
 
 - La secuencia desplegada esperada quedó completa: `503 CATALOG_UNAVAILABLE → 503 CATALOG_TIMEOUT → 200`, más `400 INVALID_PRICE_RANGE` sin llamada upstream.
-- El servicio QA sigue en el SHA F-008. Render MCP disponible aquí no proporciona rollback a un deployment anterior ni permite seleccionar un SHA para deploy, así que no se activó el branch head por riesgo de sustituirlo por otro commit.
-- **Pendiente:** en Render Dashboard, servicio `g1-f007-qa-simulation-v2` → **Manual Deploy → Deploy a specific commit** → `425253b914036c24f915c21ab281ec47b80d02e6`. Confirmar estado Live y SHA restaurado. Mantener la rama configurada, variables y auto-deploy sin cambios.
+- Render MCP disponible aquí no proporciona rollback a un deployment anterior ni permite seleccionar un SHA para deploy. No se activó el branch head por riesgo de sustituirlo por otro commit; Giuliano restauró por SHA desde el Dashboard.
+- **Estado final:** servicio QA en F-007, SHA `425253b914036c24f915c21ab281ec47b80d02e6`, deployment `dep-dcce82c9v7es73ch5je0` `live`. La rama configurada, variables y auto-deploy permanecen sin cambios.
+- La restauración F-007 inició a `2026-12-09T05:15:53Z` y quedó Live a `05:17:03Z` (00:17:03 hora Lima). El deployment F-008 `dep-dccdn45bedkc73dr832g` quedó deactivated. Render API confirmó servicio no suspendido, plan Free, rama F-007 y auto-deploy desactivado.
 - No se tocó Production, el servicio oficial ni staging compartido. BE #53 sigue pendiente de la traza/APIM/G6 y revisión independiente; toda esta evidencia es una simulación del upstream en loopback.
