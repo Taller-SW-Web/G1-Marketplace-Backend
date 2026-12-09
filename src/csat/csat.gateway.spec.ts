@@ -121,4 +121,17 @@ describe('SalesCsatGateway (F-040)', () => {
     await expect(gateway.submit(payload, 'tok')).rejects.toMatchObject({ status: 502, response: { code: 'RESULT_UNCERTAIN' } });
     expect(timeout).toHaveBeenCalledTimes(1);
   });
+
+  it('uses 15000 ms default timeout for csat_submit and rejects out-of-range CSAT_SUBMIT_TIMEOUT_MS', async () => {
+    const timeoutSpy = jest.spyOn(AbortSignal, 'timeout');
+    global.fetch = jest.fn(async () => new Response(null, { status: 201 })) as unknown as typeof fetch;
+    const gateway = new SalesCsatGateway(makeConfig());
+    const payload = { pedidoId: 'PED-2026-00132', clienteId: 'cust-1', canal: 'MARKETPLACE' as const, puntuacion: 5 as const, comentario: 'ok' };
+    await gateway.submit(payload, 'tok');
+    expect(timeoutSpy).toHaveBeenCalledWith(15000);
+
+    const invalidGateway = new SalesCsatGateway(makeConfig({ CSAT_SUBMIT_TIMEOUT_MS: 30001 }));
+    await expect(invalidGateway.submit(payload, 'tok'))
+      .rejects.toMatchObject({ status: 503, response: { code: 'SALES_UNAVAILABLE' } });
+  });
 });
