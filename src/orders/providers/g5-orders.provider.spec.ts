@@ -199,6 +199,20 @@ describe('G5OrdersProvider', () => {
     expect(serialized).not.toContain('CARD-FIXTURE-001');
   });
 
+  it('masks only the buyer contact for the tracking projection', async () => {
+    http.get.mockReturnValue(of({ status: 200, data: {
+      pedidoId: 'PED-2026-00001', estado: 'DESPACHADO', fechaCreacion: '2026-11-24T15:00:00Z',
+      pago: { total: 91.9, moneda: 'PEN' },
+      contacto: { email: 'cliente@correo.com', telefono: '+51 912 345 888', numeroDocumento: 'DOC-1' },
+    } }));
+    const lookup = (tracking?: boolean) => provider.getForCustomer('PED-2026-00001', 'user-token-A', 'customer-a', tracking);
+    await expect(lookup()).resolves.not.toHaveProperty('maskedContact');
+
+    const tracking = await lookup(true);
+    expect(tracking.maskedContact).toEqual({ email: 'c***@correo.com', phone: '*** *** 888' });
+    expect(JSON.stringify(tracking)).not.toMatch(/cliente@correo.com|912 345 888|DOC-1/);
+  });
+
   it('projects only the buyer-facing delivery and dated order history', async () => {
     http.get.mockReturnValue(of({ status: 200, data: {
       pedidoId: 'PED-2026-00001', estado: 'DESPACHADO', fechaCreacion: '2026-11-24T15:00:00Z',
