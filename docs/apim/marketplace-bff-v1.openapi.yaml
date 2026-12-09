@@ -4391,15 +4391,7 @@ components:
                 subtotal: { type: number, minimum: 0 }
                 discount: { type: number, minimum: 0 }
                 shipping: { type: number, minimum: 0 }
-            delivery:
-              type: object
-              description: Shipping address recorded for the order, returned only to the authorized buyer.
-              additionalProperties: false
-              properties:
-                address: { type: string, maxLength: 300 }
-                district: { type: string, maxLength: 100 }
-                province: { type: string, maxLength: 100 }
-                department: { type: string, maxLength: 100 }
+            delivery: { $ref: '#/components/schemas/OrderDelivery' }
             history:
               type: array
               items:
@@ -4467,6 +4459,15 @@ components:
             size: { type: integer, minimum: 1 }
             totalElements: { type: integer, minimum: 0 }
             totalPages: { type: integer, minimum: 0 }
+    OrderDelivery:
+      type: object
+      description: Shipping address recorded for the order, returned only to the authorized buyer.
+      additionalProperties: false
+      properties:
+        address: { type: string, maxLength: 300 }
+        district: { type: string, maxLength: 100 }
+        province: { type: string, maxLength: 100 }
+        department: { type: string, maxLength: 100 }
     TrackingResult:
       type: object
       required: [data]
@@ -4477,14 +4478,33 @@ components:
           properties:
             state: { type: string }
             trackingNumber: { type: string }
-            estimatedDelivery: { type: string, format: date }
+            estimatedDelivery:
+              oneOf:
+                - { type: string, format: date }
+                - { type: string, format: date-time }
+            delivery: { $ref: '#/components/schemas/OrderDelivery' }
+            maskedContact:
+              type: object
+              description: Masked contact recorded for the buyer on the order.
+              additionalProperties: false
+              properties:
+                email: { type: string, example: 'c***@correo.com' }
+                phone: { type: string, example: '*** *** 888' }
+            orderMilestones:
+              type: array
+              items:
+                type: object
+                required: [state, at]
+                properties:
+                  state: { type: string, enum: [PAGADO, EN_PREPARACION] }
+                  at: { type: string, format: date-time }
             milestones:
               type: array
               items:
                 type: object
                 required: [state, at]
                 properties:
-                  state: { type: string, enum: [DESPACHADO, ENTREGADO] }
+                  state: { type: string }
                   at: { type: string, format: date-time }
     ShipmentEvent:
       type: object
