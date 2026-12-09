@@ -1,7 +1,9 @@
 import { ConfigService } from '@nestjs/config';
+import { Logger } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { ApiError } from '../http/api-error';
+import { diagnosticCorrelation } from '../observability/qa-diagnostic-log';
 import { SubmitCsatDto } from './csat.dto';
 import { CsatGateway } from './csat.gateway';
 import { CsatService } from './csat.service';
@@ -18,6 +20,25 @@ function makeConfig(overrides: Record<string, string> = {}) {
 
 describe('CsatService and SubmitCsatDto (F-040)', () => {
   const past = new Date(Date.now() - 60_000);
+
+  it('creates an invitation only after Sales confirms ownership and delivery', async () => {
+    const createMany = jest.fn();
+    const findUniqueOrThrow = jest.fn().mockResolvedValueOnce({ state: 'ELIGIBLE' })
+      .mockResolvedValueOnce({ state: 'SUBMITTED' });
+    const prisma = { postDeliveryPrompt: { createMany, findUniqueOrThrow } };
+    const assertDelivered = jest.fn().mockRejectedValueOnce(new ApiError(403, 'ORDER_FORBIDDEN', 'Pedido no disponible'));
+    const service = new CsatService(makeConfig(), prisma as never, { assertDelivered } as unknown as CsatGateway);
+    const orderId = 'PED-2026-00001';
+
+    await expect(service.invitation('cust-1', orderId, 'tok')).rejects.toMatchObject({ status: 403 });
+    expect(createMany).not.toHaveBeenCalled();
+    await expect(service.invitation('cust-1', orderId, 'tok')).resolves.toEqual({ eligible: true });
+    expect(createMany).toHaveBeenCalledWith({
+      data: expect.objectContaining({ customerId: 'cust-1', externalOrderId: orderId }),
+      skipDuplicates: true,
+    });
+    await expect(service.invitation('cust-1', orderId, 'tok')).resolves.toEqual({ eligible: false });
+  });
 
   it('throws 503 CSAT_UNAVAILABLE when any CSAT gate flag is disabled', async () => {
     for (const flag of ['CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED']) {
@@ -94,6 +115,35 @@ describe('CsatService and SubmitCsatDto (F-040)', () => {
       'token-abc',
     );
     expect(prisma.postDeliveryPrompt.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not write a client X-Request-Id raw to CSAT diagnostic logs', async () => {
+    const previous = process.env.QA_DIAGNOSTIC_LOGS_ENABLED;
+    process.env.QA_DIAGNOSTIC_LOGS_ENABLED = 'true';
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const requestId = '4b89f2b0-94d5-4b7f-862e-3a7a89d04d20';
+    const prisma = {
+      postDeliveryPrompt: {
+        findUnique: jest.fn(async () => ({ state: 'SHOWN', deliveryConfirmedAt: past, shownAt: past })),
+        updateMany: jest.fn(async () => ({ count: 1 })),
+      },
+    };
+    const sales = {
+      assertDelivered: jest.fn(async (_orderId: string, _customerId: string, _token: string, _correlationId?: string) => undefined),
+      submit: jest.fn(async () => undefined),
+    };
+    const service = new CsatService(makeConfig(), prisma as never, sales as unknown as CsatGateway);
+    try {
+      await service.submit('cust-1', 'PED-2026-00001', 'token-abc', { sentiment: 'GOOD' }, requestId);
+      const logOutput = log.mock.calls.flat().join(' ');
+      expect(logOutput).toContain(diagnosticCorrelation(requestId));
+      expect(logOutput).not.toContain(requestId);
+      expect(sales.assertDelivered.mock.calls[0][3]).toBe(requestId);
+    } finally {
+      log.mockRestore();
+      if (previous === undefined) delete process.env.QA_DIAGNOSTIC_LOGS_ENABLED;
+      else process.env.QA_DIAGNOSTIC_LOGS_ENABLED = previous;
+    }
   });
 
   it('reconciles duplicate 409 CSAT_ALREADY_SUBMITTED from gateway by marking local prompt SUBMITTED', async () => {

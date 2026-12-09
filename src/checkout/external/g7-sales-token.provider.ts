@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ProviderError } from './provider-error';
+import { g7ApimSubscriptionHeaders, isG7ApiBasePath } from '../../auth/g7-apim';
 
 const REQUIRED_SCOPE = 'ventas:pedidos:crear';
 const REQUIRED_AUDIENCE = 'api-ventas';
@@ -90,6 +91,7 @@ export class G7SalesTokenProvider {
     const clientId = this.config.get<string>('G7_SERVICE_CLIENT_ID');
     const clientSecret = this.config.get<string>('G7_SERVICE_CLIENT_SECRET');
     const apiUrl = this.config.get<string>('G7_API_URL');
+    const apimKey = this.config.get<string>('G7_APIM_SUBSCRIPTION_KEY');
     const timeoutMs = this.config.get<number>('G7_SERVICE_TOKEN_TIMEOUT_MS', 15_000);
     let tokenUrl: URL;
     try {
@@ -97,7 +99,7 @@ export class G7SalesTokenProvider {
       const localHttp = this.config.get<string>('NODE_ENV') !== 'production' && base.protocol === 'http:' &&
         ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
       if ((base.protocol !== 'https:' && !localHttp) || base.username || base.password || base.search || base.hash ||
-          base.pathname.replace(/\/$/u, '') !== '/api/v1' ||
+          !isG7ApiBasePath(base.pathname) ||
           !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60_000 ||
           !clientId || !/^[A-Za-z0-9._-]{1,100}$/u.test(clientId) ||
           !clientSecret || clientSecret.length < 32 || clientSecret.length > 1024 || /[\r\n\0]/u.test(clientSecret)) {
@@ -116,6 +118,7 @@ export class G7SalesTokenProvider {
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/x-www-form-urlencoded',
+          ...g7ApimSubscriptionHeaders(apimKey),
         },
         // G7 derives audience and scope from the client grant. Do not send either.
         body: new URLSearchParams({

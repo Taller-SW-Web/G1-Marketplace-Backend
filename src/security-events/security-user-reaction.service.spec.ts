@@ -8,12 +8,13 @@ function makeEvent(
   eventType: SecurityUserEvent['eventType'],
   userId = '11111111-1111-4111-8111-111111111111',
   eventId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  occurredAt = '2026-11-26T15:00:00.000Z',
 ): SecurityUserEvent {
   return {
     eventId,
     eventType,
     version: 1,
-    occurredAt: '2026-11-26T15:00:00.000Z',
+    occurredAt,
     userId,
     data: eventType === 'usuario.roles_cambiados' ? { roles: ['CLIENTE'] } : {},
     payloadSha256: 'a'.repeat(64),
@@ -22,6 +23,7 @@ function makeEvent(
 
 describe('SecurityUserReactionService', () => {
   const tx = {
+    $executeRaw: jest.fn(async () => 0),
     securityUserState: {
       findUnique: jest.fn(async () => null),
       upsert: jest.fn(async () => ({})),
@@ -36,7 +38,7 @@ describe('SecurityUserReactionService', () => {
   };
   const prisma = {
     $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
-    securityUserState: { findUnique: jest.fn() },
+    securityUserState: { findUnique: jest.fn(), count: jest.fn(async () => 0) },
   } as unknown as PrismaService;
   const inbox = {
     recordWithClient: jest.fn(async () => 'recorded' as const),
@@ -53,6 +55,7 @@ describe('SecurityUserReactionService', () => {
     const event = makeEvent('usuario.bloqueado');
 
     await expect(service.handleEvent(event)).resolves.toBe('recorded');
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     expect(tx.securityUserState.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { userId: event.userId },
       create: expect.objectContaining({ status: 'BLOCKED' }),
@@ -112,6 +115,57 @@ describe('SecurityUserReactionService', () => {
     }));
   });
 
+  it('discards out-of-order usuario.desbloqueado and usuario.reactivado older than the latest event', async () => {
+    const service = new SecurityUserReactionService(prisma, inbox);
+    const newerTime = new Date('2026-11-26T16:00:00.000Z');
+    tx.securityUserState.findUnique.mockResolvedValueOnce({
+      status: 'BLOCKED',
+      invalidatedAt: newerTime,
+      lastEventOccurredAt: newerTime,
+    } as never);
+
+    await expect(service.handleEvent(
+      makeEvent('usuario.desbloqueado', undefined, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '2026-11-26T15:59:59.000Z'),
+    )).resolves.toBe('stale');
+
+    tx.securityUserState.findUnique.mockResolvedValueOnce({
+      status: 'DEACTIVATED',
+      invalidatedAt: newerTime,
+      lastEventOccurredAt: null,
+    } as never);
+
+    await expect(service.handleEvent(
+      makeEvent('usuario.reactivado', undefined, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', '2026-11-26T15:59:59.000Z'),
+    )).resolves.toBe('stale');
+
+    expect(tx.securityUserState.upsert).not.toHaveBeenCalled();
+  });
+
+  it('discards out-of-order usuario.bloqueado older than a newer restoration event without purging data', async () => {
+    const service = new SecurityUserReactionService(prisma, inbox);
+    tx.securityUserState.findUnique.mockResolvedValueOnce({
+      status: 'ACTIVE',
+      invalidatedAt: new Date('2026-11-26T15:00:00.000Z'),
+      lastEventOccurredAt: new Date('2026-11-26T16:00:00.000Z'),
+    } as never);
+
+    await expect(service.handleEvent(
+      makeEvent('usuario.bloqueado', undefined, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', '2026-11-26T15:30:00.000Z'),
+    )).resolves.toBe('stale');
+
+    expect(tx.securityUserState.upsert).not.toHaveBeenCalled();
+    expect(tx.authSession.deleteMany).not.toHaveBeenCalled();
+    expect(tx.wishlistItem.deleteMany).not.toHaveBeenCalled();
+    expect(tx.cart.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('ignores non-state events like usuario.creado without touching security_user_states', async () => {
+    const service = new SecurityUserReactionService(prisma, inbox);
+    await expect(service.handleEvent(makeEvent('usuario.creado'))).resolves.toBe('recorded');
+    expect(tx.securityUserState.findUnique).not.toHaveBeenCalled();
+    expect(tx.securityUserState.upsert).not.toHaveBeenCalled();
+  });
+
   it('blocks BLOCKED/DEACTIVATED users and stale ROLE_CHANGED tokens in assertUserAllowed', async () => {
     const service = new SecurityUserReactionService(prisma, inbox);
     const findUnique = prisma.securityUserState.findUnique as jest.Mock;
@@ -131,5 +185,18 @@ describe('SecurityUserReactionService', () => {
 
     findUnique.mockResolvedValueOnce({ status: 'ROLE_CHANGED', invalidatedAt });
     await expect(service.assertUserAllowed('u1', invalidatedAt.getTime() + 1000)).resolves.toBeUndefined();
+  });
+
+  it('requires legacy security_user_states without lastEventOccurredAt to be reconciled before startup', async () => {
+    const service = new SecurityUserReactionService(prisma, inbox);
+    const count = prisma.securityUserState.count as jest.Mock;
+
+    count.mockResolvedValueOnce(0);
+    await expect(service.assertNoUnreconciledStates()).resolves.toBeUndefined();
+
+    count.mockResolvedValueOnce(2);
+    await expect(service.assertNoUnreconciledStates()).rejects.toThrow(
+      'unreconciled security_user_states',
+    );
   });
 });

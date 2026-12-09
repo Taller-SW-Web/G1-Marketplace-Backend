@@ -15,7 +15,7 @@ test('H5 matrices distinguish pinned/local evidence from REAL and preserve known
   assert.match(matrix, /access-log\.middleware\.ts.*emite `http_access`/);
   assert.match(matrix, /trazabilidad completa F↔test↔run de #299 permanece parcial/);
   assert.match(matrix, /F-029, F-030–F-034, F-039 y F-040 conservan sus estados GAP\/BLOCKED/);
-  assert.match(matrix, /F-035 conserva una prueba LOCAL, pero la entrega REAL sigue BLOCKED/);
-  assert.match(matrix, /sin adaptador G1 ni prueba HTTP contractual/);
+  assert.match(matrix, /F-035.*LOCAL \+ REAL para recepción del webhook/);
+  assert.match(matrix, /F-032.*LOCAL \+ REAL parcial vía BFF\/UI/);
   assert.match(matrix, /no se crea consumidor ni webhook G1/);
 });

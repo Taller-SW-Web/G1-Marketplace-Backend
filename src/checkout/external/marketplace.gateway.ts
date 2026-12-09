@@ -12,23 +12,33 @@ import {
   CheckoutContact,
   CheckoutQuote,
   DeliveryAddress,
+  G2ShippingQuoteSnapshot,
   Money,
   QuoteLine,
   SalesOrder,
 } from '../checkout.types';
 import { CreateDeliveryAddressDto } from '../dto/delivery-address.dto';
 import { record } from '../../auth/g7.client';
+import { g7ApimSubscriptionHeaders, isG7ApiBasePath } from '../../auth/g7-apim';
 import { G5CheckoutFixture, G5_FIXTURE_ENV, parseG5CheckoutFixture } from '../../config/checkout-g5-fixture';
 import { createG6CommerceAdapter } from '../../catalog/g6-commerce.adapter';
 import { createG6Auth } from '../../catalog/g6-auth';
 import type { CatalogEnvironment } from '../../catalog/types';
 import { ProviderError } from './provider-error';
 import { G5SalesProvider, G5CreateOrderRequest } from './g5-sales.provider';
-import { G6CheckoutProvider } from './g6-checkout.provider';
+import { G6CheckoutProvider, G6_QUANTITY_MAX_LINES } from './g6-checkout.provider';
+import { createG6PromotionsAdapter } from './g6-promotions.adapter';
+import { G2ShippingQuotesProvider } from './g2-shipping-quotes.provider';
 
 const PRISM_ADDRESS_BASE = 'http://localhost:4010';
 const FIXTURE_ADDRESS_BASE = 'http://security.mock';
 const G5_FIXTURE_QUOTE_PREFIX = 'Q-G5-MOCK-';
+// Retained only for explicitly mocked/local checkout runs.
+const MOCK_SHIPPING_PEN = 15;
+const G6_PRICE_BATCH_SIZE = 5;
+const G6_PRODUCT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+type PricedLine = QuoteLine & { productId: string; unitPrice: Money };
 
 interface Envelope<T> {
   data: T;
@@ -38,12 +48,14 @@ interface Envelope<T> {
 export class MarketplaceGateway {
   private g6Commerce?: ReturnType<typeof createG6CommerceAdapter>;
   private g6Authorization?: ReturnType<typeof createG6Auth>;
+  private g6Promotions?: ReturnType<typeof createG6PromotionsAdapter>;
 
   constructor(
     private readonly http: HttpService,
     private readonly config: ConfigService,
     @Optional() private readonly g5Sales?: G5SalesProvider,
     @Optional() private readonly g6Checkout?: G6CheckoutProvider,
+    @Optional() private readonly g2ShippingQuotes?: G2ShippingQuotesProvider,
   ) {}
 
   usesG5Sales(): boolean {
@@ -56,6 +68,14 @@ export class MarketplaceGateway {
 
   isG6ReadOnlyMode(): boolean {
     return this.config.get<string>('CHECKOUT_COMMERCE_SOURCE', 'mock') === 'g6';
+  }
+
+  usesG6PromotionsCheckout(): boolean {
+    return this.config.get<string>('CHECKOUT_COMMERCE_SOURCE') === 'g6-checkout';
+  }
+
+  usesRealG2ShippingQuotes(): boolean {
+    return this.usesG6PromotionsCheckout() && !this.config.get<boolean>('USE_MOCKS', false);
   }
 
   /** `deadlineAt` (ms epoch) acota la consulta a G7 hasta terminar de leer el cuerpo; sin él no cambia nada. */
@@ -104,8 +124,22 @@ export class MarketplaceGateway {
     const mocks = this.config.get<boolean>('USE_MOCKS', false);
     const production = this.config.get<string>('NODE_ENV') === 'production';
     let base: string;
+    let headers: Record<string, string> = { Authorization: `Bearer ${accessToken}` };
     if (source === 'g7' && this.config.get<string>('AUTH_ENABLED') === 'true' && !mocks) {
-      base = this.config.getOrThrow<string>('G7_API_URL').replace(/\/$/, '');
+      try {
+        const apiBase = new URL(this.config.getOrThrow<string>('G7_API_URL'));
+        const local = ['localhost', '127.0.0.1', '[::1]'].includes(apiBase.hostname);
+        if (apiBase.username || apiBase.password || apiBase.search || apiBase.hash ||
+            !isG7ApiBasePath(apiBase.pathname) ||
+            (apiBase.protocol !== 'https:' && !(apiBase.protocol === 'http:' && local && !production))) {
+          throw new Error('Invalid G7 API URL');
+        }
+        base = `${apiBase.origin}${apiBase.pathname.replace(/\/$/u, '')}`;
+        headers = { ...g7ApimSubscriptionHeaders(this.config.get('G7_APIM_SUBSCRIPTION_KEY')),
+          Authorization: `Bearer ${accessToken}` };
+      } catch {
+        throw new ProviderError(503, 'ADDRESS_SERVICE_UNAVAILABLE');
+      }
     } else if (!production && mocks && source === 'prism') {
       base = PRISM_ADDRESS_BASE;
     } else if (!production && mocks && source === 'fixture') {
@@ -113,7 +147,6 @@ export class MarketplaceGateway {
     } else {
       throw new ProviderError(503, 'ADDRESS_SERVICE_UNAVAILABLE');
     }
-    const headers = { Authorization: `Bearer ${accessToken}` };
     const url = `${base}/usuarios/${encodeURIComponent(owner)}/direcciones`;
     const remainingMs = deadlineAt === undefined ? undefined : deadlineAt - Date.now();
     if (remainingMs !== undefined && remainingMs <= 0) throw new ProviderError(504, 'SALES_TIMEOUT');
@@ -144,6 +177,7 @@ export class MarketplaceGateway {
     lines: QuoteLine[];
   }, customerId?: string): Promise<CheckoutQuote> {
     if (this.isG6ReadOnlyMode()) return this.createG6ReadOnlyQuote(input);
+    if (this.usesG6PromotionsCheckout()) return this.createG6IntegratedQuote(input, customerId);
     const fixture = this.checkoutFixture(customerId);
     if (fixture) {
       this.assertFixtureLines(input.lines, fixture);
@@ -163,7 +197,7 @@ export class MarketplaceGateway {
       }
       const subtotal = Math.round(unitPrice.amount * 100) / 100;
       const shipping = money(fixture.shippingCents);
-      return {
+      const quote: CheckoutQuote = {
         quoteId: `${this.fixtureQuotePrefix(fixture)}${randomUUID()}`,
         expiresAt: new Date(Math.min(Date.now() + 300_000, Date.parse(fixture.expiresAt))).toISOString(),
         subtotal: { amount: subtotal, currency: 'PEN' }, discount: money(0),
@@ -178,6 +212,7 @@ export class MarketplaceGateway {
           inventoryRevalidation: inventorySource,
         },
       };
+      return quote;
     }
     if (this.usesG6Checkout()) throw new ProviderError(503, 'G6_CHECKOUT_SHIPPING_SOURCE_UNAVAILABLE');
     const quote = await this.request<CheckoutQuote>('post', 'http://catalog.mock/checkout-quotes', input);
@@ -185,6 +220,126 @@ export class MarketplaceGateway {
       ...quote,
       sources: { pricing: 'MOCK', shipping: 'MOCK', benefits: 'MOCK', inventoryRevalidation: 'MOCK' },
     };
+  }
+
+  private async createG6IntegratedQuote(input: {
+    address: DeliveryAddress;
+    addressId: string;
+    cartVersion: number;
+    lines: QuoteLine[];
+  }, customerId?: string): Promise<CheckoutQuote> {
+    if (!customerId) throw new ProviderError(409, 'LINE_NOT_AVAILABLE');
+    const lines = this.usesG6MultilineCheckout()
+      ? await this.quoteG6CartLines(input.lines)
+      : [await this.quoteG6SingleLine(input.lines)];
+    const subtotalCents = lines.reduce((sum, line) => sum + Math.round(line.unitPrice.amount * 100) * line.quantity, 0);
+    if (!Number.isSafeInteger(subtotalCents)) throw new ProviderError(502, 'G6_PRICE_INVALID_RESPONSE');
+    const subtotal = subtotalCents / 100;
+    const g2ShippingQuote = this.usesRealG2ShippingQuotes()
+      ? await this.requireG2ShippingQuotes().quote({ address: input.address, lines: input.lines })
+      : undefined;
+    const shipping = g2ShippingQuote
+      ? { amount: g2ShippingQuote.amount, currency: g2ShippingQuote.currency, estimatedDays: g2ShippingQuote.estimatedDays }
+      : { amount: MOCK_SHIPPING_PEN, currency: 'PEN', estimatedDays: 2 };
+    const quote: CheckoutQuote = {
+      quoteId: `Q-G6-CHECKOUT-${randomUUID()}`,
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      subtotal: { amount: subtotal, currency: 'PEN' }, discount: { amount: 0, currency: 'PEN' },
+      shipping,
+      total: { amount: Math.round((subtotal + shipping.amount) * 100) / 100, currency: 'PEN' },
+      lines,
+      addressId: input.addressId, cartVersion: input.cartVersion,
+      ...(g2ShippingQuote ? { g2ShippingQuote } : {}),
+      sources: { pricing: 'G6_REAL', shipping: g2ShippingQuote ? 'G2_REAL' : 'MOCK', benefits: 'G6_REAL', inventoryRevalidation: 'G6_REAL' },
+    };
+    return this.g6PromotionsAdapter().evaluateQuote(quote, undefined, customerId);
+  }
+
+  private usesG6MultilineCheckout(): boolean {
+    return this.config.get<string>('CHECKOUT_G6_MULTILINE_ENABLED') === 'true';
+  }
+
+  private approvedG6SingleLine(lines: QuoteLine[]) {
+    const sku = this.config.getOrThrow<string>('CHECKOUT_G6_SKU').trim();
+    const productId = this.config.getOrThrow<string>('CHECKOUT_G6_PRODUCT_ID').trim();
+    if (lines.length !== 1 || lines[0].sku !== sku || lines[0].quantity !== 1) {
+      throw new ProviderError(409, 'LINE_NOT_AVAILABLE');
+    }
+    return { sku, productId, requestId: randomUUID() };
+  }
+
+  private async quoteG6SingleLine(lines: QuoteLine[]): Promise<PricedLine> {
+    const approved = this.approvedG6SingleLine(lines);
+    const commerce = this.g6CommerceAdapter();
+    const [price, availability] = await Promise.all([
+      commerce.getPrice(approved), commerce.getAvailability(approved),
+    ]);
+    if (!['AVAILABLE', 'STOCK_LOW'].includes(availability.data.availability)) {
+      throw new ProviderError(409, 'STOCK_NOT_AVAILABLE');
+    }
+    return { ...lines[0], productId: approved.productId,
+      unitPrice: { amount: price.data.price.saleAmount ?? price.data.price.regularAmount, currency: 'PEN' },
+      availability: availability.data.availability };
+  }
+
+  private async quoteG6CartLines(lines: QuoteLine[]): Promise<PricedLine[]> {
+    const { stock, priced } = await this.checkG6Cart(lines);
+    if (!stock.available) throw new ProviderError(409, 'STOCK_NOT_AVAILABLE');
+    return priced;
+  }
+
+  private async checkG6Cart(lines: QuoteLine[]) {
+    const g6 = this.g6Checkout;
+    if (!g6) throw new ProviderError(503, 'G6_CHECKOUT_INTEGRATION_DISABLED');
+    if (lines.length === 0 || lines.length > G6_QUANTITY_MAX_LINES ||
+        new Set(lines.map((line) => line.sku)).size !== lines.length) {
+      throw new ProviderError(409, 'LINE_NOT_AVAILABLE');
+    }
+    const validLines = lines.map((line) => {
+      const { sku, quantity, productId } = line;
+      if (!sku.trim() || sku.length > 50 || /[\u0000-\u001f\u007f]/u.test(sku) ||
+          !Number.isSafeInteger(quantity) || quantity < 1 || !productId || !G6_PRODUCT_ID.test(productId)) {
+        throw new ProviderError(409, 'LINE_NOT_AVAILABLE');
+      }
+      return { ...line, productId };
+    });
+    const stock = await g6.verifyQuantities(validLines);
+    const priced: PricedLine[] = [];
+    if (!stock.available) return { stock, priced };
+
+    // G6 quotes one SKU per price request; keep fan-out bounded for larger carts.
+    for (let offset = 0; offset < validLines.length; offset += G6_PRICE_BATCH_SIZE) {
+      priced.push(...await Promise.all(validLines.slice(offset, offset + G6_PRICE_BATCH_SIZE).map(async (line) => {
+        const price = await g6.getPrice(line.sku);
+        const cents = Math.round(price.amount * 100);
+        if (!Number.isSafeInteger(cents) || cents < 1 || Math.abs(price.amount * 100 - cents) > 1e-6) {
+          throw new ProviderError(502, 'G6_PRICE_INVALID_RESPONSE');
+        }
+        return { ...line, unitPrice: { amount: cents / 100, currency: price.currency } };
+      })));
+    }
+    return { stock, priced };
+  }
+
+  async requoteG2Shipping(input: {
+    customerId: string;
+    customerAccessToken: string;
+    addressId: string;
+    lines: QuoteLine[];
+    previousQuote: G2ShippingQuoteSnapshot;
+  }): Promise<G2ShippingQuoteSnapshot> {
+    const addresses = await this.listAddresses(input.customerId, input.customerAccessToken);
+    const address = addresses.find((candidate) => candidate.addressId === input.addressId);
+    if (!address || address.street !== input.previousQuote.destination.street ||
+        address.district !== input.previousQuote.destination.district) {
+      throw new ProviderError(409, 'SHIPPING_ADDRESS_CHANGED');
+    }
+    return this.requireG2ShippingQuotes().quote({ address, lines: input.lines });
+  }
+
+  private requireG2ShippingQuotes(): G2ShippingQuotesProvider {
+    if (!this.g2ShippingQuotes) throw new ProviderError(503, 'G2_SHIPPING_INTEGRATION_DISABLED');
+    return this.g2ShippingQuotes;
   }
 
   private async createG6ReadOnlyQuote(input: {
@@ -234,7 +389,8 @@ export class MarketplaceGateway {
     if (this.g6Commerce) return this.g6Commerce;
     const keys = [
       'NODE_ENV', 'CATALOG_INTEGRATION_APPROVED', 'PRODUCTOS_BASE_URL', 'PRODUCTOS_AUTH_MODE',
-      'PRODUCTOS_SERVICE_TOKEN', 'PRODUCTOS_TIMEOUT_MS', 'G7_TOKEN_URL', 'PRODUCTOS_CLIENT_SECRET',
+      'PRODUCTOS_SERVICE_TOKEN', 'PRODUCTOS_TIMEOUT_MS', 'G7_TOKEN_URL', 'G7_APIM_SUBSCRIPTION_KEY',
+      'PRODUCTOS_CLIENT_SECRET',
       'PRODUCTOS_COMMERCE_CONTRACT_VERSION', 'PRODUCTOS_COMMERCE_CONTRACT_BLOB',
       'PRODUCTOS_PRICE_INTEGRATION_APPROVED', 'PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED',
     ];
@@ -248,6 +404,9 @@ export class MarketplaceGateway {
   async applyBenefit(quote: CheckoutQuote, couponCode?: string, customerId?: string): Promise<CheckoutQuote> {
     if (quote.sources?.benefits === 'NOT_QUOTED') {
       throw new ProviderError(503, 'BENEFITS_NOT_AVAILABLE_IN_READ_ONLY_MODE');
+    }
+    if (this.usesG6PromotionsCheckout()) {
+      return this.g6PromotionsAdapter().evaluateQuote(quote, couponCode, customerId ?? '');
     }
     const fixture = this.checkoutFixture(customerId);
     if (fixture || quote.quoteId.startsWith(G5_FIXTURE_QUOTE_PREFIX)) {
@@ -264,6 +423,19 @@ export class MarketplaceGateway {
     source: 'G6_REAL' | 'G5_FIXTURE' | 'MOCK';
   }> {
     if (this.isG6ReadOnlyMode()) throw new ProviderError(503, 'REVALIDATION_DISABLED_IN_READ_ONLY_MODE');
+    if (this.usesG6PromotionsCheckout()) {
+      if (this.usesG6MultilineCheckout()) {
+        const { stock, priced } = await this.checkG6Cart(lines);
+        if (priced.some((line, index) => line.unitPrice.amount !== lines[index].unitPrice?.amount ||
+            line.unitPrice.currency !== lines[index].unitPrice?.currency)) {
+          throw new ProviderError(409, 'REVALIDATION_CHANGED');
+        }
+        return { ...stock, source: 'G6_REAL' };
+      }
+      const result = await this.g6CommerceAdapter().getAvailability(this.approvedG6SingleLine(lines));
+      return { available: ['AVAILABLE', 'STOCK_LOW'].includes(result.data.availability),
+        revalidatedAt: result.data.checkedAt, source: 'G6_REAL' };
+    }
     const fixture = this.checkoutFixture(customerId);
     if (this.usesG6Checkout()) {
       if (!this.g6Checkout) throw new ProviderError(503, 'G6_CHECKOUT_INTEGRATION_DISABLED');
@@ -288,6 +460,20 @@ export class MarketplaceGateway {
     return this.config.get<string>('CHECKOUT_G6_SOURCE', 'mock') === 'real';
   }
 
+  private g6PromotionsAdapter() {
+    if (this.g6Promotions) return this.g6Promotions;
+    const keys = [
+      'NODE_ENV', 'CATALOG_INTEGRATION_APPROVED', 'PRODUCTOS_BASE_URL', 'PRODUCTOS_AUTH_MODE',
+      'PRODUCTOS_SERVICE_TOKEN', 'PRODUCTOS_TIMEOUT_MS', 'G7_TOKEN_URL', 'G7_APIM_SUBSCRIPTION_KEY',
+      'PRODUCTOS_CLIENT_SECRET',
+      'PRODUCTOS_COMMERCE_CONTRACT_VERSION', 'PRODUCTOS_COMMERCE_CONTRACT_BLOB',
+      'PRODUCTOS_PROMOTIONS_INTEGRATION_APPROVED', 'PRODUCTOS_PROMOTIONS_SCOPE_APPROVED',
+    ];
+    const env = Object.fromEntries(keys.map((key) => [key, this.config.get<string>(key)])) as CatalogEnvironment;
+    this.g6Promotions = createG6PromotionsAdapter(env);
+    return this.g6Promotions;
+  }
+
   g5OrderPaymentMethod(customerId?: string, quoteId?: string, requested?: string): string | undefined {
     const fixture = this.checkoutFixture(customerId);
     if (!fixture) {
@@ -301,7 +487,7 @@ export class MarketplaceGateway {
   }
 
   private checkoutFixture(customerId?: string): G5CheckoutFixture | undefined {
-    if (!this.usesG5Sales()) return undefined;
+    if (!this.usesG5Sales() || this.usesG6PromotionsCheckout()) return undefined;
     const fixture = parseG5CheckoutFixture(this.config.get(G5_FIXTURE_ENV));
     if (fixture && (customerId !== fixture.customerId || Date.now() >= Date.parse(fixture.expiresAt))) {
       throw new ProviderError(403, 'CHECKOUT_TEST_FIXTURE_UNAVAILABLE');
@@ -334,6 +520,8 @@ export class MarketplaceGateway {
         subtotal: Money;
         discount: Money;
         shipping: Money & { estimatedDays: number };
+        shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+        g2ShippingQuote?: G2ShippingQuoteSnapshot;
         selectedBenefit?: CheckoutQuote['selectedBenefit'];
       };
     };
@@ -353,10 +541,10 @@ export class MarketplaceGateway {
     });
   }
 
-  getOrder(orderId: string, customerAccessToken?: string, remainingMs?: number): Promise<SalesOrder> {
+  getOrder(orderId: string, customerAccessToken?: string, remainingMs?: number, correlationRef?: string): Promise<SalesOrder> {
     if (this.usesG5Sales()) {
       if (!this.g5Sales || !customerAccessToken) throw new ProviderError(503, 'SALES_INTEGRATION_DISABLED');
-      return this.g5Sales.getOrder(orderId, customerAccessToken, remainingMs);
+      return this.g5Sales.getOrder(orderId, customerAccessToken, remainingMs, correlationRef);
     }
     return this.request('get', `http://sales.mock/orders/${encodeURIComponent(orderId)}`);
   }
@@ -373,6 +561,7 @@ export class MarketplaceGateway {
 
   private async createG5Order(input: {
     customerId: string;
+    checkoutOperationId: string;
     idempotencyKey: string;
     contact: CheckoutContact;
     quote?: {
@@ -383,6 +572,8 @@ export class MarketplaceGateway {
         subtotal: Money;
         discount: Money;
         shipping: Money & { estimatedDays: number };
+        shippingSource?: 'G2_REAL' | 'G5_FIXTURE' | 'MOCK' | 'NOT_QUOTED';
+        g2ShippingQuote?: G2ShippingQuoteSnapshot;
         selectedBenefit?: CheckoutQuote['selectedBenefit'];
       };
     };
@@ -403,7 +594,8 @@ export class MarketplaceGateway {
     if (fixture) {
       this.assertFixtureLines(quote.lines, fixture);
       if (quote.lines[0].productId !== fixture.productId || quote.lines[0].unitPrice?.amount !== fixture.unitPriceCents / 100 ||
-          snapshot.shipping.amount !== fixture.shippingCents / 100 || snapshot.discount.amount !== 0 || snapshot.selectedBenefit) {
+          snapshot.shipping.amount !== fixture.shippingCents / 100 ||
+          (snapshot.discount.amount > 0 && !snapshot.selectedBenefit?.code)) {
         throw new ProviderError(409, 'SALES_ORDER_CONTEXT_INCOMPLETE');
       }
     }
@@ -423,7 +615,10 @@ export class MarketplaceGateway {
     const items = this.g5Items(quote.lines, snapshot.subtotal.amount);
     const discountAmount = snapshot.discount.amount;
     const benefit = snapshot.selectedBenefit;
-    if (discountAmount > 0 && !benefit?.code?.trim()) {
+    if (discountAmount > 0 && (!benefit || benefit.discount.amount !== discountAmount ||
+        benefit.discount.currency !== snapshot.discount.currency ||
+        (benefit.type === 'COUPON' && !benefit.code?.trim()) ||
+        (benefit.type === 'PROMOTION' && !benefit.id.trim()))) {
       throw new ProviderError(409, 'SALES_ORDER_CONTEXT_INCOMPLETE');
     }
     const request: G5CreateOrderRequest = {
@@ -437,7 +632,8 @@ export class MarketplaceGateway {
         ...(input.contact.email ? { email: input.contact.email } : {}),
       },
       items,
-      ...(benefit?.code ? { cupon: { codigo: benefit.code, descuento: discountAmount, aplicado: true } } : {}),
+      ...(benefit?.type === 'COUPON' && benefit.code
+        ? { cupon: { codigo: benefit.code, descuento: discountAmount, aplicado: true } } : {}),
       envio: {
         modalidad: 'DOMICILIO',
         costo: snapshot.shipping.amount,
@@ -461,9 +657,12 @@ export class MarketplaceGateway {
         Math.round(request.pago.total * 100) !== Math.round((snapshot.subtotal.amount - discountAmount + snapshot.shipping.amount) * 100)) {
       throw new ProviderError(409, 'SALES_ORDER_CONTEXT_INCOMPLETE');
     }
+    if (snapshot.shippingSource !== 'G2_REAL') {
+      throw new ProviderError(409, 'SHIPPING_RATE_NOT_AUTHORIZED');
+    }
     return input.deadlineAt === undefined
-      ? this.g5Sales.createOrder(request, input.idempotencyKey)
-      : this.g5Sales.createOrder(request, input.idempotencyKey, input.deadlineAt);
+      ? this.g5Sales.createOrder(request, input.idempotencyKey, undefined, input.checkoutOperationId)
+      : this.g5Sales.createOrder(request, input.idempotencyKey, input.deadlineAt, input.checkoutOperationId);
   }
 
   private g5Items(lines: QuoteLine[], quoteSubtotal: number): G5CreateOrderRequest['items'] {

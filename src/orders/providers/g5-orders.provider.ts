@@ -1,10 +1,13 @@
 import { HttpService } from '@nestjs/axios';
-import { HttpException, Injectable, ServiceUnavailableException, UnauthorizedException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { HttpException, Injectable, ServiceUnavailableException, UnauthorizedException, ForbiddenException, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
+import { randomUUID } from 'node:crypto';
 import { ApiError } from '../../http/api-error';
-import { OrdersHistoryResponse, OrdersProvider, ListOrdersQuery, ReorderOrder } from '../orders.types';
+import { OrderLineProductsService, PRODUCT_ID } from '../order-line-products.service';
+import { HistoricalOrderLine, OrderDetail, OrdersHistoryResponse, OrdersProvider, ListOrdersQuery, ReorderOrder } from '../orders.types';
+import { diagnosticCorrelation, qaDiagnostic } from '../../observability/qa-diagnostic-log';
 
 type G5Order = {
   pedidoId: string;
@@ -16,9 +19,15 @@ type G5Order = {
 
 @Injectable()
 export class G5OrdersProvider implements OrdersProvider {
-  constructor(private readonly http: HttpService, private readonly config: ConfigService) {}
+  constructor(
+    private readonly http: HttpService,
+    private readonly config: ConfigService,
+    @Optional() private readonly products?: OrderLineProductsService,
+  ) {}
 
   async listForCustomer(_customerId: string, query: ListOrdersQuery, accessToken?: string): Promise<OrdersHistoryResponse> {
+    const correlationId = randomUUID();
+    const startedAt = Date.now();
     const baseUrl = this.config.get<string>('VENTAS_BASE_URL');
     let base: URL;
     try { base = new URL(baseUrl ?? ''); } catch { throw this.unavailable(); }
@@ -31,31 +40,59 @@ export class G5OrdersProvider implements OrdersProvider {
     }
 
     const page = query.page + 1;
+    let upstreamStatus: number | undefined;
     try {
       const response = await this.get<unknown>(new URL('/api/v1/pedidos/me', base).href, {
         params: {
           page,
           pageSize: query.pageSize,
+          ...(query.includeLines ? { incluirItems: true } : {}),
           ...(query.state ? { estado: query.state } : {}),
           ...(query.from ? { desde: query.from } : {}),
           ...(query.to ? { hasta: query.to } : {}),
         },
-        headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+        headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}`, 'X-Correlation-Id': correlationId },
         timeout: this.config.get<number>('HTTP_TIMEOUT_MS', 3000),
         maxRedirects: 0,
         proxy: false,
       });
+      upstreamStatus = response.status;
+      qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'orders_list', correlationId,
+        outcome: 'response_received', httpStatus: response.status, durationMs: Date.now() - startedAt });
       if (response.status !== 200 || !isRecord(response.data) || !Array.isArray(response.data.items) ||
           !Number.isSafeInteger(response.data.total) || Number(response.data.total) < 0 ||
           response.data.page !== page || response.data.pageSize !== query.pageSize) throw this.unavailable();
-      const orders = response.data.items.map(mapOrder);
-      if (orders.some((order) => !order)) throw this.unavailable();
+      const mapped = response.data.items.map((raw) => {
+        const order = mapOrder(raw);
+        if (!order || !isRecord(raw)) throw this.unavailable();
+        const lines = query.includeLines ? mapListLines(raw.items, order.total.currency) : undefined;
+        return { order, lines };
+      });
+      const entries = mapped.flatMap(({ lines }) => lines ?? []);
+      const enriched = entries.length && this.products
+        ? await this.products.enrichByProductId(entries)
+        : entries.map(({ line }) => line);
+      let offset = 0;
+      const orders = mapped.map(({ order, lines }) => {
+        if (lines === undefined) return order;
+        const start = offset;
+        offset += lines.length;
+        return { ...order, lines: enriched.slice(start, offset) };
+      });
       const totalElements = Number(response.data.total);
+      qaDiagnostic('sales_orders_list_result', { provider: 'G5', operation: 'orders_list', correlationId,
+        outcome: 'response_validated', itemCount: orders.length, totalElements, pageNumber: query.page, pageSize: query.pageSize });
       return {
-        data: orders as NonNullable<typeof orders[number]>[],
+        data: orders,
         page: { number: query.page, size: query.pageSize, totalElements, totalPages: Math.ceil(totalElements / query.pageSize) },
       };
     } catch (error) {
+      const diagnosticStatus = upstreamStatus ?? (error as AxiosError).response?.status;
+      qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'orders_list', correlationId,
+        outcome: upstreamStatus === 200 && error instanceof ServiceUnavailableException ? 'invalid_response' :
+          diagnosticStatus !== undefined && diagnosticStatus < 500 ? 'rejected' : 'uncertain',
+        ...(diagnosticStatus !== undefined ? { httpStatus: diagnosticStatus } : {}),
+        durationMs: Date.now() - startedAt });
       if (error instanceof ServiceUnavailableException || error instanceof UnauthorizedException || error instanceof ForbiddenException ||
           error instanceof HttpException && error.getStatus() === 429) throw error;
       const { status, data } = (error as AxiosError).response ?? {};
@@ -69,7 +106,9 @@ export class G5OrdersProvider implements OrdersProvider {
     }
   }
 
-  async getForCustomer(orderId: string, accessToken?: string, _customerId?: string): Promise<NonNullable<ReturnType<typeof mapOrder>>> {
+  async getForCustomer(orderId: string, accessToken?: string, _customerId?: string, includeTrackingContact = false): Promise<OrderDetail> {
+    const correlationId = diagnosticCorrelation(orderId);
+    const startedAt = Date.now();
     const base = this.baseUrl();
     if (!accessToken || !/^[A-Za-z0-9._~-]{1,8192}$/u.test(accessToken) ||
         this.config.get<string>('G5_SALES_INTEGRATION_APPROVED') !== 'true' ||
@@ -77,13 +116,17 @@ export class G5OrdersProvider implements OrdersProvider {
       throw this.unavailable();
     }
     if (!/^PED-\d{4}-\d{5}$/u.test(orderId)) throw new NotFoundException({ error: { code: 'ORDER_NOT_FOUND' } });
+    let upstreamStatus: number | undefined;
     try {
       const response = await this.get<unknown>(new URL(`/api/v1/pedidos/${encodeURIComponent(orderId)}`, base).href, {
-        headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+        headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}`, 'X-Correlation-Id': correlationId },
         timeout: this.config.get<number>('HTTP_TIMEOUT_MS', 3000),
         maxRedirects: 0,
         proxy: false,
       });
+      upstreamStatus = response.status;
+      qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'order_detail', correlationId,
+        outcome: 'response_received', httpStatus: response.status, durationMs: Date.now() - startedAt });
       if (response.status !== 200 || !isRecord(response.data) || !isRecord(response.data.pago)) throw this.unavailable();
       const mapped = mapOrder({
         pedidoId: response.data.pedidoId,
@@ -93,8 +136,22 @@ export class G5OrdersProvider implements OrdersProvider {
         fechaCreacion: response.data.fechaCreacion,
       });
       if (!mapped) throw this.unavailable();
-      return mapped;
+      qaDiagnostic('sales_order_result', { provider: 'G5', operation: 'order_detail', correlationId,
+        orderState: mapped.state, totalAmount: mapped.total.amount, currency: mapped.total.currency,
+        createdAt: mapped.createdAt, outcome: 'response_validated' });
+      const maskedContact = includeTrackingContact ? maskTrackingContact(response.data.contacto) : undefined;
+      return {
+        ...mapped,
+        ...mapDetailFields(response.data, response.data.pago, mapped.total.amount),
+        ...(maskedContact ? { maskedContact } : {}),
+      };
     } catch (error) {
+      const diagnosticStatus = upstreamStatus ?? (error as AxiosError).response?.status;
+      qaDiagnostic('provider_call_finished', { provider: 'G5', operation: 'order_detail', correlationId,
+        outcome: upstreamStatus === 200 && error instanceof ServiceUnavailableException ? 'invalid_response' :
+          diagnosticStatus !== undefined && diagnosticStatus < 500 ? 'rejected' : 'uncertain',
+        ...(diagnosticStatus !== undefined ? { httpStatus: diagnosticStatus } : {}),
+        durationMs: Date.now() - startedAt });
       if (error instanceof ServiceUnavailableException || error instanceof UnauthorizedException ||
           error instanceof ForbiddenException || error instanceof NotFoundException ||
           error instanceof HttpException && error.getStatus() === 429) throw error;
@@ -133,16 +190,11 @@ export class G5OrdersProvider implements OrdersProvider {
       });
       if (!summary) throw this.unavailable();
       const lines = response.data.items.map((line) => {
-        if (!isRecord(line) || typeof line.sku !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(line.sku)
-          || !Number.isSafeInteger(line.cantidad) || Number(line.cantidad) < 1
-          || (line.descripcion !== undefined && line.descripcion !== null && typeof line.descripcion !== 'string')) {
-          throw this.unavailable();
-        }
-        return {
-          sku: line.sku,
-          ...(typeof line.descripcion === 'string' ? { description: line.descripcion.slice(0, 200) } : {}),
-          quantity: Number(line.cantidad),
-        };
+        const mapped = mapHistoricalLine(line, summary.total.currency);
+        if (!mapped || !isRecord(line)) throw this.unavailable();
+        const productId = typeof line.productoId === 'string' && PRODUCT_ID.test(line.productoId)
+          ? line.productoId : undefined;
+        return { ...mapped, ...(productId ? { productId } : {}) };
       });
       return { ...summary, lines };
     } catch (error) {
@@ -201,6 +253,88 @@ function readRetryAfter(value: unknown): number | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const publicStates = new Set<string>(['CREADO', 'PAGADO', 'EN_PREPARACION', 'DESPACHADO', 'ENTREGADO', 'ANULADO']);
+
+function maskTrackingContact(value: unknown): OrderDetail['maskedContact'] {
+  if (!isRecord(value)) return undefined;
+
+  const email = typeof value.email === 'string' && value.email.length <= 254
+    ? /^([a-z0-9])[^@\s]*@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/iu.exec(value.email.trim())
+    : null;
+  const digits = typeof value.telefono === 'string' && /^\+?[0-9 ().-]{7,24}$/u.test(value.telefono.trim())
+    ? value.telefono.replace(/\D/g, '')
+    : '';
+  const maskedEmail = email ? email[1] + '***@' + email[2] : undefined;
+  const maskedPhone = digits.length >= 7 && digits.length <= 15 ? '*** *** ' + digits.slice(-3) : undefined;
+  if (!maskedEmail && !maskedPhone) return undefined;
+  return { ...(maskedEmail ? { email: maskedEmail } : {}), ...(maskedPhone ? { phone: maskedPhone } : {}) };
+}
+
+function mapDetailFields(data: Record<string, unknown>, pago: Record<string, unknown>, total: number) {
+  const payment = {
+    subtotal: asAmount(pago.subtotal),
+    discount: asAmount(pago.descuentoCupon),
+    shipping: asAmount(pago.costoEnvio),
+  };
+  const { subtotal, discount, shipping } = payment;
+  const reconciles = subtotal === undefined || discount === undefined || shipping === undefined ||
+    Math.round(subtotal * 100) - Math.round(discount * 100) + Math.round(shipping * 100) === Math.round(total * 100);
+  const envio = isRecord(data.envio) ? data.envio : {};
+  const delivery = {
+    address: asDeliveryText(envio.direccion, 300),
+    district: asDeliveryText(envio.distrito, 100),
+    province: asDeliveryText(envio.provincia, 100),
+    department: asDeliveryText(envio.departamento, 100),
+  };
+  const history = Array.isArray(data.historialEstados) ? data.historialEstados.flatMap((event): NonNullable<OrderDetail['history']> => {
+    if (!isRecord(event) || typeof event.estado !== 'string' || !publicStates.has(event.estado) ||
+        typeof event.fecha !== 'string' || !Number.isFinite(Date.parse(event.fecha))) return [];
+    return [{ state: event.estado as NonNullable<OrderDetail['history']>[number]['state'], at: new Date(event.fecha).toISOString() }];
+  }).sort((a, b) => a.at.localeCompare(b.at)) : [];
+
+  return {
+    ...(reconciles && Object.values(payment).some((value) => value !== undefined) ? { payment } : {}),
+    ...(Object.values(delivery).some(Boolean) ? { delivery } : {}),
+    ...(history.length ? { history } : {}),
+  };
+}
+
+function asAmount(value: unknown) {
+  return typeof value === 'number' && value >= 0 && Number.isSafeInteger(Math.round(value * 100)) ? value : undefined;
+}
+
+function asDeliveryText(value: unknown, limit: number) {
+  return typeof value === 'string' ? value.trim().slice(0, limit) || undefined : undefined;
+}
+
+function mapHistoricalLine(value: unknown, currency: string): HistoricalOrderLine | undefined {
+  if (!isRecord(value) || typeof value.sku !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(value.sku) ||
+      !Number.isSafeInteger(value.cantidad) || Number(value.cantidad) < 1 ||
+      (value.descripcion !== undefined && value.descripcion !== null && typeof value.descripcion !== 'string')) {
+    return undefined;
+  }
+  return {
+    sku: value.sku,
+    ...(typeof value.precioUnitario === 'number' && Number.isFinite(value.precioUnitario) &&
+        value.precioUnitario >= 0 && /^[A-Z]{3}$/.test(currency)
+      ? { purchaseUnitPrice: { amount: value.precioUnitario, currency } } : {}),
+    ...(typeof value.descripcion === 'string' ? { description: value.descripcion.slice(0, 200) } : {}),
+    quantity: Number(value.cantidad),
+  };
+}
+
+function mapListLines(value: unknown, currency: string) {
+  if (!Array.isArray(value)) return undefined;
+  const entries: { line: HistoricalOrderLine; productId?: string }[] = [];
+  for (const item of value) {
+    const line = mapHistoricalLine(item, currency);
+    if (!line || !isRecord(item)) return undefined;
+    if (line.description?.trim() === '') delete line.description;
+    entries.push({ line, productId: typeof item.productoId === 'string' ? item.productoId : undefined });
+  }
+  return entries;
 }
 
 function mapOrder(value: unknown) {

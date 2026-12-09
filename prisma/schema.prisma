@@ -165,6 +165,7 @@ model CheckoutOperation {
   revalidatedAt      DateTime?               @map("revalidated_at") @db.Timestamptz(6)
   orderIdempotencyKey String?                @map("order_idempotency_key") @db.VarChar(255)
   externalOrderId    String?                @map("external_order_id") @db.VarChar(100)
+  confirmationEmailEncrypted Bytes?         @map("confirmation_email_encrypted")
   failureCode        String?                @map("failure_code") @db.VarChar(100)
   createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   completedAt        DateTime?              @map("completed_at") @db.Timestamptz(6)
@@ -244,23 +245,25 @@ model ShipmentMailNotice {
 }
 
 model SecurityUserEventInbox {
-  eventId       String   @id @map("event_id") @db.VarChar(255)
-  eventType     String   @map("event_type") @db.VarChar(100)
-  eventVersion  Int      @map("event_version")
-  payloadSha256 String   @map("payload_sha256") @db.Char(64)
-  receivedAt    DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  eventId       String    @id @map("event_id") @db.VarChar(255)
+  eventType     String    @map("event_type") @db.VarChar(100)
+  eventVersion  Int       @map("event_version")
+  occurredAt    DateTime? @map("occurred_at") @db.Timestamptz(6)
+  payloadSha256 String    @map("payload_sha256") @db.Char(64)
+  receivedAt    DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
 
   @@index([receivedAt], map: "security_user_event_inbox_received_idx")
   @@map("security_user_event_inbox")
 }
 
 model SecurityUserState {
-  userId        String    @id @map("user_id") @db.Uuid
-  status        String    @db.VarChar(32)
-  invalidatedAt DateTime? @map("invalidated_at") @db.Timestamptz(6)
-  lastEventId   String    @map("last_event_id") @db.VarChar(255)
-  lastEventType String    @map("last_event_type") @db.VarChar(100)
-  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  userId              String    @id @map("user_id") @db.Uuid
+  status              String    @db.VarChar(32)
+  invalidatedAt       DateTime? @map("invalidated_at") @db.Timestamptz(6)
+  lastEventOccurredAt DateTime? @map("last_event_occurred_at") @db.Timestamptz(6)
+  lastEventId         String    @map("last_event_id") @db.VarChar(255)
+  lastEventType       String    @map("last_event_type") @db.VarChar(100)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("security_user_states")
 }

@@ -32,6 +32,7 @@ describe('G6CheckoutProvider (synthetic HTTP only)', () => {
       CHECKOUT_G6_CONTRACT_BLOB: CHECKOUT_G6_PIN.gitBlob,
       PRODUCTOS_BASE_URL: 'https://g6.example.test',
       G7_TOKEN_URL: 'https://g7.example.test/api/v1/auth/token',
+      G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
       PRODUCTOS_CLIENT_SECRET: 'synthetic-client-secret-not-a-credential',
       WISHLIST_COMMERCE_AUTH_MODE: 'client-credentials',
       PRODUCTOS_TIMEOUT_MS: '1000',
@@ -81,6 +82,8 @@ describe('G6CheckoutProvider (synthetic HTTP only)', () => {
     const request = fetchMock.mock.calls[1][1] as RequestInit;
     expect(new Headers(request.headers).get('Authorization')).toBe(`Bearer ${token}`);
     expect(new Headers(request.headers).get('X-Correlation-Id')).toMatch(/^[0-9a-f-]{36}$/i);
+    const tokenRequest = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(tokenRequest.headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
   });
 
   it('rejects scopes present only in the plural JWT claim before calling G6', async () => {
@@ -183,14 +186,15 @@ describe('G6CheckoutProvider (synthetic HTTP only)', () => {
   });
 
   it('verifies the requested quantities using ENVIO_DOMICILIO without reserving stock', async () => {
-    await expect(provider.verifyQuantities([{ sku: 'ADI-ENT22-AZU-M', quantity: 2 }])).resolves.toEqual({
+    const lines = [{ sku: 'ADI-ENT22-AZU-M', quantity: 2 }, { sku: 'ADI-ENT22-AZU-L', quantity: 3 }];
+    await expect(provider.verifyQuantities(lines)).resolves.toEqual({
       available: true, revalidatedAt: '2026-11-27T12:00:00.000Z',
     });
     const request = fetchMock.mock.calls.find(([input]) => String(input).includes('/verificar'))?.[1] as RequestInit;
     expect(JSON.parse(String(request.body))).toEqual({
       channel_id: 'MARKETPLACE',
       fulfillment: { mode: 'ENVIO_DOMICILIO' },
-      lines: [{ sku: 'ADI-ENT22-AZU-M', quantity: 2 }],
+      lines,
     });
   });
 
@@ -201,10 +205,13 @@ describe('G6CheckoutProvider (synthetic HTTP only)', () => {
       }
       const body = JSON.parse(String(init?.body ?? '{}')) as { lines: Array<{ sku: string; quantity: number }> };
       return jsonResponse({ evaluated_at: new Date().toISOString(), binding: false, items: body.lines.map((line) => ({
-        sku: line.sku, requested_quantity: line.quantity, result: 'INSUFICIENTE', reason_code: 'STOCK_LIMIT',
+        sku: line.sku, requested_quantity: line.quantity,
+        result: line.quantity > 1 ? 'INSUFICIENTE' : 'SUFICIENTE',
+        reason_code: line.quantity > 1 ? 'STOCK_LIMIT' : null,
       })) });
     });
-    await expect(provider.verifyQuantities([{ sku: 'ADI-ENT22-AZU-M', quantity: 2 }])).resolves.toMatchObject({ available: false });
+    await expect(provider.verifyQuantities([{ sku: 'ADI-ENT22-AZU-M', quantity: 1 }, { sku: 'ADI-ENT22-AZU-L', quantity: 2 }]))
+      .resolves.toMatchObject({ available: false });
 
     const indeterminate = new G6CheckoutProvider({
       get: (key: string, fallback?: unknown) => values[key] ?? fallback,
