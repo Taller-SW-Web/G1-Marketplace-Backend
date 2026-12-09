@@ -49,13 +49,16 @@ describe('HealthService', () => {
     (prisma.$queryRaw as jest.Mock).mockResolvedValue([{ '?column?': 1 }]);
     const configured = new HealthService(
       prisma,
-      new ConfigService({
-        NODE_ENV: 'test',
-        VENTAS_BASE_URL: 'https://g5.example.test',
-        PRODUCTOS_BASE_URL: 'https://g6.example.test',
-        G7_API_URL: 'https://g7.example.test/seguridad/v1',
-        G7_APIM_SUBSCRIPTION_KEY: 'super-secret-apim-key',
-      }),
+      {
+        get: (key: string, fallback?: string) =>
+          ({
+            NODE_ENV: 'test',
+            VENTAS_BASE_URL: 'https://g5.example.test',
+            PRODUCTOS_BASE_URL: 'https://g6.example.test',
+            G7_API_URL: 'https://g7.example.test/seguridad/v1',
+            G7_APIM_SUBSCRIPTION_KEY: 'super-secret-apim-key',
+          })[key] ?? fallback,
+      } as unknown as ConfigService,
     );
 
     const seen: Array<{ url: string; apimKey?: string }> = [];
@@ -89,11 +92,14 @@ describe('HealthService', () => {
     (prisma.$queryRaw as jest.Mock).mockResolvedValue([{ '?column?': 1 }]);
     const configured = new HealthService(
       prisma,
-      new ConfigService({
-        NODE_ENV: 'test',
-        VENTAS_BASE_URL: 'https://g5.example.test',
-        PRODUCTOS_BASE_URL: 'https://g6.example.test',
-      }),
+      {
+        get: (key: string, fallback?: string) =>
+          ({
+            NODE_ENV: 'test',
+            VENTAS_BASE_URL: 'https://g5.example.test',
+            PRODUCTOS_BASE_URL: 'https://g6.example.test',
+          })[key] ?? fallback,
+      } as unknown as ConfigService,
     );
 
     const fetchMock = jest.fn(async (input: URL | RequestInfo) => {
