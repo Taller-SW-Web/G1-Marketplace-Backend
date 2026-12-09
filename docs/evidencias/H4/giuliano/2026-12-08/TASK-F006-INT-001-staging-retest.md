@@ -69,7 +69,7 @@ Ambos eventos pertenecen a la instancia `srv-dc92ocgjo6nc73ba61q0-gh4fr`. El dep
 
 La lectura de logs de `/api/v1/catalog/home` entre `17:00Z` y `20:00Z` encontró respuestas `200`; no se observó un negativo o timeout de Home en esa ventana. La única entrada `CATALOG_TIMEOUT` visible fue para variantes a las `17:16:35.376Z` (request `93ba63d4-1505-4852-8706-daadd3bc8697`), correspondiente a otro caso y no acreditada como prueba de #45.
 
-Las verificaciones negativas/timeout desde el corte publicado y la traza web→BFF→G6 siguen pendientes para el DoD de #45. La simulación local de esta rama no se presenta como una prueba integrada.
+En la fecha de este retest no se observó una respuesta negativa/timeout de Home desde el Preview ni una traza web→BFF→G6. La corrida posterior de Render QA dedicado, documentada en [la evidencia SIMULADA](TASK-F006-INT-001-failure-recovery-simulation.md), completa la simulación de error/timeout/recuperación para Home sin alterar el staging compartido. No sustituye ni se presenta como traza REAL de G6/APIM.
 
 ## Consulta de la traza histórica del 27/11
 
@@ -77,4 +77,4 @@ La consulta de solo lectura al servicio staging actual no devolvió un evento pa
 
 ## Evidencia complementaria SIMULADA · 08/12/2026
 
-La [simulación local de fallo/timeout/recuperación](TASK-F006-INT-001-failure-recovery-simulation.md) prueba las capas `CatalogService` → provider → HTTP upstream sintético y confirma la recuperación en la misma instancia. No es una prueba negativa/timeout REAL en staging ni aporta traza APIM/G6; esos gates continúan pendientes.
+La [simulación de fallo/timeout/recuperación](TASK-F006-INT-001-failure-recovery-simulation.md) prueba las capas locales `CatalogService` → provider → upstream sintético y la ruta HTTP del `CatalogModule` desplegado en el servicio Render QA dedicado. No es una prueba contra G6/APIM ni aporta su traza; la simulación aceptada por Jim no requiere cambios de otros grupos.
