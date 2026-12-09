@@ -21,6 +21,26 @@ const homeRequestIds = [
   '49f00700-0000-4000-8000-000000000202',
   '49f00700-0000-4000-8000-000000000203',
 ];
+const filterRequestIds = [
+  '49f00700-0000-4000-8000-000000000301',
+  '49f00700-0000-4000-8000-000000000302',
+  '49f00700-0000-4000-8000-000000000303',
+];
+const invalidFilterRequestId = '49f00700-0000-4000-8000-000000000304';
+const filterQuery = new URLSearchParams({
+  categoryIds: 'qa-simulado', brandIds: 'qa-marca', minPrice: '0', maxPrice: '100',
+  sort: 'NAME_ASC', page: '0', pageSize: '2',
+}).toString();
+const filterPath = `/api/v1/catalog/products?${filterQuery}`;
+const filterQueryHash = createHash('sha256').update(
+  new URLSearchParams([...new URLSearchParams(filterQuery).entries()].sort(([left], [right]) => left.localeCompare(right))).toString(),
+).digest('hex');
+const fixtureFilterQueryHash = createHash('sha256').update(
+  new URLSearchParams([
+    ['canal', 'MARKETPLACE'], ['pagina', '1'], ['tamanio', '2'], ['categoriaId', 'qa-simulado'],
+    ['marcaId', 'qa-marca'], ['precioMin', '0'], ['precioMax', '100'], ['orden', 'NOMBRE_ASC'],
+  ].sort(([left], [right]) => left.localeCompare(right))).toString(),
+).digest('hex');
 
 describe('F007 isolated QA simulation service', () => {
   let runtime: Awaited<ReturnType<typeof createF007Simulation>>;
@@ -72,6 +92,11 @@ describe('F007 isolated QA simulation service', () => {
       .set('Authorization', `Bearer ${bearerToken}`)
       .set('X-QA-Run-ID', '49f00700-0000-4000-8000-000000009999')
       .set('X-QA-Scenario', 'search')
+      .expect(404);
+    await request(server).get('/api/v1/catalog/products?categoryIds=other&brandIds=qa-marca&minPrice=0&maxPrice=100&sort=NAME_ASC&page=0&pageSize=2')
+      .set('Authorization', `Bearer ${bearerToken}`)
+      .set('X-QA-Run-ID', runId)
+      .set('X-QA-Scenario', 'filters')
       .expect(404);
     expect(logs.some(line => line.includes('private-search'))).toBe(false);
     expect(logs.some(line => line.includes(bearerToken))).toBe(false);
@@ -222,5 +247,78 @@ describe('F007 isolated QA simulation service', () => {
     expect(homeRead).toMatchObject({ requestId: homeRequestIds[2], runId, scenario: 'home',
       simulation: 'SIMULADA', noG6: true, status: 200 });
     expect(Object.prototype.hasOwnProperty.call(homeRead, 'queryHash')).toBe(false);
+  });
+
+  it('runs F008 price/category/brand filters through loopback 503 → timeout → 200 and keeps invalid-range validation upstream-free', async () => {
+    const server = runtime.app.getHttpServer();
+    const getFilters = (requestId: string) => request(server).get(filterPath)
+      .set('Authorization', `Bearer ${bearerToken}`)
+      .set('X-QA-Run-ID', runId)
+      .set('X-QA-Scenario', 'filters')
+      .set('X-Request-Id', requestId);
+
+    const unavailable = await getFilters(filterRequestIds[0]).expect(503);
+    expect(unavailable.headers['x-catalog-source']).toBe('REAL');
+    expect(unavailable.headers['x-qa-simulation']).toBe('SIMULADA; NO-G6');
+    expect(unavailable.body).toMatchObject({ code: 'CATALOG_UNAVAILABLE', requestId: filterRequestIds[0] });
+    expect(unavailable.body.detail).toBeUndefined();
+
+    const timedOut = await getFilters(filterRequestIds[1]).expect(503);
+    expect(timedOut.headers['x-catalog-source']).toBe('REAL');
+    expect(timedOut.headers['x-qa-simulation']).toBe('SIMULADA; NO-G6');
+    expect(timedOut.body).toMatchObject({ code: 'CATALOG_TIMEOUT', requestId: filterRequestIds[1] });
+
+    const recovered = await getFilters(filterRequestIds[2]).expect(200);
+    expect(recovered.headers['x-catalog-source']).toBe('REAL');
+    expect(recovered.headers['x-qa-simulation']).toBe('SIMULADA; NO-G6');
+    expect(recovered.headers['x-request-id']).toBe(filterRequestIds[2]);
+    expect(recovered.body.data).toEqual([{
+      productId: 'f007-simulated-product', slug: 'producto-qa-simulado',
+      name: 'Producto QA simulado', categoryId: 'qa-simulado', brandId: 'qa-marca', image: null,
+    }]);
+    expect(recovered.body.page).toEqual({ number: 0, size: 2, totalElements: 1, totalPages: 1 });
+
+    const invalid = await request(server).get('/api/v1/catalog/products?minPrice=20&maxPrice=10')
+      .set('Authorization', `Bearer ${bearerToken}`)
+      .set('X-QA-Run-ID', runId)
+      .set('X-QA-Scenario', 'filters')
+      .set('X-Request-Id', invalidFilterRequestId)
+      .expect(400);
+    expect(invalid.headers['x-catalog-source']).toBe('REAL');
+    expect(invalid.headers['x-qa-simulation']).toBe('SIMULADA; NO-G6');
+    expect(invalid.body).toMatchObject({ code: 'INVALID_PRICE_RANGE', requestId: invalidFilterRequestId });
+
+    const parsedLogs = logs.map(line => JSON.parse(line) as Record<string, unknown>);
+    const fixtureAttempts = parsedLogs.filter(event => event.event === 'qa_f007_fixture_attempt' && event.scenario === 'filters');
+    expect(fixtureAttempts.map(event => event.mode)).toEqual([
+      'upstream_503', 'delayed_200_timeout', 'recovery_200',
+    ]);
+    expect(fixtureAttempts.map(event => event.correlationId)).toEqual(filterRequestIds);
+    expect(fixtureAttempts.map(event => event.queryHash)).toEqual([fixtureFilterQueryHash, fixtureFilterQueryHash, fixtureFilterQueryHash]);
+    expect(fixtureAttempts.every(event => event.upstreamOperation === 'product_search')).toBe(true);
+
+    const filterErrors = parsedLogs.filter(event => event.event === 'catalog_error' && event.scenario === 'filters');
+    expect(filterErrors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ requestId: filterRequestIds[0], code: 'CATALOG_UNAVAILABLE', status: 503,
+        queryHash: filterQueryHash, simulation: 'SIMULADA', noG6: true, runId, scenario: 'filters' }),
+      expect.objectContaining({ requestId: filterRequestIds[1], code: 'CATALOG_TIMEOUT', status: 503,
+        queryHash: filterQueryHash, simulation: 'SIMULADA', noG6: true, runId, scenario: 'filters' }),
+      expect.objectContaining({ requestId: invalidFilterRequestId, code: 'INVALID_PRICE_RANGE', status: 400,
+        simulation: 'SIMULADA', noG6: true, runId, scenario: 'filters' }),
+    ]));
+    expect(fixtureAttempts.some(event => event.correlationId === invalidFilterRequestId)).toBe(false);
+    const filterRead = parsedLogs.find(event => event.event === 'catalog_read' && event.requestId === filterRequestIds[2]);
+    expect(filterRead).toMatchObject({ requestId: filterRequestIds[2], status: 200, queryHash: filterQueryHash,
+      simulation: 'SIMULADA', noG6: true, runId, scenario: 'filters' });
+
+    const timeoutAbort = parsedLogs.find(event => event.event === 'qa_f007_fixture_client_abort' && event.scenario === 'filters');
+    expect(timeoutAbort).toMatchObject({
+      simulation: 'SIMULADA', noG6: true, attempt: 2, correlationId: filterRequestIds[1],
+      scenario: 'filters', runId, queryHash: fixtureFilterQueryHash, aborted: true,
+    });
+    const completeLog = JSON.stringify(parsedLogs);
+    expect(completeLog).not.toContain('qa-simulado');
+    expect(completeLog).not.toContain('qa-marca');
+    expect(completeLog).not.toContain(bearerToken);
   });
 });

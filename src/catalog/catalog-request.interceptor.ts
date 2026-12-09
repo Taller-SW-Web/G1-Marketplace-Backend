@@ -26,8 +26,12 @@ export class CatalogRequestInterceptor implements NestInterceptor {
     response.setHeader('Cache-Control', 'no-store');
     const url = new URL(request.url || '/', 'http://marketplace.local');
     const q = (url.searchParams.get('q') || '').trim().replace(/\s+/gu, ' ');
-    const queryHash = q && q.length <= MAX_QUERY_HASH_CHARS
-      ? createHash('sha256').update(q).digest('hex')
+    const filterQuery = request.qaSimulationScenario === 'filters'
+      ? new URLSearchParams([...url.searchParams.entries()].sort(([left], [right]) => left.localeCompare(right))).toString()
+      : '';
+    const queryToHash = q || filterQuery;
+    const queryHash = queryToHash && queryToHash.length <= MAX_QUERY_HASH_CHARS
+      ? createHash('sha256').update(queryToHash).digest('hex')
       : undefined;
     const simulationFields = request.qaSimulation === true ? {
       simulation: 'SIMULADA', noG6: true,

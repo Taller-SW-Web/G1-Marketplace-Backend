@@ -21,6 +21,16 @@ export const F007_SIMULATION_FEATURED_PRODUCT_ID = '49f00700-0000-4000-8000-0000
 const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const REQUEST_ID_PATTERN = RUN_ID_PATTERN;
 const CATALOG_QUERY_PREFIX = 'SIMULADO-F007-';
+const F008_FILTERS_QUERY = {
+  categoryIds: 'qa-simulado',
+  brandIds: 'qa-marca',
+  minPrice: '0',
+  maxPrice: '100',
+  sort: 'NAME_ASC',
+  page: '0',
+  pageSize: '2',
+};
+const F008_INVALID_RANGE_QUERY = { minPrice: '20', maxPrice: '10' };
 const SEARCH_PRODUCT = {
   product_id: 'f007-simulated-product',
   slug: 'producto-qa-simulado',
@@ -164,7 +174,7 @@ function createPublicAccessGuard(options: F007SimulationOptions) {
     const runIdHeader = request.headers['x-qa-run-id'];
     const scenarioHeader = request.headers['x-qa-scenario'];
     if (typeof runIdHeader !== 'string' || runIdHeader !== options.runId ||
-        (scenarioHeader !== 'home' && scenarioHeader !== 'search')) {
+        (scenarioHeader !== 'home' && scenarioHeader !== 'search' && scenarioHeader !== 'filters')) {
       response.setHeader('Allow', 'GET');
       rejectRequest(response, request.method === 'GET' ? 404 : 405, 'NOT_FOUND');
       return;
@@ -183,7 +193,13 @@ function createPublicAccessGuard(options: F007SimulationOptions) {
       params.getAll('q').length === 1 && params.get('q') === `${CATALOG_QUERY_PREFIX}${options.runId}` &&
       params.getAll('page').length === 1 && params.get('page') === '0' &&
       params.getAll('pageSize').length === 1 && params.get('pageSize') === '2';
-    if (!acceptedHome && !acceptedSearch) {
+    const matchesExactQuery = (expected: Record<string, string>) =>
+      params.size === Object.keys(expected).length &&
+      Object.entries(expected).every(([key, value]) => params.getAll(key).length === 1 && params.get(key) === value);
+    const acceptedFilters = request.method === 'GET' &&
+      url.pathname === CATALOG_PRODUCTS_PATH && scenario === 'filters' &&
+      (matchesExactQuery(F008_FILTERS_QUERY) || matchesExactQuery(F008_INVALID_RANGE_QUERY));
+    if (!acceptedHome && !acceptedSearch && !acceptedFilters) {
       response.setHeader('Allow', 'GET');
       rejectRequest(response, request.method === 'GET' ? 404 : 405, 'NOT_FOUND');
       return;
@@ -192,7 +208,7 @@ function createPublicAccessGuard(options: F007SimulationOptions) {
     const simulationRequest = request as IncomingMessage & {
       qaSimulation?: boolean;
       qaSimulationRunId?: string;
-      qaSimulationScenario?: 'home' | 'search';
+      qaSimulationScenario?: 'home' | 'search' | 'filters';
     };
     simulationRequest.qaSimulation = true;
     simulationRequest.qaSimulationRunId = runId;
@@ -246,9 +262,16 @@ function startLoopbackFixture(
       return;
     }
 
-    const scenario = url.pathname === FIXTURE_PRODUCTS_PATH ? 'search' :
-      url.pathname === FIXTURE_CATEGORIES_PATH ? 'home' : undefined;
+    const scenario = url.pathname === FIXTURE_PRODUCTS_PATH
+      ? (url.searchParams.has('q') ? 'search' :
+        (url.searchParams.has('precioMin') || url.searchParams.has('precioMax') ||
+          url.searchParams.has('categoriaId') || url.searchParams.has('marcaId') || url.searchParams.has('orden'))
+          ? 'filters' : undefined)
+      : url.pathname === FIXTURE_CATEGORIES_PATH ? 'home' : undefined;
     const exactFixtureQuery = `${CATALOG_QUERY_PREFIX}${options.runId}`;
+    const filterQueryHash = scenario === 'filters'
+      ? queryHash(new URLSearchParams([...url.searchParams.entries()].sort(([left], [right]) => left.localeCompare(right))).toString())
+      : undefined;
     if (!scenario || !isUuid(correlationId)) {
       safeLog({
         event: 'qa_f007_fixture_rejected', simulation: 'SIMULADA', noG6: true,
@@ -265,8 +288,17 @@ function startLoopbackFixture(
       url.searchParams.getAll('pagina').length === 1 && url.searchParams.get('pagina') === '1' &&
       url.searchParams.getAll('tamanio').length === 1 && url.searchParams.get('tamanio') === '2' &&
       url.searchParams.getAll('q').length === 1 && url.searchParams.get('q') === exactFixtureQuery;
+    const acceptedFilters = scenario === 'filters' && url.searchParams.size === 8 &&
+      url.searchParams.getAll('canal').length === 1 && url.searchParams.get('canal') === 'MARKETPLACE' &&
+      url.searchParams.getAll('pagina').length === 1 && url.searchParams.get('pagina') === '1' &&
+      url.searchParams.getAll('tamanio').length === 1 && url.searchParams.get('tamanio') === '2' &&
+      url.searchParams.getAll('categoriaId').length === 1 && url.searchParams.get('categoriaId') === 'qa-simulado' &&
+      url.searchParams.getAll('marcaId').length === 1 && url.searchParams.get('marcaId') === 'qa-marca' &&
+      url.searchParams.getAll('precioMin').length === 1 && url.searchParams.get('precioMin') === '0' &&
+      url.searchParams.getAll('precioMax').length === 1 && url.searchParams.get('precioMax') === '100' &&
+      url.searchParams.getAll('orden').length === 1 && url.searchParams.get('orden') === 'NOMBRE_ASC';
     const acceptedHome = scenario === 'home' && url.searchParams.size === 0;
-    if (!acceptedCommon || (!acceptedSearch && !acceptedHome)) {
+    if (!acceptedCommon || (!acceptedSearch && !acceptedFilters && !acceptedHome)) {
       safeLog({
         event: 'qa_f007_fixture_rejected', simulation: 'SIMULADA', noG6: true,
         runId: options.runId, reason: 'request_outside_fixture_contract', status: 403,
@@ -281,7 +313,8 @@ function startLoopbackFixture(
       safeLog({
         event: 'qa_f007_fixture_rejected', simulation: 'SIMULADA', noG6: true,
         runId: options.runId, scenario,
-        queryHash: scenario === 'search' ? queryHash(exactFixtureQuery) : undefined, correlationId,
+        queryHash: scenario === 'search' ? queryHash(exactFixtureQuery) : filterQueryHash,
+        correlationId,
         reason: 'sequence_complete', status: 409,
       });
       rejectRequest(response, 409, 'SIMULATION_SEQUENCE_COMPLETE');
@@ -293,7 +326,8 @@ function startLoopbackFixture(
     const common = {
       simulation: 'SIMULADA', noG6: true, runId: options.runId, scenario,
       upstreamOperation: scenario === 'home' ? 'categories' : 'product_search', attempt: currentAttempt,
-      queryHash: scenario === 'search' ? queryHash(exactFixtureQuery) : undefined, correlationId,
+      queryHash: scenario === 'search' ? queryHash(exactFixtureQuery) : filterQueryHash,
+      correlationId,
     };
 
     if (currentAttempt === 1) {
@@ -301,7 +335,7 @@ function startLoopbackFixture(
         event: 'qa_f007_fixture_attempt', ...common, mode: 'upstream_503', status: 503,
         responseDelayMs: 0,
       });
-      responseJson(response, 503, { code: 'SIMULATED_PROVIDER_UNAVAILABLE', detail: serviceToken });
+      responseJson(response, 503, { code: 'SIMULATED_PROVIDER_UNAVAILABLE' });
       return;
     }
 
@@ -314,7 +348,7 @@ function startLoopbackFixture(
         timers.delete(timer);
         if (!response.destroyed) {
           safeLog({ event: 'qa_f007_fixture_delayed_response', ...common, status: 200 });
-          if (scenario === 'search') {
+          if (scenario !== 'home') {
             responseJson(response, 200, { items: [SEARCH_PRODUCT], pagina: 1, tamanio: 2, total: 1 });
           } else {
             responseJson(response, 200, {
@@ -338,7 +372,7 @@ function startLoopbackFixture(
       event: 'qa_f007_fixture_attempt', ...common, mode: 'recovery_200', status: 200,
       responseDelayMs: 0,
     });
-    if (scenario === 'search') {
+    if (scenario !== 'home') {
       responseJson(response, 200, { items: [SEARCH_PRODUCT], pagina: 1, tamanio: 2, total: 1 });
     } else {
       responseJson(response, 200, {
