@@ -34,7 +34,7 @@ Home/listado/maestros y la ficha F011 utilizan la misma política `g6-auth.ts` y
 | `public-read-only` (opt-in) | Ninguna; ignora tanto token estático como URL/secreto G7 |
 | `demo-no-auth` | Ninguna, únicamente fuera de producción |
 
-Para F011 autenticada se necesitan igualmente `CATALOG_SOURCE=real`, `BFF_MODE=real`, aprobación y pin contractual. Seleccionar client-credentials con flags inconsistentes falla cerrado: no sirve una ficha de fixture. Además requiere `G7_TOKEN_URL` HTTPS con ruta `/api/v1/auth/token` y `PRODUCTOS_CLIENT_SECRET` por el canal protegido de servidor. No se solicita ni registra el secreto en GitHub.
+Para F011 autenticada se necesitan igualmente `CATALOG_SOURCE=real`, `BFF_MODE=real`, aprobación y pin contractual. Seleccionar client-credentials con flags inconsistentes falla cerrado: no sirve una ficha de fixture. Además requiere `G7_TOKEN_URL` HTTPS con ruta `/seguridad/v1/auth/token`, `G7_APIM_SUBSCRIPTION_KEY` y `PRODUCTOS_CLIENT_SECRET` por el canal protegido de servidor. La clave APIM se envía como `Ocp-Apim-Subscription-Key`, incluido el POST de token. No se solicita ni registra ningún secreto en GitHub.
 
 F011 conserva un cliente por instancia de servicio y configuración efectiva. Así comparte una emisión en consultas concurrentes, reutiliza el token vigente y permite la renovación anticipada de #274 entre consultas. Si cambia el modo/origen/pin/medios/presupuesto/secreto se reconstruye el cliente; una configuración nueva inválida no reutiliza credenciales anteriores. Home y F011 mantienen sus clientes/cachés independientes dentro del proceso; no se persisten tokens ni se comparte una caché de respuestas de catálogo.
 

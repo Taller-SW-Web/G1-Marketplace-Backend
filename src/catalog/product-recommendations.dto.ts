@@ -2,10 +2,10 @@
  * DTOs y guardia del contrato BFF F-015 — Productos relacionados.
  *
  * El BFF entrega como máximo 8 tarjetas completas, activas y deduplicadas.
- * Los candidatos que no se pueden enriquecer se omiten; un fallo técnico se
- * degrada a arreglo vacío para no bloquear la ficha.
+ * Los candidatos que no se pueden enriquecer se omiten. Los fallos técnicos
+ * se devuelven como error para distinguirlos del resultado de negocio vacío.
  *
- * ⚠️ MOCK — H3/H4: datos desde fixtures hasta cerrar I-01.
+ * El modo REAL usa candidatos G6 y datos de tarjeta del catálogo G6.
  *
  * @see SPECS/contrato-api/F-015-productos-relacionados.md
  */

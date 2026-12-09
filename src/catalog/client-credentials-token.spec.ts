@@ -20,6 +20,7 @@ function makeTokenProvider(fetchImpl: CatalogFetch, now?: () => number, scopes?:
   return createClientCredentialsTokenProvider({
     tokenUrl,
     clientSecret: 'synthetic-test-secret',
+    apimSubscriptionKey: 'synthetic-apim-key',
     timeoutMs: 1000,
     fetchImpl,
     now,
@@ -41,6 +42,7 @@ test('requests a catalog token via the implicit grant without scope or audience 
   expect(seenUrl?.href).toBe(tokenUrl.href);
   expect(seenOptions?.method).toBe('POST');
   expect(new Headers(seenOptions?.headers).get('Content-Type')).toBe('application/x-www-form-urlencoded');
+  expect(new Headers(seenOptions?.headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
   const form = new URLSearchParams(String(seenOptions?.body));
   expect(Object.fromEntries(form)).toEqual({
     grant_type: 'client_credentials',
@@ -51,19 +53,102 @@ test('requests a catalog token via the implicit grant without scope or audience 
 
 test('requests and verifies every configured commerce scope', async () => {
   const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const commerceJwt = catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'],
+    scope: scopes.join(' '),
+  });
   let form: URLSearchParams | undefined;
   const provider = makeTokenProvider(async (_url, options) => {
     form = new URLSearchParams(String(options.body));
-    return Response.json({ accessToken: 'commerce-token', tokenType: 'Bearer', expiresIn: 3600, scopes });
+    return Response.json({ accessToken: commerceJwt, tokenType: 'Bearer', expiresIn: 3600, scopes });
   }, undefined, scopes);
 
-  await expect(provider.getAccessToken()).resolves.toBe('commerce-token');
+  await expect(provider.getAccessToken()).resolves.toBe(commerceJwt);
   expect(form?.get('scope')).toBe('precios:leer inventario:disponibilidad:leer');
 
   const incomplete = makeTokenProvider(async () => Response.json({
-    accessToken: 'incomplete-token', tokenType: 'Bearer', expiresIn: 3600, scopes: ['precios:leer'],
+    accessToken: commerceJwt, tokenType: 'Bearer', expiresIn: 3600, scopes: ['precios:leer'],
   }), undefined, scopes);
   await expect(incomplete.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
+test('F-015 explicit catalog and recommendations scopes still require the api-productos audience', async () => {
+  const scopes = [SERVICE_SCOPE, 'recomendaciones:leer'];
+  const validToken = catalogTestJwt({ scope: scopes.join(' ') });
+  let form: URLSearchParams | undefined;
+  const provider = makeTokenProvider(async (_url, options) => {
+    form = new URLSearchParams(String(options.body));
+    return Response.json({ accessToken: validToken, tokenType: 'Bearer', expiresIn: 3600, scopes });
+  }, undefined, scopes);
+
+  await expect(provider.getAccessToken()).resolves.toBe(validToken);
+  expect(form?.get('scope')).toBe('catalogo:leer recomendaciones:leer');
+
+  const wrongAudience = makeTokenProvider(async () => Response.json({
+    accessToken: catalogTestJwt({ aud: 'api-ventas', scope: scopes.join(' ') }),
+    tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+  await expect(wrongAudience.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
+test.each([
+  ['audience list without api-productos', catalogTestJwt({
+    aud: ['api-despacho', 'api-ventas'], scope: 'precios:leer inventario:disponibilidad:leer',
+  })],
+  ['JWT missing a requested commerce scope', catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'], scope: 'precios:leer',
+  })],
+])('rejects a commerce token with %s even when G7 response lists the requested scopes', async (_case, accessToken) => {
+  const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const provider = makeTokenProvider(async () => Response.json({
+    accessToken, tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+
+  await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
+test('rejects commerce permissions found only in the JWT scopes claim, not the G6-required scope claim', async () => {
+  const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const accessToken = catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'],
+    scope: undefined,
+    scopes,
+  });
+  const provider = makeTokenProvider(async () => Response.json({
+    accessToken, tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+
+  await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
+test('rejects commerce scopes encoded as an array in the JWT scope claim', async () => {
+  const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const accessToken = catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'],
+    scope: scopes,
+  });
+  const provider = makeTokenProvider(async () => Response.json({
+    accessToken, tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+
+  await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
+});
+
+test.each([
+  ['an unexpected subject', { sub: 'modulo-otro' }],
+  ['a non-service token type', { tipo: 'usuario' }],
+])('rejects a commerce JWT with %s', async (_case, claimOverride) => {
+  const scopes = ['precios:leer', 'inventario:disponibilidad:leer'];
+  const accessToken = catalogTestJwt({
+    aud: ['api-despacho', 'api-productos', 'api-ventas'],
+    scope: scopes.join(' '),
+    ...claimOverride,
+  });
+  const provider = makeTokenProvider(async () => Response.json({
+    accessToken, tokenType: 'Bearer', expiresIn: 3600, scopes,
+  }), undefined, scopes);
+
+  await expect(provider.getAccessToken()).rejects.toMatchObject({ diagnostic: 'G7_TOKEN_INVALID_RESPONSE' });
 });
 
 test('uses one in-flight token request for concurrent callers', async () => {
@@ -175,7 +260,7 @@ test('accepts the catalog grant with an audience array and scopes claim', async 
 });
 
 test('sends a real HTTP request to a local fake G7 without logging or persisting credentials', async () => {
-  let requestDetails: { method?: string; path?: string; contentType?: string; form?: URLSearchParams } | undefined;
+  let requestDetails: { method?: string; path?: string; contentType?: string; apimKey?: string; form?: URLSearchParams } | undefined;
   const fakeG7 = http.createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -185,6 +270,9 @@ test('sends a real HTTP request to a local fake G7 without logging or persisting
         method: request.method,
         path: request.url,
         contentType: request.headers['content-type'],
+        apimKey: Array.isArray(request.headers['ocp-apim-subscription-key'])
+          ? request.headers['ocp-apim-subscription-key'][0]
+          : request.headers['ocp-apim-subscription-key'],
         form,
       };
       if (form.has('scope') || form.has('aud') || form.has('audience')) {
@@ -209,6 +297,7 @@ test('sends a real HTTP request to a local fake G7 without logging or persisting
   const provider = createClientCredentialsTokenProvider({
     tokenUrl: new URL(`http://127.0.0.1:${address.port}/api/v1/auth/token`),
     clientSecret: 'local-only-synthetic-secret',
+    apimSubscriptionKey: 'synthetic-local-apim-key',
     timeoutMs: 1000,
     fetchImpl: fetch,
   });
@@ -218,6 +307,7 @@ test('sends a real HTTP request to a local fake G7 without logging or persisting
     expect(requestDetails?.method).toBe('POST');
     expect(requestDetails?.path).toBe('/api/v1/auth/token');
     expect(requestDetails?.contentType).toContain('application/x-www-form-urlencoded');
+    expect(requestDetails?.apimKey).toBe('synthetic-local-apim-key');
     expect(requestDetails?.form?.get('client_id')).toBe(SERVICE_CLIENT_ID);
     expect(requestDetails?.form?.get('client_secret')).toBe('local-only-synthetic-secret');
     expect(requestDetails?.form?.has('scope')).toBe(false);

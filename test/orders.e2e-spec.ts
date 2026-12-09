@@ -103,6 +103,17 @@ describe('F-028 GET /api/v1/orders/me (e2e, MOCK)', () => {
       expect(responseB.body.data.map((o: { orderId: string }) => o.orderId)).not.toContain('PED-MOCK-001');
     });
 
+    it('includes only the authenticated buyer lines when requested', async () => {
+      const route = '/api/v1/orders/me?includeLines=true';
+      const own = await request(app.getHttpServer()).get(route).set('Authorization', 'Bearer test-A').expect(200);
+      const other = await request(app.getHttpServer()).get(route).set('Authorization', 'Bearer test-B').expect(200);
+      expect(own.body.data.map((order: { orderId: string }) => order.orderId)).toEqual(['PED-MOCK-001', 'PED-MOCK-002']);
+      expect(own.body.data[0].lines[0]).toEqual(expect.objectContaining({ sku: expect.any(String), quantity: expect.any(Number) }));
+      expect(other.body.data.map((order: { orderId: string }) => order.orderId)).toEqual(['PED-MOCK-003']);
+      expect(JSON.stringify(other.body)).not.toContain('PED-MOCK-001');
+      await request(app.getHttpServer()).get('/api/v1/orders/me?includeLines=yes').expect(400);
+    });
+
     it('uses the customer token for detail and denies another customer the order', async () => {
       const own = await request(app.getHttpServer())
         .get('/api/v1/orders/PED-MOCK-001')
@@ -111,10 +122,18 @@ describe('F-028 GET /api/v1/orders/me (e2e, MOCK)', () => {
       expect(own.headers['cache-control']).toBe('no-store');
       expect(own.body).toMatchObject({ orderId: 'PED-MOCK-001', state: 'PAGADO' });
 
-      await request(app.getHttpServer())
+      const foreignOrder = await request(app.getHttpServer())
         .get('/api/v1/orders/PED-MOCK-001')
         .set('Authorization', 'Bearer test-B')
-        .expect(403);
+        .expect(404);
+      const missingOrder = await request(app.getHttpServer())
+        .get('/api/v1/orders/PED-MOCK-999')
+        .set('Authorization', 'Bearer test-B')
+        .expect(404);
+
+      expect(foreignOrder.body).toEqual({ error: { code: 'ORDER_NOT_AVAILABLE' } });
+      expect(foreignOrder.body).toEqual(missingOrder.body);
+      expect(JSON.stringify(foreignOrder.body)).not.toContain('PED-MOCK-001');
     });
 
     it('paginates with page and pageSize', async () => {

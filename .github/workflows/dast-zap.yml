@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configurar Node.js e instalar parser OpenAPI
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -61,7 +61,8 @@ jobs:
           DATABASE_URL: postgresql://g1_auth_test:temporary_h5_ci_only@127.0.0.1:5432/g1_auth_h4_test?schema=public
         run: |
           echo "BACKEND_STAGING_URL no configurada; levantando instancia efímera propia de G1 en 127.0.0.1:10000 (nunca producción)."
-          npm run build
+          # Prisma CLI's Node-API query engine segfaulted on this runner; use its supported binary engine for generation.
+          PRISMA_CLI_QUERY_ENGINE_TYPE=binary npm run build
           npx prisma db push --skip-generate
           nohup node dist/main.js > /tmp/g1-dast-backend.log 2>&1 &
           for i in $(seq 1 20); do
@@ -159,6 +160,16 @@ jobs:
       - name: Importar contratos OpenAPI y ejecutar ZAP API Scan en modo seguro
         run: |
           mkdir -p zap-wrk/openapi
+          docker_host_gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+          if [[ ! "$docker_host_gateway" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            echo "::error::No se pudo determinar el gateway IPv4 de Docker para ZAP."
+            exit 1
+          fi
+          zap_target_override=$(TARGET_URL="$TARGET_URL" DOCKER_HOST_GATEWAY="$docker_host_gateway" node -e '
+            const target = new URL(process.env.TARGET_URL);
+            if (["127.0.0.1", "localhost"].includes(target.hostname)) target.hostname = process.env.DOCKER_HOST_GATEWAY;
+            process.stdout.write(target.origin);
+          ')
           node -e '
             const fs = require("node:fs");
             const path = require("node:path");
@@ -180,10 +191,10 @@ jobs:
             name=$(basename "$spec")
             echo "Importando y escaneando $name en modo seguro"
             set +e
-            docker run --rm --network host \
+            docker run --rm \
               -v "${{ github.workspace }}/zap-wrk:/zap/wrk:rw" \
               -t ghcr.io/zaproxy/zaproxy:stable \
-              zap-api-scan.py -t "/zap/wrk/openapi/$name" -f openapi -S \
+              zap-api-scan.py -t "/zap/wrk/openapi/$name" -f openapi -S -O "$zap_target_override" \
                 -r "/zap/wrk/zap-api-$name.html" -J "/zap/wrk/zap-api-$name.json"
             rc=$?
             set -e

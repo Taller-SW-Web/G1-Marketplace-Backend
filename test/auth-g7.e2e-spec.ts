@@ -61,6 +61,9 @@ suite('F-002/F-003 G7 contract fixture + real PostgreSQL sessions', () => {
     process.env.DATABASE_URL = database;
     server = createServer(async (req, res) => {
       res.setHeader('Content-Type', 'application/json');
+      if (req.headers['ocp-apim-subscription-key'] !== 'synthetic-test-apim-key') {
+        res.statusCode = 401; res.end(JSON.stringify({ code: 'APIM_KEY_REQUIRED' })); return;
+      }
       if (req.url?.endsWith('/.well-known/jwks.json')) { res.end(JSON.stringify({ keys: [jwk] })); return; }
       let text = ''; for await (const chunk of req) text += chunk;
       const body = (req.headers['content-type'] === 'application/x-www-form-urlencoded'
@@ -111,7 +114,8 @@ suite('F-002/F-003 G7 contract fixture + real PostgreSQL sessions', () => {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`; issuer = `${base}/auth`;
     const module = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true,
-      load: [() => ({ NODE_ENV: 'test', AUTH_ENABLED: 'true', G7_API_URL: base, AUTH_ISSUER: issuer,
+      load: [() => ({ NODE_ENV: 'test', AUTH_ENABLED: 'true', G7_API_URL: base,
+        G7_APIM_SUBSCRIPTION_KEY: 'synthetic-test-apim-key', AUTH_ISSUER: issuer,
         AUTH_JWKS_URL: `${issuer}/.well-known/jwks.json`, AUTH_SESSION_KEY: randomBytes(32).toString('base64'),
         G1_WEB_ORIGIN: origin, HTTP_TIMEOUT_MS: 500, CORS_ORIGINS: [origin], H3_SANDBOX_ENABLED: false,
         G7_INTROSPECTION_ENABLED: 'false', G7_SERVICE_CLIENT_ID: 'fixture-client', G7_SERVICE_CLIENT_SECRET: serviceCredential })] }), AuthModule, WishlistModule] })

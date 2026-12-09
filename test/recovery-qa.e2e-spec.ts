@@ -24,7 +24,8 @@ describe('F-004 recovery BFF QA (G7 double, full HTTP pipeline)', () => {
   const calls: { path: string; body: Record<string, unknown> }[] = [];
   let mode: 'ok' | 'hang' | 'echo500' | 'wrong200' | 'g7-400' | 'g7-404' | 'g7-401' | 'g7-400-unknown-only' | 'rate-bad' = 'ok';
   let g7DelayMs = 0;
-  const settings: Record<string, unknown> = { NODE_ENV: 'test', AUTH_ENABLED: 'true', G7_RECOVERY_ENABLED: 'true',
+  const settings: Record<string, unknown> = { NODE_ENV: 'test', AUTH_ENABLED: 'true',
+    G7_APIM_SUBSCRIPTION_KEY: 'synthetic-test-apim-key', G7_RECOVERY_ENABLED: 'true',
     G7_REGISTRATION_ENABLED: 'false', G1_WEB_ORIGIN: origin, HTTP_TIMEOUT_MS: 300, CORS_ORIGINS: [origin] };
   const storage = { create: jest.fn(), remove: jest.fn(), locked: jest.fn() };
   const logged: string[] = [];

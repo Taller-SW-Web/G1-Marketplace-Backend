@@ -5,4 +5,5 @@ export interface CheckoutPrincipal {
 export interface AuthenticatedRequest {
   headers: Record<string, string | string[] | undefined>;
   user?: CheckoutPrincipal;
+  requestId?: string;
 }

@@ -3,7 +3,7 @@ info:
   title: "Marketplace BFF APIM /v1 - contracted subset"
   version: "1.0.0"
   description: >-
-    Import candidate containing only the 38 documented /api/v1 operations from the five source contracts.
+    Import candidate containing only the 41 documented /api/v1 operations from the five source contracts.
     This is a contracted subset of the BFF, not the complete BFF contract. It has no backend server URL.
     It does not configure, import, or deploy an APIM API or backend.
 x-artifact-scope: "contracted-subset-of-bff-not-complete-contract"
@@ -16,9 +16,7 @@ x-source-contracts:
 x-excluded-source-routes:
   - "GET /health"
 x-blocked-uncontracted-bff-routes:
-  - "DELETE /api/v1/carts/current/items/{sku}"
-  - "POST /api/v1/carts/current/merge-anonymous"
-  - "POST /api/v1/carts/current/items/{sku}/move-to-wishlist"
+  []
 x-backend-host-configured: false
 x-source-security-errors:
   "docs/contratos/checkout-h4.openapi.yaml":
@@ -554,15 +552,15 @@ paths:
         implementation: 'CheckoutController.createQuote -> CheckoutService.createQuote'
         authentication: 'AuthGuard; customerId y carrito se resuelven desde el contexto autenticado.'
         ownership: 'addressId debe pertenecer al titular; cartVersion debe coincidir con el carrito vigente.'
-        downstreamCompatibility: 'Carrito G1 y validación de dirección del titular por la fuente de direcciones configurada (G7 o doble local). Cotización comercial y de envío con fixture/doble; sin ruta externa G6 verificada para cotizar.'
+        downstreamCompatibility: 'Carrito G1 y validación de dirección del titular por la fuente configurada. CHECKOUT_COMMERCE_SOURCE=g6 conserva checkout de solo lectura. CHECKOUT_COMMERCE_SOURCE=g6-checkout cotiza envío exacto con G2 y usa pedido G5; S/ 15.00 solo se conserva en checkout MOCK.'
         errorCodes:
           '400': [REQUEST_VALIDATION_ERROR, CART_VERSION_REQUIRED]
           '401': [UNAUTHENTICATED]
           '404': [ADDRESS_NOT_FOUND]
-          '409': [CART_NOT_FOUND, CART_CHANGED, CART_EMPTY, CART_OWNERSHIP_CONFLICT, NO_SHIPPING_COVERAGE, LINE_NOT_AVAILABLE]
+          '409': [CART_NOT_FOUND, CART_CHANGED, CART_EMPTY, CART_OWNERSHIP_CONFLICT, NO_SHIPPING_COVERAGE, SHIPPING_QUOTE_NOT_EXACT, LINE_NOT_AVAILABLE, PRICE_CHANGED]
           '503': [ADDRESS_SERVICE_UNAVAILABLE, QUOTE_UNAVAILABLE]
-        timeoutBehavior: 'Timeout de direcciones o cotización se normaliza a 503; no se acepta una cotización parcial.'
-        runtimeEvidence: 'La compra histórica con Ventas REAL usó cotización MOCK aun con direcciones G7 REAL. Cotización REAL NOT_RUN.'
+        timeoutBehavior: 'Timeout o respuesta inválida del proveedor de envío se normaliza a 503; no se acepta una cotización parcial ni estimada.'
+        runtimeEvidence: 'Pruebas sintéticas de contrato G2; cotización REAL NOT_RUN.'
       description: >-
         cartVersion es control optimista; el servidor obtiene el carrito y el
         titular de la sesión autenticada. No se aceptan importes del cliente.
@@ -633,7 +631,7 @@ paths:
         authentication: 'AuthGuard; operación y carrito se asocian al titular autenticado.'
         ownership: 'Idempotency-Key se restringe al titular; quoteId/cartVersion se verifican contra el contexto vigente.'
         idempotency: 'UUID con variante RFC; repetición idéntica recupera la operación, reutilización incompatible devuelve 409.'
-        downstreamCompatibility: 'G6 Inventory/revalidation (MOCK only); G7 Security.'
+        downstreamCompatibility: 'G6 Inventory/revalidation (MOCK por defecto; G6 REAL requiere aprobaciones explícitas); respuesta expone revalidationSource y revalidatedAt. No reserva stock.'
         errorCodes:
           '400': [IDEMPOTENCY_KEY_REQUIRED, SIMULATION_NOT_CONFIRMED, REQUEST_VALIDATION_ERROR, CART_VERSION_REQUIRED]
           '401': [UNAUTHENTICATED]
@@ -670,19 +668,23 @@ paths:
       description: >-
         La respuesta 202 representa un envío pendiente o resultado incierto;
         no equivale a pedido pagado. Solo un resultado autoritativo de Ventas
-        con estado PAGADO se expone como SUCCEEDED.
+        con estado PAGADO se expone como SUCCEEDED. En G6 checkout se recotiza
+        el envío exacto justo antes de enviar a Ventas. Si cambia el costo, se
+        persiste el nuevo total y se devuelve 409 SHIPPING_PRICE_CHANGED sin
+        crear el pedido; la persona debe confirmar y reenviar la marca de tiempo
+        de la cotización devuelta.
       x-traceability:
         featureIssues: ['#131', '#132']
         implementation: 'CheckoutController.createOrder -> CheckoutService.createOrder'
         authentication: 'AuthGuard; el checkoutOperationId debe pertenecer al titular autenticado.'
         ownership: 'La operación y carrito se consultan por customerId derivado del principal.'
         idempotency: 'Idempotency-Key UUID v4; la clave y el fingerprint impiden crear pedidos duplicados.'
-        downstreamCompatibility: 'G5 Sales según configuración; G7 Security.'
+        downstreamCompatibility: 'G5 Sales según configuración; para CHECKOUT_COMMERCE_SOURCE=g6-checkout requiere una cotización exacta G2 autorizada; el total confirmado es el que se envía a Ventas.'
         errorCodes:
           '400': [IDEMPOTENCY_KEY_REQUIRED, CONTACT_VALIDATION_ERROR]
           '401': [UNAUTHENTICATED]
           '404': [OPERATION_NOT_FOUND]
-          '409': [IDEMPOTENCY_KEY_REUSED, OPERATION_NOT_PREPARED, ORDER_CREATION_PENDING, ORDER_NOT_COMPLETED, QUOTE_EXPIRED, CHECKOUT_CONTEXT_CHANGED, PAGO_NO_COMPLETADO]
+          '409': [IDEMPOTENCY_KEY_REUSED, OPERATION_NOT_PREPARED, ORDER_CREATION_PENDING, ORDER_NOT_COMPLETED, QUOTE_EXPIRED, CHECKOUT_CONTEXT_CHANGED, PAGO_NO_COMPLETADO, SHIPPING_RATE_NOT_AUTHORIZED, SHIPPING_QUOTE_CONTEXT_UNAVAILABLE, SHIPPING_ADDRESS_CHANGED, SHIPPING_PRICE_CHANGED, NO_SHIPPING_COVERAGE, SHIPPING_QUOTE_NOT_EXACT]
           '429': [SALES_RATE_LIMITED]
           '503': [SALES_UNAVAILABLE, ORDER_CREATION_PENDING]
         timeoutBehavior: 'Timeout o respuesta incierta de creación/consulta mantiene el resultado no pagado: 202 con recoveryRequired cuando la operación queda incierta; nunca inferir SUCCEEDED.'
@@ -1179,7 +1181,7 @@ paths:
       "operationId": "addCartItem"
       "tags": ["Cart"]
       "summary": "F-016: Agregar ítem al carrito actual (alta o incremento)"
-      "description": "Agrega 1 o más unidades de un SKU al carrito actual. Si el SKU no existe, crea la línea (201 ITEM_CREATED); si ya existe, incrementa la cantidad (200 ITEM_INCREMENTED). Se ejecuta de forma transaccional incrementando Cart.version y aplicando un lock exclusivo de PostgreSQL por titular. Ante usuario no autenticado, genera o renueva cookie Set-Cookie: cart_session=...; HttpOnly; SameSite=Lax."
+      "description": "Agrega 1 o más unidades de un SKU al carrito actual. Si el SKU no existe, crea la línea (201 ITEM_CREATED); si ya existe, incrementa la cantidad (200 ITEM_INCREMENTED). Se ejecuta de forma transaccional incrementando Cart.version y aplicando un lock exclusivo de PostgreSQL por titular. No implementa deduplicación por Idempotency-Key: repetir el POST puede incrementar de nuevo. Ante usuario no autenticado, genera o renueva cookie Set-Cookie: cart_session=...; HttpOnly; SameSite=Lax."
       "security": [{"bearerAuth":[]},{}]
       "requestBody":
         "required": true
@@ -1283,7 +1285,7 @@ paths:
       "operationId": "updateCartItemQuantity"
       "tags": ["Cart"]
       "summary": "F-017: Cambiar la cantidad de un ítem en el carrito"
-      "description": "Actualiza la cantidad de un SKU en el carrito actual mediante reemplazo absoluto (entero entre 1 y 99). Soporta If-Match para control de concurrencia optimista contra Cart.version. Cantidad 0 es rechazada con 400 (no eliminación implícita). Si el SKU no existe, responde 404 CART_ITEM_NOT_FOUND."
+      "description": "Actualiza la cantidad de un SKU en el carrito actual mediante reemplazo absoluto (entero entre 1 y 99). Soporta If-Match para control de concurrencia optimista contra Cart.version. Cantidad 0 es rechazada con 400 (no eliminación implícita). Si el SKU no existe, responde 404 CART_ITEM_NOT_FOUND. No usa Idempotency-Key; repetir la misma cantidad no incrementa unidades adicionales, aunque avanza la versión si no se envía If-Match vigente."
       "security": [{"bearerAuth":[]},{}]
       "parameters": [{"name":"sku","in":"path","required":true,"schema":{"type":"string","minLength":1},"description":"Identificador SKU del ítem a modificar."},{"name":"If-Match","in":"header","required":false,"schema":{"type":"string"},"description":"Versión esperada del carrito para control de concurrencia optimista."}]
       "requestBody":
@@ -1357,6 +1359,185 @@ paths:
                   "value":
                     "code": "STOCK_LIMIT_REACHED"
                     "message": "La cantidad excede el límite permitido."
+        "500":
+          "description": "Error interno del servidor."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "INTERNAL_ERROR"
+                "message": "Error interno del servidor."
+    "delete":
+      "operationId": "removeCartItem"
+      "tags": ["Cart"]
+      "summary": "F-018: quitar un ítem del carrito de forma idempotente"
+      "description": "Elimina la línea del carrito activo del titular o invitado. Si el carrito no existe o la línea ya no existe, responde 204 sin crear, reclamar ni mutar un carrito. Para invitados, no crea una sesión ni emite cart_session cuando no hay cookie previa. X-Cart-Version se devuelve solo cuando existe un carrito activo. If-Match es opcional y compara la versión del carrito; si se reenvía un valor obsoleto, responde 409. Sin If-Match, la operación puede repetirse de forma segura sin Idempotency-Key."
+      "security": [{"bearerAuth":[]},{}]
+      "parameters": [{"name":"sku","in":"path","required":true,"schema":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$"}},{"name":"If-Match","in":"header","required":false,"schema":{"type":"string"},"description":"Versión esperada del carrito; si no coincide responde 409 CART_CONFLICT."}]
+      "responses":
+        "204":
+          "description": "Eliminado o ya ausente; sin cuerpo."
+          "headers":
+            "X-Cart-Version":
+              "description": "Versión actual si existe un carrito activo; ausente si no existe."
+              "schema":
+                "type": "string"
+                "pattern": "^[0-9]+$"
+                "example": "4"
+        "400":
+          "description": "SKU inválido."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "INVALID_SKU"
+                "message": "SKU inválido."
+        "401":
+          "description": "Token Bearer inválido o expirado."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "UNAUTHENTICATED"
+                "message": "Token Bearer inválido o expirado."
+        "409":
+          "description": "La versión indicada no coincide con la del carrito."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "CART_CONFLICT"
+                "message": "La versión indicada no coincide con la del carrito."
+        "500":
+          "description": "Error interno del servidor."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "INTERNAL_ERROR"
+                "message": "Error interno del servidor."
+  "/v1/carts/current/merge-anonymous":
+    "post":
+      "operationId": "mergeAnonymousCart"
+      "tags": ["Cart"]
+      "summary": "F-020: fusionar el carrito anónimo al iniciar sesión"
+      "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] informa OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; informa STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem. No se promete COMMERCE_POLICY ni un límite de stock por SKU sin una fuente contractual. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false."
+      "security": [{"bearerAuth":[]}]
+      "parameters": [{"name":"Cookie","in":"header","required":false,"schema":{"type":"string"},"description":"Cookie de sesión anónima; se usa cart_session si está presente."}]
+      "responses":
+        "201":
+          "description": "Fusión evaluada; merged indica si se movieron líneas."
+          "headers":
+            "X-Cart-Version":
+              "description": "Versión del carrito del titular cuando existe."
+              "schema":
+                "type": "string"
+                "pattern": "^[0-9]+$"
+                "example": "4"
+            "Set-Cookie":
+              "description": "Borra cart_session después de una fusión exitosa."
+              "schema":
+                "type": "string"
+                "example": "cart_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/CartMergeResponse"
+              "example":
+                "status": "OK"
+                "data":
+                  "cartId": "11111111-1111-4111-8111-111111111111"
+                  "version": 4
+                  "merged": true
+                  "adjustments": [{"sku":"AERO-42-BLK","requestedQuantity":105,"confirmedQuantity":99,"reason":"STOCK_LIMIT"}]
+        "401":
+          "description": "Inicia sesión para fusionar el carrito."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "UNAUTHENTICATED"
+                "message": "Inicia sesión para fusionar el carrito."
+        "500":
+          "description": "Error interno del servidor."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "INTERNAL_ERROR"
+                "message": "Error interno del servidor."
+  "/v1/carts/current/items/{sku}/move-to-wishlist":
+    "post":
+      "operationId": "moveCartItemToWishlist"
+      "tags": ["Cart","Wishlist"]
+      "summary": "F-021: mover un ítem del carrito a favoritos"
+      "description": "Requiere titular autenticado. Guarda el producto en favoritos si aún no existe y elimina la línea del carrito dentro de una transacción. If-Match es opcional; la respuesta informa si se creó el favorito. No implementa Idempotency-Key; repetir después de un movimiento confirmado responde 404 porque la línea ya no existe."
+      "security": [{"bearerAuth":[]}]
+      "parameters": [{"name":"sku","in":"path","required":true,"schema":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$"}},{"name":"If-Match","in":"header","required":false,"schema":{"type":"string"},"description":"Versión esperada del carrito; si no coincide responde 409 CART_CONFLICT."}]
+      "responses":
+        "201":
+          "description": "El movimiento quedó confirmado."
+          "headers":
+            "X-Cart-Version":
+              "description": "Nueva versión del carrito."
+              "schema":
+                "type": "string"
+                "pattern": "^[0-9]+$"
+                "example": "5"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/CartMoveToWishlistResponse"
+              "example":
+                "status": "OK"
+                "data":
+                  "cartId": "11111111-1111-4111-8111-111111111111"
+                  "version": 5
+                  "productId": "PRD-1"
+                  "wishlistCreated": true
+        "400":
+          "description": "SKU inválido."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "INVALID_SKU"
+                "message": "SKU inválido."
+        "401":
+          "description": "Inicia sesión para mover productos a favoritos."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "UNAUTHENTICATED"
+                "message": "Inicia sesión para mover productos a favoritos."
+        "404":
+          "description": "El ítem no se encuentra en el carrito."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "CART_ITEM_NOT_FOUND"
+                "message": "El ítem no se encuentra en el carrito."
+        "409":
+          "description": "Conflicto de versión en carrito."
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/ApiError"
+              "example":
+                "code": "CART_CONFLICT"
+                "message": "Conflicto de versión en carrito."
         "500":
           "description": "Error interno del servidor."
           "content":
@@ -1651,7 +1832,7 @@ paths:
                     "message": "Servicio no disponible"
   "/v1/wishlist/items/{productId}":
     "delete":
-      "operationId": "readdWishlistItemToCart"
+      "operationId": "removeWishlistItem"
       "tags": ["Wishlist"]
       "summary": "F-038: eliminar favorito propio, sin consultar catálogo"
       "security": [{"bearerAuth":[]}]
@@ -2402,6 +2583,9 @@ components:
             fields:
               type: array
               items: { type: string }
+            previousShippingAmount: { type: number, minimum: 0 }
+            shippingQuote: { $ref: '#/components/schemas/ShippingPriceQuote' }
+            total: { $ref: '#/components/schemas/Money' }
     AddressInput:
       type: object
       additionalProperties: false
@@ -2473,6 +2657,11 @@ components:
           pattern: '^[A-Za-z0-9_-]+$'
           description: El DTO lo admite como opcional; el flujo G5 normal requiere un método efectivo.
         deliveryRecipient: { type: string, minLength: 2, maxLength: 120 }
+        shippingQuoteConfirmedAt:
+          type: string
+          format: date-time
+          maxLength: 40
+          description: Requerido en el reenvío cuando una recotización anterior cambió el costo; debe coincidir con shippingQuote.quotedAt.
         contact:
           type: object
           additionalProperties: false
@@ -2497,14 +2686,72 @@ components:
       properties:
         sku: { type: string, minLength: 1 }
         quantity: { type: integer, minimum: 1 }
+        productId: { type: string, minLength: 1 }
+        unitPrice: { $ref: '#/components/schemas/Money' }
+        availability: { type: string, enum: [AVAILABLE, STOCK_LOW, OUT_OF_STOCK, UNDETERMINED] }
+    QuoteSources:
+      type: object
+      additionalProperties: false
+      required: [pricing, shipping, benefits, inventoryRevalidation]
+      properties:
+        pricing: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
+        shipping: { type: string, enum: [G2_REAL, G5_FIXTURE, MOCK, NOT_QUOTED] }
+        benefits: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK, NOT_QUOTED] }
+        inventoryRevalidation: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
     SelectedBenefit:
       type: object
       additionalProperties: false
       required: [type, id, discount]
       properties:
-        type: { type: string, enum: [COUPON] }
+        type: { type: string, enum: [COUPON, PROMOTION] }
         id: { type: string, minLength: 1 }
         discount: { $ref: '#/components/schemas/Money' }
+        code: { type: string, minLength: 1, maxLength: 30 }
+    CouponValidation:
+      type: object
+      additionalProperties: false
+      required: [valid]
+      properties:
+        valid: { type: boolean }
+        reason: { type: string, minLength: 1 }
+    ShippingPriceQuote:
+      type: object
+      additionalProperties: false
+      required: [amount, currency, estimatedDays, quotedAt]
+      properties:
+        amount: { type: number, minimum: 0 }
+        currency: { type: string, enum: [PEN] }
+        estimatedDays: { type: integer, minimum: 0 }
+        quotedAt: { type: string, format: date-time }
+    G2ShippingQuoteSnapshot:
+      type: object
+      description: Snapshot interno devuelto por G2 y persistido con la operación de checkout.
+      additionalProperties: false
+      required: [destination, lines, amount, currency, estimatedDays, quotedAt]
+      properties:
+        destination:
+          type: object
+          additionalProperties: false
+          required: [street, district]
+          properties:
+            street: { type: string, minLength: 1 }
+            district: { type: string, minLength: 1 }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [sku, quantity]
+            properties:
+              sku: { type: string, minLength: 1 }
+              quantity: { type: integer, minimum: 1 }
+        amount: { type: number, minimum: 0 }
+        currency: { type: string, enum: [PEN] }
+        estimatedDays: { type: integer, minimum: 0 }
+        quotedAt: { type: string, format: date-time }
+        zoneName: { type: string }
+        estimatedDeliveryDate: { type: string, format: date }
     QuoteResult:
       type: object
       description: Cotización recalculada por el servidor a partir del carrito y proveedor.
@@ -2534,7 +2781,10 @@ components:
               items: { $ref: '#/components/schemas/QuoteLine' }
             addressId: { type: string, minLength: 1 }
             cartVersion: { type: integer, minimum: 0 }
+            g2ShippingQuote: { $ref: '#/components/schemas/G2ShippingQuoteSnapshot' }
             selectedBenefit: { $ref: '#/components/schemas/SelectedBenefit' }
+            couponValidation: { $ref: '#/components/schemas/CouponValidation' }
+            sources: { $ref: '#/components/schemas/QuoteSources' }
     CheckoutOperation:
       type: object
       required: [checkoutOperationId, state]
@@ -2546,6 +2796,7 @@ components:
         total: { $ref: '#/components/schemas/Money' }
         createdAt: { type: string, format: date-time }
         revalidatedAt: { type: string, format: date-time }
+        revalidationSource: { type: string, enum: [G6_REAL, G5_FIXTURE, MOCK] }
         simulationConsent: { type: string, enum: [RECORDED] }
         failureCode: { type: string }
         recoveryRequired: { type: boolean }
@@ -2720,7 +2971,7 @@ components:
     "AddCartItemPayload":
       "type": "object"
       "additionalProperties": false
-      "required": ["sku"]
+      "anyOf": [{"required":["sku"]},{"required":["productId"]}]
       "properties":
         "sku":
           "type": "string"
@@ -2728,6 +2979,11 @@ components:
           "maxLength": 100
           "description": "Identificador único del SKU del producto."
           "example": "AERO-42-BLK"
+        "productId":
+          "type": "string"
+          "minLength": 1
+          "maxLength": 100
+          "description": "Identificador del producto en catálogo. En productos simples sin sku el servidor resuelve el sku_base en G6 (o fixture en BFF_MODE=mock). Los productos con variantes requieren el SKU elegido."
         "quantity":
           "type": "integer"
           "minimum": 1
@@ -2745,6 +3001,79 @@ components:
           "example": "ITEM_CREATED"
         "data":
           "$ref": "#/components/schemas/CartSnapshot"
+    "CartMergeResponse":
+      "type": "object"
+      "additionalProperties": false
+      "required": ["status","data"]
+      "properties":
+        "status":
+          "type": "string"
+          "enum": ["OK"]
+        "data":
+          "$ref": "#/components/schemas/CartMergeResult"
+    "CartMergeResult":
+      "type": "object"
+      "additionalProperties": false
+      "required": ["cartId","version","merged","adjustments"]
+      "properties":
+        "cartId":
+          "type": "string"
+          "description": "ID del carrito del titular; vacío si todavía no existe uno."
+        "version":
+          "type": "integer"
+          "minimum": 0
+        "merged":
+          "type": "boolean"
+        "adjustments":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/CartMergeAdjustment"
+    "CartMergeAdjustment":
+      "type": "object"
+      "additionalProperties": false
+      "required": ["sku","requestedQuantity","confirmedQuantity","reason"]
+      "properties":
+        "sku":
+          "type": "string"
+          "minLength": 1
+        "requestedQuantity":
+          "type": "integer"
+          "minimum": 1
+        "confirmedQuantity":
+          "type": "integer"
+          "minimum": 0
+          "maximum": 99
+        "reason":
+          "type": "string"
+          "enum": ["OUT_OF_STOCK","STOCK_LIMIT"]
+    "CartMoveToWishlistResponse":
+      "type": "object"
+      "additionalProperties": false
+      "required": ["status","data"]
+      "properties":
+        "status":
+          "type": "string"
+          "enum": ["OK"]
+        "data":
+          "$ref": "#/components/schemas/CartMoveToWishlistResult"
+    "CartMoveToWishlistResult":
+      "type": "object"
+      "additionalProperties": false
+      "required": ["cartId","version","productId","wishlistCreated"]
+      "properties":
+        "cartId":
+          "type": "string"
+          "format": "uuid"
+        "version":
+          "type": "integer"
+          "minimum": 0
+        "productId":
+          "type": "string"
+          "minLength": 1
+          "maxLength": 100
+        "wishlistCreated":
+          "type": "boolean"
+          "description": "False si el favorito ya existía; la línea del carrito se elimina en ambos casos."
     "CartSnapshot":
       "type": "object"
       "additionalProperties": false
@@ -2765,6 +3094,19 @@ components:
           "type": "array"
           "items":
             "$ref": "#/components/schemas/CartItemSnapshot"
+        "subtotal":
+          "type": "object"
+          "nullable": true
+          "additionalProperties": false
+          "required": ["amount","currency"]
+          "properties":
+            "amount":
+              "type": "number"
+              "minimum": 0
+            "currency":
+              "type": "string"
+              "pattern": "^[A-Z]{3}$"
+          "description": "Subtotal informativo; null si no hay líneas o faltan precios."
     "CartItemSnapshot":
       "type": "object"
       "additionalProperties": false
@@ -2773,11 +3115,36 @@ components:
         "sku":
           "type": "string"
           "example": "AERO-42-BLK"
+        "productId":
+          "type": "string"
+          "minLength": 1
+          "maxLength": 100
+          "description": "Identificador de producto de catálogo validado en servidor cuando está asociado a la línea."
+        "product":
+          "type": "object"
+          "additionalProperties": false
+          "required": ["slug","name"]
+          "properties":
+            "slug":
+              "type": "string"
+            "name":
+              "type": "string"
+            "imageUrl":
+              "type": "string"
+          "description": "Metadatos opcionales de presentación cuando los suministra la proyección del carrito."
         "quantity":
           "type": "integer"
           "minimum": 1
           "maximum": 99
           "example": 1
+        "availability":
+          "type": "string"
+          "enum": ["AVAILABLE","OUT_OF_STOCK","UNAVAILABLE"]
+          "description": "Campo opcional de disponibilidad informativa devuelto por el snapshot."
+        "attention":
+          "type": "string"
+          "nullable": true
+          "description": "Código de atención informativo; por ejemplo PRECIO_PENDIENTE."
         "unitPrice":
           "type": "object"
           "additionalProperties": false

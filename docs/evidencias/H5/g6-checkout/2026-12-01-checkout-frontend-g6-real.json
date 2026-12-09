@@ -1,0 +1,68 @@
+{
+  "recordedAt": "2026-12-01T11:06:47.516-05:00",
+  "timezone": "America/Lima",
+  "classification": "REAL_G6_PRICE_AND_COMMERCIAL_AVAILABILITY_VIA_CHECKOUT_BFF",
+  "frontend": {
+    "branch": "h5-checkout-real-integration",
+    "route": "http://127.0.0.1:3000/checkout",
+    "checkoutTransport": "local backend-mock for test identity/address only",
+    "screenshot": "2026-12-01-checkout-frontend-g6-real.png"
+  },
+  "backend": {
+    "branch": "feat/h5-g6-commerce-adapters",
+    "database": "disposable Docker PostgreSQL test service on loopback",
+    "g6CheckoutMode": "read-only"
+  },
+  "basket": {
+    "sku": "ADI-ENT22-AZU-M",
+    "quantity": 1,
+    "channel": "MARKETPLACE",
+    "setup": "local test cart only; no G6 write"
+  },
+  "g6Reads": [
+    {
+      "name": "commercial-availability",
+      "method": "GET",
+      "path": "/api/v1/inventario/disponibilidad/comercial?skus=ADI-ENT22-AZU-M&canal=MARKETPLACE",
+      "at": "2026-12-01T11:06:46.249-05:00",
+      "status": 200,
+      "requestCorrelationId": "59aca67b-3b06-46bb-b22a-4a0a1fb03a4e",
+      "responseCorrelationId": "not captured by the checkout BFF logger",
+      "frontendProjection": "AVAILABLE (Disponible)",
+      "reservationRequested": false
+    },
+    {
+      "name": "sku-price",
+      "method": "GET",
+      "path": "/api/v1/precios/skus/ADI-ENT22-AZU-M?canal=MARKETPLACE",
+      "at": "2026-12-01T11:06:47.516-05:00",
+      "status": 200,
+      "requestCorrelationId": "59aca67b-3b06-46bb-b22a-4a0a1fb03a4e",
+      "responseCorrelationId": "not captured by the checkout BFF logger",
+      "frontendPrice": {
+        "amount": 79.9,
+        "currency": "PEN"
+      }
+    }
+  ],
+  "quoteSources": {
+    "pricing": "G6_REAL",
+    "inventoryRead": "G6_REAL",
+    "shipping": "NOT_QUOTED",
+    "benefits": "NOT_QUOTED",
+    "address": "MOCK_TEST_FIXTURE"
+  },
+  "safety": {
+    "promotionEvaluated": false,
+    "inventoryReserved": false,
+    "orderCreated": false,
+    "secretRecorded": false,
+    "jwtRecorded": false,
+    "g6ResponseBodiesRecorded": false
+  },
+  "limitations": [
+    "The UI displays the BFF commercial availability projection; it does not show exact inventory quantity or reserve units.",
+    "Response correlation headers were not captured by the checkout BFF logger.",
+    "Shipping and promotions were not quoted, so the displayed product subtotal is explicitly not an order total."
+  ]
+}
