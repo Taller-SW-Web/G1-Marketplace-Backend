@@ -10,7 +10,7 @@ export type CatalogRequest = IncomingMessage & {
   requestId?: string;
   qaSimulation?: boolean;
   qaSimulationRunId?: string;
-  qaSimulationScenario?: 'home' | 'search';
+  qaSimulationScenario?: 'home' | 'search' | 'sort';
 };
 
 @Controller('api/v1/catalog')

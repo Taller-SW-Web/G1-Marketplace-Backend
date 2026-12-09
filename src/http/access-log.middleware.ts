@@ -10,7 +10,7 @@ export interface AccessLogRequest {
   requestId?: string;
   qaSimulation?: boolean;
   qaSimulationRunId?: string;
-  qaSimulationScenario?: 'home' | 'search';
+  qaSimulationScenario?: 'home' | 'search' | 'sort';
   route?: { path?: unknown };
 }
 

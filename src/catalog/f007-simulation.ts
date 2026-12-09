@@ -21,6 +21,7 @@ export const F007_SIMULATION_FEATURED_PRODUCT_ID = '49f00700-0000-4000-8000-0000
 const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const REQUEST_ID_PATTERN = RUN_ID_PATTERN;
 const CATALOG_QUERY_PREFIX = 'SIMULADO-F007-';
+const SORT_QUERY_PREFIX = 'SIMULADO-F009-';
 const SEARCH_PRODUCT = {
   product_id: 'f007-simulated-product',
   slug: 'producto-qa-simulado',
@@ -29,6 +30,24 @@ const SEARCH_PRODUCT = {
   marca_id: 'qa-marca',
   status: 'ACTIVO',
 };
+const SORT_PRODUCTS = [
+  {
+    product_id: 'f0090000-0000-4000-8000-000000000001',
+    slug: 'producto-qa-sort-001',
+    name: 'Producto QA sort homónimo',
+    categoria_id: 'qa-simulado',
+    marca_id: 'qa-marca',
+    status: 'ACTIVO',
+  },
+  {
+    product_id: 'f0090000-0000-4000-8000-000000000002',
+    slug: 'producto-qa-sort-002',
+    name: 'Producto QA sort homónimo',
+    categoria_id: 'qa-simulado',
+    marca_id: 'qa-marca',
+    status: 'ACTIVO',
+  },
+];
 const FEATURED_PRODUCT = {
   product_id: F007_SIMULATION_FEATURED_PRODUCT_ID,
   slug: 'producto-destacado-qa-simulado',
@@ -164,7 +183,7 @@ function createPublicAccessGuard(options: F007SimulationOptions) {
     const runIdHeader = request.headers['x-qa-run-id'];
     const scenarioHeader = request.headers['x-qa-scenario'];
     if (typeof runIdHeader !== 'string' || runIdHeader !== options.runId ||
-        (scenarioHeader !== 'home' && scenarioHeader !== 'search')) {
+        (scenarioHeader !== 'home' && scenarioHeader !== 'search' && scenarioHeader !== 'sort')) {
       response.setHeader('Allow', 'GET');
       rejectRequest(response, request.method === 'GET' ? 404 : 405, 'NOT_FOUND');
       return;
@@ -183,7 +202,16 @@ function createPublicAccessGuard(options: F007SimulationOptions) {
       params.getAll('q').length === 1 && params.get('q') === `${CATALOG_QUERY_PREFIX}${options.runId}` &&
       params.getAll('page').length === 1 && params.get('page') === '0' &&
       params.getAll('pageSize').length === 1 && params.get('pageSize') === '2';
-    if (!acceptedHome && !acceptedSearch) {
+    const acceptedSort =
+      request.method === 'GET' &&
+      url.pathname === CATALOG_PRODUCTS_PATH &&
+      scenario === 'sort' &&
+      [...params.keys()].length === 4 &&
+      params.getAll('q').length === 1 && params.get('q') === `${SORT_QUERY_PREFIX}${options.runId}` &&
+      params.getAll('page').length === 1 && params.get('page') === '0' &&
+      params.getAll('pageSize').length === 1 && params.get('pageSize') === '2' &&
+      params.getAll('sort').length === 1 && params.get('sort') === 'NAME_DESC';
+    if (!acceptedHome && !acceptedSearch && !acceptedSort) {
       response.setHeader('Allow', 'GET');
       rejectRequest(response, request.method === 'GET' ? 404 : 405, 'NOT_FOUND');
       return;
@@ -192,7 +220,7 @@ function createPublicAccessGuard(options: F007SimulationOptions) {
     const simulationRequest = request as IncomingMessage & {
       qaSimulation?: boolean;
       qaSimulationRunId?: string;
-      qaSimulationScenario?: 'home' | 'search';
+      qaSimulationScenario?: 'home' | 'search' | 'sort';
     };
     simulationRequest.qaSimulation = true;
     simulationRequest.qaSimulationRunId = runId;
@@ -246,9 +274,13 @@ function startLoopbackFixture(
       return;
     }
 
-    const scenario = url.pathname === FIXTURE_PRODUCTS_PATH ? 'search' :
+    const fixtureQuery = url.searchParams.get('q');
+    const scenario = url.pathname === FIXTURE_PRODUCTS_PATH && fixtureQuery === `${SORT_QUERY_PREFIX}${options.runId}` ? 'sort' :
+      url.pathname === FIXTURE_PRODUCTS_PATH ? 'search' :
       url.pathname === FIXTURE_CATEGORIES_PATH ? 'home' : undefined;
-    const exactFixtureQuery = `${CATALOG_QUERY_PREFIX}${options.runId}`;
+    const exactFixtureQuery = scenario === 'sort'
+      ? `${SORT_QUERY_PREFIX}${options.runId}`
+      : `${CATALOG_QUERY_PREFIX}${options.runId}`;
     if (!scenario || !isUuid(correlationId)) {
       safeLog({
         event: 'qa_f007_fixture_rejected', simulation: 'SIMULADA', noG6: true,
@@ -265,8 +297,14 @@ function startLoopbackFixture(
       url.searchParams.getAll('pagina').length === 1 && url.searchParams.get('pagina') === '1' &&
       url.searchParams.getAll('tamanio').length === 1 && url.searchParams.get('tamanio') === '2' &&
       url.searchParams.getAll('q').length === 1 && url.searchParams.get('q') === exactFixtureQuery;
+    const acceptedSort = scenario === 'sort' && [...url.searchParams.keys()].length === 5 &&
+      url.searchParams.getAll('canal').length === 1 && url.searchParams.get('canal') === 'MARKETPLACE' &&
+      url.searchParams.getAll('pagina').length === 1 && url.searchParams.get('pagina') === '1' &&
+      url.searchParams.getAll('tamanio').length === 1 && url.searchParams.get('tamanio') === '2' &&
+      url.searchParams.getAll('q').length === 1 && url.searchParams.get('q') === exactFixtureQuery &&
+      url.searchParams.getAll('orden').length === 1 && url.searchParams.get('orden') === 'NOMBRE_DESC';
     const acceptedHome = scenario === 'home' && url.searchParams.size === 0;
-    if (!acceptedCommon || (!acceptedSearch && !acceptedHome)) {
+    if (!acceptedCommon || (!acceptedSearch && !acceptedSort && !acceptedHome)) {
       safeLog({
         event: 'qa_f007_fixture_rejected', simulation: 'SIMULADA', noG6: true,
         runId: options.runId, reason: 'request_outside_fixture_contract', status: 403,
@@ -281,7 +319,7 @@ function startLoopbackFixture(
       safeLog({
         event: 'qa_f007_fixture_rejected', simulation: 'SIMULADA', noG6: true,
         runId: options.runId, scenario,
-        queryHash: scenario === 'search' ? queryHash(exactFixtureQuery) : undefined, correlationId,
+        queryHash: scenario === 'home' ? undefined : queryHash(exactFixtureQuery), correlationId,
         reason: 'sequence_complete', status: 409,
       });
       rejectRequest(response, 409, 'SIMULATION_SEQUENCE_COMPLETE');
@@ -293,7 +331,7 @@ function startLoopbackFixture(
     const common = {
       simulation: 'SIMULADA', noG6: true, runId: options.runId, scenario,
       upstreamOperation: scenario === 'home' ? 'categories' : 'product_search', attempt: currentAttempt,
-      queryHash: scenario === 'search' ? queryHash(exactFixtureQuery) : undefined, correlationId,
+      queryHash: scenario === 'home' ? undefined : queryHash(exactFixtureQuery), correlationId,
     };
 
     if (currentAttempt === 1) {
@@ -316,6 +354,8 @@ function startLoopbackFixture(
           safeLog({ event: 'qa_f007_fixture_delayed_response', ...common, status: 200 });
           if (scenario === 'search') {
             responseJson(response, 200, { items: [SEARCH_PRODUCT], pagina: 1, tamanio: 2, total: 1 });
+          } else if (scenario === 'sort') {
+            responseJson(response, 200, { items: SORT_PRODUCTS, pagina: 1, tamanio: 2, total: 2 });
           } else {
             responseJson(response, 200, {
               categories: [{ categoria_id: 'qa-simulado', name: 'Categoría QA simulada', status: 'ACTIVA' }],
@@ -340,6 +380,8 @@ function startLoopbackFixture(
     });
     if (scenario === 'search') {
       responseJson(response, 200, { items: [SEARCH_PRODUCT], pagina: 1, tamanio: 2, total: 1 });
+    } else if (scenario === 'sort') {
+      responseJson(response, 200, { items: SORT_PRODUCTS, pagina: 1, tamanio: 2, total: 2 });
     } else {
       responseJson(response, 200, {
         categories: [{ categoria_id: 'qa-simulado', name: 'Categoría QA simulada', status: 'ACTIVA' }],
