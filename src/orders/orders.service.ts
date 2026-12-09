@@ -52,11 +52,13 @@ export class OrdersService {
     return this.provider.listForCustomer(customerId, query, accessToken);
   }
 
-  async getOrderForCustomer(customerId: string, orderId: string, accessToken: string) {
+  async getOrderForCustomer(customerId: string, orderId: string, accessToken: string, includeTrackingContact = false) {
     const source = this.config.get<string>('ORDERS_SOURCE', 'unconfigured');
     const environment = this.config.get<string>('NODE_ENV', 'development');
     if (source === 'real' && environment !== 'test') {
-      return this.provider.getForCustomer(orderId, accessToken, customerId);
+      return includeTrackingContact
+        ? this.provider.getForCustomer(orderId, accessToken, customerId, true)
+        : this.provider.getForCustomer(orderId, accessToken, customerId);
     }
     if (source !== 'mock' || environment === 'production') {
       throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });
@@ -121,19 +123,31 @@ export class OrdersService {
 
   async getMyOrderTracking(customerId: string, orderId: string, accessToken: string) {
     // G5 authorizes the buyer before the local inbox can be consulted.
-    const summary = await this.getOrderForCustomer(customerId, orderId, accessToken);
+    const summary = await this.getOrderForCustomer(customerId, orderId, accessToken, true);
     if (summary.orderId !== orderId) {
       throw new NotFoundException({ error: { code: 'ORDER_NOT_FOUND' } });
     }
 
     // Ownership remains verified by G5 before the independent dispatch read.
     // G2 is explicitly selected; a failure never falls back to the local inbox.
+    const orderMilestones = summary.history?.filter(({ state }) => state === 'PAGADO' || state === 'EN_PREPARACION');
+    const context = {
+      ...(summary.delivery ? { delivery: summary.delivery } : {}),
+      ...(summary.maskedContact ? { maskedContact: summary.maskedContact } : {}),
+      ...(orderMilestones?.length ? { orderMilestones } : {}),
+    };
     const trackingSource = this.config.get<string>('ORDERS_TRACKING_SOURCE', 'g5-inbox');
     if (trackingSource === 'g2') {
       if (!this.g2Tracking) {
         throw new ServiceUnavailableException({ error: { code: 'TRACKING_UNAVAILABLE' } });
       }
-      return this.g2Tracking.getTracking(orderId);
+      const tracking = await this.g2Tracking.getTracking(orderId);
+      if (!tracking) return null;
+      const beforeDispatch = ['CREADO', 'PAGADO', 'EN_PREPARACION', 'PREPARANDO', 'ASIGNADO', 'PROGRAMADO', 'PENDIENTE'];
+      const shipmentStarted = tracking.milestones.some(({ state }) =>
+        ['DESPACHADO', 'EN_CAMINO', 'EN_RUTA', 'EN_TRANSITO', 'ENTREGADO'].includes(state.toUpperCase()),
+      );
+      return beforeDispatch.includes(tracking.state.toUpperCase()) && !shipmentStarted ? null : { ...tracking, ...context };
     }
     if (trackingSource !== 'g5-inbox') {
       throw new ServiceUnavailableException({ error: { code: 'TRACKING_UNAVAILABLE' } });
@@ -183,6 +197,7 @@ export class OrdersService {
       ...(trackingNumber ? { trackingNumber } : {}),
       ...(estimatedDelivery ? { estimatedDelivery } : {}),
       milestones,
+      ...context,
     };
   }
 }
