@@ -48,13 +48,15 @@ La repetición focal usó el mismo comando y añadió `-t 'SIMULADA: maps provid
 
 ## Harness como servicio Render QA dedicado
 
-Además del spec Jest anterior, esta rama prepara un entrypoint aislado para que la misma secuencia atraviese una instancia Render QA separada. **No se ha creado ni desplegado esa instancia en este corte.** El entrypoint no importa `AppModule`, bases de datos ni clientes externos; monta `CatalogModule` y configura el provider para hablar solo con el fixture sintético en `127.0.0.1`. La configuración `PRODUCTOS_TIMEOUT_MS=500` es una constante local del proceso; no lee ni modifica el timeout del staging compartido.
+Además del spec Jest anterior, esta rama añade un entrypoint aislado para ejecutar la misma secuencia en una instancia Render QA separada. Se desplegó en `g1-f007-qa-simulation-v2`, URL `https://g1-f007-qa-simulation-v2.onrender.com`, servicio `srv-dccbrn942hec73cs1a6g`, deploy `dep-dccbrnh42hec73cs1cgg`, sobre el SHA `425253b914036c24f915c21ab281ec47b80d02e6`. La compilación y el deploy terminaron correctamente el 2026-12-09 entre 02:33:02Z y 02:34:04Z (2026-12-08, 21:33:02–21:34:04 hora Lima). El servicio está en el workspace My Workspace, con auto deploy desactivado y variables exclusivas de simulación. No se modificó ni desplegó `g1-marketplace-backend-staging` ni Production.
+
+El entrypoint no importa `AppModule`, bases de datos ni clientes externos; monta `CatalogModule` y configura el provider para hablar solo con el fixture sintético en `127.0.0.1`. La configuración `PRODUCTOS_TIMEOUT_MS=500` es una constante local del proceso; no lee ni modifica el timeout del staging compartido. El build command del servicio QA usa `npm ci && npm run build`.
 
 Archivos: [`f007-simulation.ts`](../../../../../src/catalog/f007-simulation.ts), [`f007-simulation.main.ts`](../../../../../src/catalog/f007-simulation.main.ts), [`f007-simulation.spec.ts`](../../../../../src/catalog/f007-simulation.spec.ts). El servicio falla al arrancar sin `QA_SIMULATION_ENABLED=true`, un Bearer aleatorio de al menos 32 bytes y `QA_SIMULATION_RUN_ID` UUID. Cada llamada autorizada requiere `X-QA-Run-ID` igual al ID configurado y `X-QA-Scenario: home|search`. Search acepta sólo `GET /api/v1/catalog/products` con `q=SIMULADO-F007-<runId>&page=0&pageSize=2`; Home acepta sólo `GET /api/v1/catalog/home` sin query. Responde con `X-QA-Simulation: SIMULADA; NO-G6`. El token del servicio nunca se registra; el logger deja pasar solo eventos JSON estructurados y redacta los tokens conocidos. El fixture está enlazado a loopback y valida método, ruta, parámetros, token técnico sintético y UUID de correlación.
 
 Para Home, el proceso configura sólo el ID UUID sintético `49f00700-0000-4000-8000-000000000049` con `CATALOG_FEATURED_ENABLED=true`, `CATALOG_FEATURED_APPROVED=true` y `CATALOG_HOME_FALLBACK_ENABLED=false`. El fixture resuelve el detalle de ese producto en `GET /api/v1/productos/49f00700-0000-4000-8000-000000000049?canal=MARKETPLACE`; devuelve JSON sintético activo, sin `images` ni medios externos. Los errores/timeout de Home se inyectan únicamente en la lectura paralela de `/api/v1/categorias`; el detalle editorial devuelve 200 en los tres intentos.
 
-### Comandos previstos
+### Comandos de la corrida local
 
 Para una corrida local, el inicio queda en `127.0.0.1`:
 
@@ -67,7 +69,7 @@ QA_SIMULATION_BIND_HOST=127.0.0.1 PORT=4100 \
 npm run start:catalog-f007-simulation
 ```
 
-En un servicio Render QA **nuevo y separado**, usar build `npm run build`, start `npm run start:catalog-f007-simulation`, `QA_SIMULATION_BIND_HOST=0.0.0.0`, el `PORT` de Render, `QA_SIMULATION_ENABLED=true`, un Bearer guardado como secreto del servicio y un UUID de corrida. No configurar estas variables en `g1-marketplace-backend-staging` ni Production. El par `(runId, scenario)` permite tres intentos por escenario; al terminar, suspender/eliminar la instancia y rotar el token.
+El servicio Render QA separado usa start `npm run start:catalog-f007-simulation`, `QA_SIMULATION_BIND_HOST=0.0.0.0`, el `PORT` de Render, `QA_SIMULATION_ENABLED=true`, un Bearer guardado como secreto del servicio y un UUID de corrida. Estas variables no están en `g1-marketplace-backend-staging` ni Production. El par `(runId, scenario)` permite tres intentos por escenario.
 
 Cada escenario mantiene su contador separado por `(X-QA-Run-ID, X-QA-Scenario)`. Enviar secuencialmente tres veces el mismo request de Search y tres veces el request Home, con UUID distinto en `X-Request-Id` por intento:
 
@@ -122,12 +124,29 @@ git diff --check
 - Contrato G6 local existente: **19/19 PASS** en ambos specs; fixture sintético, no G6.
 - TypeScript estricto focal: **PASS**. También se compiló el entrypoint a `dist/catalog/f007-simulation.main.js` con `tsc` directo y el comando `npm run start:catalog-f007-simulation` arrancó en `127.0.0.1`, emitiendo `qa_f007_simulation_started`; `timeout` lo detuvo después del smoke check.
 - `git diff --check`: **PASS**.
-- `npm run typecheck`: **FAIL** por el cliente Prisma generado ausente en este worktree (`@prisma/client` sin sus modelos/miembros generados). No se ejecutó `npm run build`, porque llamaría `prisma generate` a través del `node_modules` compartido; para evitar escribir en el checkout compartido, la compilación focal se hizo al directorio temporal/local del worktree.
+- `npm run typecheck`: **FAIL** por el cliente Prisma generado ausente en este worktree (`@prisma/client` sin sus modelos/miembros generados). No se ejecutó localmente `npm run build` para evitar escribir en el checkout compartido; el build completo sí pasó en el entorno limpio del servicio Render QA v2 con `npm ci && npm run build`.
 
-Ninguno de estos resultados es evidencia de Render, UI, Production o G6. Para declarar evidencia del despliegue sigue faltando ejecutar la secuencia en una instancia Render QA aislada y conservar el SHA/configuración no secreta, hora UTC, respuestas, request IDs y los logs coincidentes.
+### Corrida del servicio QA aislado
+
+La corrida se hizo el 2026-12-08, de 21:37:01 a 21:37:03 hora Lima (2026-12-09, 02:37:01–02:37:03Z), con `runId=8df2d89d-7b42-4fa2-ae22-ebbd20ee5090`. Cada respuesta incluyó `X-QA-Simulation: SIMULADA; NO-G6` y `X-Catalog-Source: REAL`; este último solo indica el modo del adapter.
+
+| Escenario | Intento | Respuesta | `X-Request-Id` |
+|---|---:|---|---|
+| Search | 1 | `503 CATALOG_UNAVAILABLE` | `3bc56dbf-f43b-48f5-adf8-e8b650bfb8c0` |
+| Search | 2 | `503 CATALOG_TIMEOUT` | `7a0f0378-e1de-4590-ac31-28cb3abf4ab1` |
+| Search | 3 | `200`, un producto sintético | `87163226-9ad7-42d3-9d74-2c17d9ed028c` |
+| Home | 1 | `503 CATALOG_UNAVAILABLE` | `ca9084ca-cf3e-4b1f-812e-0f0da1636d91` |
+| Home | 2 | `503 CATALOG_TIMEOUT` | `00f6bc31-7f51-4234-9101-e419c91bdb5d` |
+| Home | 3 | `200`, una categoría y un producto destacado sintéticos | `d3f82b2a-6f49-41c8-8f3a-598d87d81ea1` |
+
+Render registra para los seis IDs los eventos `http_access` y el resultado de catálogo; los intentos 1–3 coinciden con los eventos del fixture por `correlationId`. Ambos timeouts duraron cerca de 502–503 ms y generaron `qa_f007_fixture_client_abort`. Home también registró la lectura 200 del producto destacado en los tres intentos. Search usó el mismo `queryHash=7be938768a0bd4e77f0fc7da22f6a3fe34279c00f95c6a3cb115d5a9e95b1a2b` en sus tres intentos, sin registrar la consulta cruda. La variable Bearer no se incluye en esta evidencia.
+
+El primer servicio QA creado (`g1-f007-qa-simulation`) terminó su build antes de iniciar porque el comando no instalaba dependencias (`prisma: not found`). Se dejó sin uso y se creó el servicio QA v2 con `npm ci && npm run build`; no hubo tráfico de prueba ni cambios en staging/Production durante ese intento fallido.
+
+Los resultados locales no son evidencia de Render, UI, Production o G6. La corrida desplegada documentada arriba sí es evidencia del manejo HTTP del backend en el servicio QA aislado, pero no cubre UI/Preview ni atribuye fallos a G6/APIM. La revisión independiente de este corte continúa pendiente.
 
 ## Criterios que continúan pendientes
 
-La simulación previa en Jest verifica el manejo HTTP local; el nuevo entrypoint permite preparar una corrida desde un despliegue QA propio sin cambios de G6/OPS. Siguen pendientes la prueba del entrypoint en una instancia Render aislada (con SHA/configuración y logs de esa instancia) y la revisión independiente del nuevo corte. No se presenta como evidencia REAL de G6/APIM; una traza de proveedor sería una atribución distinta y no es necesaria para esta simulación aceptada por Jim.
+La simulación previa en Jest verifica el manejo HTTP local; la corrida del entrypoint en Render QA añade la capa de despliegue propio sin cambios de G6/OPS. No se presenta como evidencia REAL de G6/APIM; una traza de proveedor sería una atribución distinta y no es necesaria para esta simulación aceptada por Jim.
 
 La evidencia REAL anterior de positivo, vacío y límites permanece en [`TASK-F007-INT-001-retest.md`](./TASK-F007-INT-001-retest.md); esta nota simulada no la reemplaza ni la amplía a error/timeout REAL.
