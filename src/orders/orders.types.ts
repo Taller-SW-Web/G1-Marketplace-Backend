@@ -56,13 +56,14 @@ export interface OrdersPage {
 }
 
 export interface OrdersHistoryResponse {
-  data: OrderSummary[];
+  data: Array<OrderSummary & { lines?: OrderLineView[] }>;
   page: OrdersPage;
 }
 
 export interface ListOrdersQuery {
   page: number;
   pageSize: number;
+  includeLines?: boolean;
   state?: PublishedOrderState;
   from?: string;
   to?: string;

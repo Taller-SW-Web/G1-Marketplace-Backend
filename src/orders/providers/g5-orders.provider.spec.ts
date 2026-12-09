@@ -61,6 +61,54 @@ describe('G5OrdersProvider', () => {
     });
   });
 
+  it('requests one result per page and projects 10 plus 4 authorized orders with historical lines', async () => {
+    const items = Array.from({ length: 14 }, (_, index) => ({
+      pedidoId: 'PED-A-' + (index + 1), estado: 'PAGADO', total: 89.9, moneda: 'PEN',
+      fechaCreacion: '2026-12-08T03:56:39Z', nombreCliente: 'private buyer',
+      items: [{ productoId: '32a4172c-81b2-b643-1d0f-ae66f627f2ef', sku: 'ADI-ENT22-AZU-M',
+        descripcion: null, cantidad: 1, precioUnitario: 79.9, internal: 'private value' }],
+    }));
+    const product = { productId: items[0].items[0].productoId, name: 'adidas Entrada 22', slug: 'entrada-22' };
+    const enrichByProductId = jest.fn(async (entries: Array<{ line: Record<string, unknown> }>) =>
+      entries.map(({ line }) => ({ ...line, product })),
+    );
+    const config = { get: (name: string, fallback?: unknown) => values[name] ?? fallback };
+    provider = new G5OrdersProvider(http as unknown as NestHttpService, config as ConfigService, { enrichByProductId } as never);
+    http.get.mockReturnValueOnce(of({ status: 200, data: { items: items.slice(0, 10), total: 14, page: 1, pageSize: 10 } }))
+      .mockReturnValueOnce(of({ status: 200, data: { items: items.slice(10), total: 14, page: 2, pageSize: 10 } }));
+    const query = { includeLines: true, pageSize: 10, state: 'PAGADO' as const, from: '2026-12-01', to: '2026-12-08' };
+
+    const first = await provider.listForCustomer('buyer-a', { ...query, page: 0 }, 'token-buyer-a');
+    const second = await provider.listForCustomer('buyer-a', { ...query, page: 1 }, 'token-buyer-a');
+    expect(first.data).toHaveLength(10);
+    expect(second.data.map(({ orderId }) => orderId)).toEqual(['PED-A-11', 'PED-A-12', 'PED-A-13', 'PED-A-14']);
+    expect(second.page).toEqual({ number: 1, size: 10, totalElements: 14, totalPages: 2 });
+    expect(first.data[0].lines).toEqual([{ sku: 'ADI-ENT22-AZU-M', quantity: 1, purchaseUnitPrice: { amount: 79.9, currency: 'PEN' }, product }]);
+    expect(JSON.stringify(first)).not.toContain('private');
+    expect(enrichByProductId).toHaveBeenNthCalledWith(1, expect.arrayContaining([expect.objectContaining({ productId: product.productId })]));
+    expect(enrichByProductId).toHaveBeenCalledTimes(2);
+    expect(http.get).toHaveBeenCalledTimes(2);
+    for (const page of [1, 2]) {
+      expect(http.get).toHaveBeenNthCalledWith(page, 'https://ventas.example.test/api/v1/pedidos/me', expect.objectContaining({
+        params: { page, pageSize: 10, incluirItems: true, estado: 'PAGADO', desde: '2026-12-01', hasta: '2026-12-08' },
+        headers: expect.objectContaining({ Authorization: 'Bearer token-buyer-a' }),
+      }));
+    }
+  });
+
+  it('distinguishes missing lines from an empty order and omits lines for legacy consumers', async () => {
+    const order = { pedidoId: 'PED-MOCK-A', estado: 'PAGADO', total: 12, moneda: 'PEN', fechaCreacion: '2026-12-08T03:56:39Z' };
+    http.get.mockReturnValue(of({ status: 200, data: {
+      items: [order, { ...order, pedidoId: 'PED-MOCK-B', items: [] }, { ...order, pedidoId: 'PED-MOCK-C', items: [{ sku: 'BAD' }] }],
+      total: 3, page: 1, pageSize: 10,
+    } }));
+    const expanded = await provider.listForCustomer('buyer-a', { page: 0, pageSize: 10, includeLines: true }, 'token-buyer-a');
+    expect(expanded.data.map(({ lines }) => lines)).toEqual([undefined, [], undefined]);
+    const legacy = await provider.listForCustomer('buyer-a', { page: 0, pageSize: 10 }, 'token-buyer-a');
+    expect(legacy.data.every(order => !('lines' in order))).toBe(true);
+    expect(http.get.mock.calls[1][1].params).toEqual({ page: 1, pageSize: 10 });
+  });
+
   it('passes status and inclusive Peru date filters to G5', async () => {
     http.get.mockReturnValue(of({ status: 200, data: { items: [], total: 0, page: 2, pageSize: 5 } }));
     await provider.listForCustomer('customer-a', {
