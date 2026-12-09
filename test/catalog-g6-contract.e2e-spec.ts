@@ -116,6 +116,43 @@ describe('CatalogModule -> real adapter -> local G6 contract HTTP server', () =>
     expect(seen[0].headers['x-correlation-id']).toBe(result.headers['x-request-id']);
   });
 
+  it('simulates an upstream 503 for an ordered page with correlated request IDs', async () => {
+    const requestId = 'a0f00900-0000-4000-8000-000000000503';
+    reply = (_req, res) => json(res, { code: 'PRIVATE_PROVIDER_ERROR', detail: token }, 503);
+    const result = await request(app.getHttpServer())
+      .get('/api/v1/catalog/products?q=zapatillas&page=0&pageSize=1&sort=NAME_ASC')
+      .set('X-Request-Id', requestId).expect(503);
+    const upstreamUrl = new URL(seen[0].url!, 'http://fixture');
+
+    expect(Object.fromEntries(upstreamUrl.searchParams)).toEqual({
+      canal: 'MARKETPLACE', q: 'zapatillas', pagina: '1', tamanio: '1', orden: 'NOMBRE_ASC',
+    });
+    expect(result.headers['x-request-id']).toBe(requestId);
+    expect(seen[0].headers['x-correlation-id']).toBe(requestId);
+    expect(result.body).toMatchObject({ code: 'CATALOG_UNAVAILABLE', status: 503, requestId });
+    expect(result.body.data).toBeUndefined();
+    expect(JSON.stringify(result.body)).not.toMatch(/synthetic-g6|PRIVATE_PROVIDER/);
+    expect(seen).toHaveLength(1);
+  });
+
+  it('simulates a provider timeout for an ordered page with correlated request IDs', async () => {
+    const requestId = 'a0f00900-0000-4000-8000-000000000504';
+    reply = (_req, res) => { timers.push(setTimeout(() => json(res, page()), 1200)); };
+    const result = await request(app.getHttpServer())
+      .get('/api/v1/catalog/products?q=zapatillas&page=0&pageSize=1&sort=NAME_ASC')
+      .set('X-Request-Id', requestId).expect(503);
+    const upstreamUrl = new URL(seen[0].url!, 'http://fixture');
+
+    expect(Object.fromEntries(upstreamUrl.searchParams)).toEqual({
+      canal: 'MARKETPLACE', q: 'zapatillas', pagina: '1', tamanio: '1', orden: 'NOMBRE_ASC',
+    });
+    expect(result.headers['x-request-id']).toBe(requestId);
+    expect(seen[0].headers['x-correlation-id']).toBe(requestId);
+    expect(result.body).toMatchObject({ code: 'CATALOG_TIMEOUT', status: 503, requestId });
+    expect(result.body.data).toBeUndefined();
+    expect(seen).toHaveLength(1);
+  });
+
   it('preserves both omitted/empty images and an approved image in the same HTTP page', async () => {
     reply = (_req, res) => json(res, page([
       product, { ...product, product_id: 'empty', images: [] },
