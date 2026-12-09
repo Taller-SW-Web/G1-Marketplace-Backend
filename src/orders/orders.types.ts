@@ -46,7 +46,7 @@ export interface OrderLineView extends HistoricalOrderLine {
 }
 
 export interface ReorderOrder extends OrderSummary {
-  lines: HistoricalOrderLine[];
+  lines: Array<HistoricalOrderLine & { productId?: string }>;
 }
 
 export interface OrdersPage {

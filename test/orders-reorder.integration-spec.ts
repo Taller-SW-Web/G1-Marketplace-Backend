@@ -24,6 +24,7 @@ describe('F-031 reorder PostgreSQL integration (synthetic order/catalog provider
   let orderProvider: { getOrderForReorder: jest.Mock };
   let commerce: { checkSku: jest.Mock };
   const skuA = 'REORDER-IT-A';
+  const productId = '12345678-1234-1234-1234-123456789abc';
   const skuB = 'REORDER-IT-B';
   const order = () => ({
     orderId,
@@ -31,7 +32,7 @@ describe('F-031 reorder PostgreSQL integration (synthetic order/catalog provider
     total: { amount: 90, currency: 'PEN' },
     createdAt: '2026-11-01T10:00:00.000Z',
     lines: [
-      { sku: skuA, description: 'synthetic A', quantity: 2, unitPrice: { amount: 20, currency: 'PEN' } },
+      { sku: skuA, productId, description: 'synthetic A', quantity: 2, unitPrice: { amount: 20, currency: 'PEN' } },
       { sku: skuB, description: 'synthetic B', quantity: 1, unitPrice: { amount: 10, currency: 'PEN' } },
     ],
   });
@@ -75,8 +76,8 @@ describe('F-031 reorder PostgreSQL integration (synthetic order/catalog provider
 
     expect(retry).toEqual(result);
     const items = await prisma.cartItem.findMany({ where: { cartId: result.data.cartId } });
-    expect(items.map(item => [item.sku, item.quantity, Number(item.unitPriceSnapshot)]))
-      .toEqual([[skuA, 3, 42.5]]);
+    expect(items.map(item => [item.sku, item.productId, item.quantity, Number(item.unitPriceSnapshot)]))
+      .toEqual([[skuA, productId, 3, 42.5]]);
     expect(await prisma.cartReorderOperation.count({ where: { customerId, externalOrderId: orderId } })).toBe(1);
   });
 

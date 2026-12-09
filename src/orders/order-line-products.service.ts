@@ -5,7 +5,7 @@ import { projectProductDetail } from '../catalog/product-detail.real';
 import { PrismaService } from '../prisma/prisma.service';
 import type { HistoricalOrderLine, OrderLineView } from './orders.types';
 
-const PRODUCT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const PRODUCT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -54,6 +54,15 @@ function checkoutProductIds(preparedLines: unknown) {
   return ids;
 }
 
+export async function readCheckoutProductIds(prisma: PrismaService, customerId: string, orderId: string) {
+  const checkout = await prisma.checkoutOperation.findFirst({
+    where: { customerId, externalOrderId: orderId, state: CheckoutOperationState.SUCCEEDED },
+    orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
+    select: { preparedLines: true },
+  });
+  return checkoutProductIds(checkout?.preparedLines);
+}
+
 type ProductLookup = { line: HistoricalOrderLine; productId?: string | null };
 
 @Injectable()
@@ -74,12 +83,7 @@ export class OrderLineProductsService {
   async enrich(customerId: string, orderId: string, lines: HistoricalOrderLine[], includeVariantLabel = false): Promise<OrderLineView[]> {
     if (!lines.length) return lines;
     try {
-      const checkout = await this.prisma.checkoutOperation.findFirst({
-        where: { customerId, externalOrderId: orderId, state: CheckoutOperationState.SUCCEEDED },
-        orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
-        select: { preparedLines: true },
-      });
-      const ids = checkoutProductIds(checkout?.preparedLines);
+      const ids = await readCheckoutProductIds(this.prisma, customerId, orderId);
       return await this.enrichByProductId(lines.map(line => ({ line, productId: ids.get(line.sku) })), includeVariantLabel);
     } catch {
       // A display lookup must never hide historical SKU and quantity.
