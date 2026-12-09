@@ -1,6 +1,6 @@
 # TASK-F010-INT-001 — contraste de paginación y límites por entorno
 
-**Fecha:** 08/12/2026. **Issue:** [Backend #61](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/61), permanece abierta. No se editaron su estado, labels, dependencias ni DoD.
+**Evidencia:** 08/12/2026. **Actualización de rama y validación local:** 09/12/2026. **Issue:** [Backend #61](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/61), permanece abierta. No se editaron su estado, labels, dependencias ni DoD.
 
 ## Resultado
 
@@ -57,7 +57,7 @@ Se agregó [`issue61.spec.ts`](../../../../../src/catalog/issue61.spec.ts), que 
 
 La suite local [`catalog-g6-contract.e2e-spec.ts`](../../../../../test/catalog-g6-contract.e2e-spec.ts) usa un servidor HTTP sintético, no G6. Su caso de página 1 verifica que G1 `page=1&pageSize=1` se traduzca a G6 `pagina=2&tamanio=1` y responda total 2/páginas 2. Se añadió una secuencia **SIMULADA** para la misma página: timeout upstream → reintento → 200, conservando page 1 y sus metadatos. La misma suite ejercita respuestas upstream 401/403/429/503 y timeout, sin atribuirlos a G6 ni al servicio publicado.
 
-Comprobaciones del corte sobre la rama integrada con `develop` (`origin/develop` `f7e508f`):
+Comprobaciones locales repetidas en la rama integrada con develop `816141eba2fcb1a8be8ae2f9cd0ab487128f1e59` (merge commit local `82f2695`):
 
 - `issue61.spec.ts`, `catalog-h4.spec.ts`, `issue60.spec.ts`: **27/27 PASS**.
 - `test/catalog-g6-contract.e2e-spec.ts`: **16/16 PASS**, listener/upstream sintético en loopback.
