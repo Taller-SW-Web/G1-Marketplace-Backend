@@ -4,7 +4,7 @@
 
 ## Resultado
 
-El universo acotado de dos productos está documentado como confirmado por G6; hay observaciones previas del BFF Render y del proxy FE→BFF para páginas 0/1 y fuera de rango. La evidencia separa esos resultados REAL de los fixtures locales añadidos en este corte. No se declara resuelta la integración REAL: los requests citados no tienen correlación APIM/G6 y no se verificó desde metadata el SHA runtime de las respuestas de diciembre. Tampoco se reejecutó la UI ante URL fuera de rango para comprobar OPEN-03.
+El universo acotado de dos productos está documentado como confirmado por G6; esta tanda añade lecturas del BFF Render staging y de la ruta API del Preview FE→BFF. Las respuestas observadas son REAL y se separan de los fixtures locales de este corte. Render confirmó el deploy actual `f7e508f`; el Preview FE QA está en `qa/c001-staging` y su `MARKETPLACE_API_URL` apunta al host de staging. Se verificó la respuesta API fuera de rango desde el Preview, pero no quedó observada la interfaz hidratada ni la acción OPEN-03. Ninguna respuesta incluye correlación APIM/G6.
 
 ## Evidencia REAL reutilizada
 
@@ -12,11 +12,43 @@ El universo acotado de dos productos está documentado como confirmado por G6; h
 | --- | --- | --- |
 | Universo QA documentado por G6, en [el retest F-009](../2026-11-27/TASK-F009-INT-001.md) | G6 identificó dos productos: `ord-001` (`93f7f500-077d-432e-be98-31cb9ee0d66d`, S/ 39.90) y `ord-002` (`8ad24563-c9da-4305-b650-1dd47a14fffb`, S/ 49.90). El conteo esperado de ese conjunto de QA es 2. | Es un conjunto de QA acotado, no el catálogo completo ni una garantía de snapshot entre solicitudes. Esta referencia lo identifica como G6-confirmado; no se contactó G6 directamente en este corte. |
 | BFF publicado, 27/11, [reporte API #61](../2026-11-27/TASK-F010-INT-001-API.md) | Sin `sort`, tamaño 1: page 0 y page 1 informaron `totalElements=2`, `totalPages=2`, cada una devolvió un producto, IDs distintos, `sort=null`, HTTP 200 y `X-Catalog-Source: REAL`. | No expuso versión de proveedor ni correlation ID de G6/APIM; no demuestra que ambas lecturas compartieran snapshot. |
-| Render staging, deploy `dep-dcb38nojo6nc73d8of7g`, SHA `dff3886a317341601f8e7a38088b9edf68891dd3`, 06/12, [retest F-006–F-010](../../../H5/giuliano/2026-12-06/TASK-F006-F010-STAGING-RETEST-2026-12-06.md) | Page 0 `ord-002` (`ab950f3e-3f14-41f7-9e1f-2bd733ddfd9b`), page 1 `ord-001` (`1e6c7c3d-9edf-4211-8eef-7340e6d6ae`); ambas 200/REAL, total 2/páginas 2. Page 2 fue 200/REAL con `data=[]`, total 2/páginas 2 (`21258206-821a-4d5a-9e20-e4f77d188c22`). | Render correlacionó los IDs con logs del BFF; la respuesta no aportó correlation ID de G6/APIM. El SHA/deploy citado corresponde a esa corrida, no a un runtime de este corte. |
-| Vercel Preview por proxy FE→BFF, 07/12, [retest API #61](../2026-12-06/TASK-F010-INT-001-apim-retest.md) | Pages 0/1: 200/REAL/no-store, total 2/páginas 2, `ord-002` y `ord-001`, request IDs `fee95914-8ad1-4092-8459-95b4ef818905` y `c68aa00a-a09b-449a-a465-25342bcb0e05`. Page 2: 200/REAL vacío, total 2/páginas 2, request `d90b9e0e-6107-4c52-b236-55cab6840f9c`. | No expuso SHA de Backend ni traza/correlation APIM. `X-Catalog-Source: REAL` no confirma por sí solo URL/configuración upstream. |
-| UI Preview QA, 07/12, [retetest de staging/Preview](../../../H5/giuliano/2026-12-06/TASK-F006-F010-STAGING-RETEST-2026-12-06.md) | Se recorrieron páginas normales con mouse/teclado; Enter llevó a `page=1` y Espacio a `page=2` en un catálogo de 3 páginas. | No fue el estado fuera de rango del conjunto de dos productos ni comprobó OPEN-03. El comentario publicado de FE #36 sobre `page=2&pageSize=1` informa vacío correcto pero sin CTA explícita de regreso a page 0 conservando la búsqueda ([comentario #7227941389](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/36#issuecomment-7227941389)). |
+| Render staging, deploy `dep-dcb38nojo6nc73d8of7g`, SHA `dff3886a317341601f8e7a38088b9edf68891dd3`, 06/12, [retest F-006–F-010](../../../H5/giuliano/2026-12-06/TASK-F006-F010-STAGING-RETEST-2026-12-06.md) | Page 0 `ord-002` (`ab950f3e-3f14-41f7-9e1f-2bd733ddfd9b`), page 1 `ord-001` (`1e6c7c3d-9edf-4211-8eef-7340e6d6ae`); ambas 200/REAL, total 2/páginas 2. Page 2 fue 200/REAL con `data=[]`, total 2/páginas 2 (`21258206-821a-4d5a-9e20-e4f77d188c22`). | Render correlacionó los IDs con logs del BFF; la respuesta no aportó correlation ID de G6/APIM. El deploy/SHA está registrado en la evidencia fuente; se retesteó también el staging actual en `f7e508f`. |
+| Proxy FE→BFF, observación histórica 07/12, [reporte API #61](../2026-12-06/TASK-F010-INT-001-apim-retest.md) | Ese reporte registra pages 0/1 y page 2 vacía, 200/REAL, total 2/páginas 2. | La metadata Vercel consultada ahora resuelve el deployment citado `dpl_9dievsioRncHS6Z8BKp2yF434nJi` a rama `main`, target `production`, SHA FE `4ebc1aedee88f4c4ce0633ebd207d296db61efe1`. No se consultó ese deployment en este corte; esta observación histórica no se cuenta como QA Preview. |
+| UI Preview QA, 07/12, [retest de staging/Preview](../../../H5/giuliano/2026-12-06/TASK-F006-F010-STAGING-RETEST-2026-12-06.md) | Se recorrieron páginas normales con mouse/teclado; Enter llevó a `page=1` y Espacio a `page=2` en un catálogo de 3 páginas. El deployment QA citado se confirma como `dpl_9Egyb5uDEeEW2v1Kor2KjcVz6KrZ`, rama `qa/c001-staging`, SHA FE `46ae7bcfc3e63b40e71e30d171027abf30c30f0f`, estado READY. | No fue el estado fuera de rango del conjunto de dos productos ni comprobó OPEN-03. El comentario publicado de FE #36 sobre `page=2&pageSize=1` informa vacío correcto pero sin CTA explícita de regreso a page 0 conservando la búsqueda ([comentario #7227941389](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/36#issuecomment-7227941389)). |
 
 La evidencia anterior permite afirmar ausencia de duplicados observados entre las dos páginas del conjunto de dos productos. No permite inferir ausencia global fuera de esas páginas ni estabilidad de un catálogo cambiante.
+
+## Retest REAL del Render staging actual — 08/12 Lima
+
+Render confirmó el servicio aislado `g1-marketplace-backend-staging` (`srv-dc92ocgjo6nc73ba61q0`), URL `https://g1-marketplace-backend-staging.onrender.com`, rama `develop`, región Oregon, no suspendido. Antes de las solicitudes, el último deploy estaba `live`: `dep-dcca9m3tqb8s73dvlns0`, SHA `f7e508f8300acacd5c11d52aae5b4123b8facea6` (terminó `2026-12-09T00:47:02Z`).
+
+Ventana de GET: `2026-12-09T03:48:56Z–03:48:57Z` (`2026-12-08 22:48:56–22:48:57` Lima). Se consultó `/api/v1/catalog/products?q=G6%20QA%20Marketplace%20Desempate&page=N&pageSize=1`, sin `sort`; las únicas cabeceras de petición añadidas fueron `Accept: application/json` y `X-Request-Id`.
+
+| page | HTTP / source / cache | `page` | Producto | Request ID enviado y devuelto | Date HTTP |
+| ---: | --- | --- | --- | --- | --- |
+| 0 | 200 / REAL / no-store | `number=0`, `size=1`, `totalElements=2`, `totalPages=2` | `ord-002` · `8ad24563-c9da-4305-b650-1dd47a14fffb` | `ffb6f1c0-262b-4e0d-b774-94a7fd49d843` | `03:48:56 GMT` |
+| 1 | 200 / REAL / no-store | `number=1`, `size=1`, `totalElements=2`, `totalPages=2` | `ord-001` · `93f7f500-077d-432e-be98-31cb9ee0d66d` | `650113e3-1bb6-4ccd-90a9-05d4085c1384` | `03:48:57 GMT` |
+| 2 | 200 / REAL / no-store | `number=2`, `size=1`, `totalElements=2`, `totalPages=2` | `data=[]` | `390ab9bb-a595-40ab-b2f4-42b8f6c712f8` | `03:48:57 GMT` |
+
+`catalog_read` y `http_access` en Render staging registraron los tres IDs; los eventos del catálogo y acceso HTTP indican `source=REAL`, ruta `/api/v1/catalog/products`, método GET y status 200. `elapsedMs` fue 2164, 522 y 406, respectivamente. Los IDs son del BFF: los logs no incluyen una correlación APIM/G6. Los dos productos coinciden con el conjunto QA documentado por G6 y no se solapan entre páginas; no se infiere snapshot global ni origen upstream únicamente desde `X-Catalog-Source`.
+
+No se enviaron cookies ni Authorization, no se leyeron ni modificaron variables de Render, no se alteró el servicio y no se desplegó nada. Este es un retest de staging, no producción.
+
+## Retest de API desde el Preview QA actual — 08/12 Lima
+
+La metadata de Vercel confirma que el deployment dpl_9Egyb5uDEeEW2v1Kor2KjcVz6KrZ está READY en la rama qa/c001-staging, commit FE 46ae7bcfc3e63b40e71e30d171027abf30c30f0f, URL https://g1-marketplace-frontend-7a0kver4e-andres-projects-3859b690.vercel.app/ y target=null (Preview). La configuración Preview filtrada por esa rama muestra MARKETPLACE_API_URL hacia g1-marketplace-backend-staging.onrender.com y un origen FE QA; el valor completo no se incluye.
+
+La ruta API del Preview se consultó por GET con q=G6 QA Marketplace Desempate, page=2, pageSize=1, sin sort. A las 2026-12-09T04:00:02Z (2026-12-08 23:00:02 Lima) devolvió HTTP 200, X-Catalog-Source: REAL, Cache-Control: no-store, X-Request-Id: 917f6334-f7e2-4953-8040-b6fcfc634bdb; cuerpo data=[], page={number:2,size:1,totalElements:2,totalPages:2}. Esta lectura confirma la salida API del Preview conectado al host Render staging, no el SHA runtime atendiendo esa solicitud ni una traza APIM/G6. No se llamó al deployment main/Production.
+
+También se pidió el documento HTML de /catalogo con la misma búsqueda/página; devolvió HTTP 200 y su HTML inicial quedó en “Buscando productos…”. Una navegación Playwright a esa URL no completó ni produjo snapshot de la interfaz y se detuvo; no se observó el estado hidratado, CTA, click o URL resultante. No se atribuye esto a un fallo de la app ni a protección Vercel.
+
+**Recorrido manual pendiente para OPEN-03 en este Preview:**
+
+1. Abrir el URL de Preview QA de arriba con q=G6%20QA%20Marketplace%20Desempate&page=2&pageSize=1.
+2. Tras cargar la respuesta vacía, capturar URL, estado controlado “Esta página ya no tiene productos”, criterios visibles y la acción explícita “Volver a la primera página”.
+3. Activar esa acción y capturar la URL/resultados: comprobar que vuelve a page 0, conserva q y cualquier criterio aplicado, y presenta los 2 resultados / total 2. Anotar hora, deployment ID/SHA y request ID de la ruta Preview.
+
+La issue define OPEN-03 como vacío controlado y regreso explícito a la primera página; el punto 3 además requiere validar reset/criterios de URL desde la UI publicada. El único GET API no satisface ese gate.
 
 ## Validación local nueva — datos MOCK/fixture
 
@@ -36,10 +68,10 @@ El binding nativo de SWC faltaba en el `node_modules` disponible; las suites Jes
 
 ## Pendientes que mantienen el gate abierto
 
-- La dependencia formal [Backend #49](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/49) sigue abierta; su PR [#560](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/560) está abierta, no Draft y mergeable. Este informe no presupone que la PR deba fusionarse para revisar #61 ni la presenta como ya aceptada.
+- La dependencia formal [Backend #49](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/49) sigue abierta; su PR [#560](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/560) está abierta, no Draft y mergeable. El registro permite revisión sin merge automático; no se presenta como aceptada.
 - El [Backend #273](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/273) ya está fusionado y el código contempla acceso `public-read-only`; las respuestas de staging aquí citadas no acreditan el `PRODUCTOS_BASE_URL` ni el modo efectivo del proveedor runtime.
-- Falta correlación por request entre el BFF y APIM/G6 para las lecturas citadas, además de SHA runtime verificado para la tanda FE→BFF. Los IDs registrados son del BFF/proxy.
-- No se ha completado el caso publicado fuera de rango con OPEN-03: mostrar una acción explícita y volver a page 0 conservando criterios/URL, ni el reset al cambiar filtros en esa UI. La navegación normal a page 1/2 en Preview no cubre ese estado.
+- Falta correlación por request entre el BFF y APIM/G6 para las lecturas citadas. La tanda FE→BFF del 07/12 no vincula un SHA runtime del Backend. En esta nueva tanda, Render confirma el deploy/SHA staging `f7e508f`; sus IDs siguen siendo del BFF y no vinculan APIM/G6.
+- No se ha completado el caso UI publicado de OPEN-03: vacío controlado, acción explícita de regreso a page 0 y comprobación de criterios/URL conservados. El GET API en Preview y la navegación normal a page 1/2 no prueban el click ni la interfaz hidratada. Se dejan los tres pasos manuales arriba.
 - Los fallos/timeouts nuevos son locales y sintéticos; no sustituyen una respuesta negativa/timeout real de G6 ni una inyección autorizada en su entorno.
 
-En este corte no se consultaron ni modificaron servicios Render/Vercel; tampoco se cambió estado, labels o comentarios de issues. El despliegue oficial no se tocó.
+En este corte se consultaron en modo lectura metadata/deploys/logs de Render staging y metadata/config filtrada de Vercel; se hicieron solo los tres GET directos a Render y un GET a la API del Preview QA. La herramienta Vercel para leer la URL protegida puede crear/reutilizar un share link temporal. No se cambió protección, env, deployment, alias ni servicio; la única lectura de metadata Production fue para reclasificar el deployment histórico, sin solicitudes HTTP a ese deployment. No se cambió estado/labels ni se enviaron comentarios de issues.
