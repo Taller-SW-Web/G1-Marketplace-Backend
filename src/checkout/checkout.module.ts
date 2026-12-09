@@ -7,7 +7,9 @@ import { MarketplaceGateway } from './external/marketplace.gateway';
 import { G5SalesProvider } from './external/g5-sales.provider';
 import { G7SalesTokenProvider } from './external/g7-sales-token.provider';
 import { G6CheckoutProvider } from './external/g6-checkout.provider';
-import { C001QaService } from '../notifications/c001-qa.service';
+import { G2ShippingQuotesProvider } from './external/g2-shipping-quotes.provider';
+import { G7ShippingQuoteTokenProvider } from './external/g7-shipping-quote-token.provider';
+import { C001EmailService } from '../notifications/c001-email.service';
 import { CheckoutController } from './checkout.controller';
 import { CheckoutService } from './checkout.service';
 import { QuotesService } from './quotes.service';
@@ -31,9 +33,11 @@ import { G7IntegrationModule } from '../auth/g7-integration.module';
     G5SalesProvider,
     G7SalesTokenProvider,
     G6CheckoutProvider,
+    G2ShippingQuotesProvider,
+    G7ShippingQuoteTokenProvider,
     QuotesService,
     CheckoutService,
-    C001QaService,
+    C001EmailService,
   ],
 })
 export class CheckoutModule {}

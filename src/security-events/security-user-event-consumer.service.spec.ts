@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import * as amqp from 'amqplib';
 import type { ChannelModel, ConfirmChannel, ConsumeMessage } from 'amqplib';
 import { SecurityUserEventConsumerService } from './security-user-event-consumer.service';
+import { SecurityUserReactionService } from './security-user-reaction.service';
 import {
   SecurityUserEventIdentityConflictError,
   SecurityUserEventInboxService,
@@ -414,5 +415,48 @@ describe('SecurityUserEventConsumerService', () => {
 
     await service.onModuleDestroy();
     expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('acknowledges stale events and tracks staleTotal without counting processedTotal or duplicateTotal', async () => {
+    const { config, inbox } = createHarness();
+    const reactions = {
+      handleEvent: jest.fn().mockResolvedValue('stale'),
+    } as unknown as SecurityUserReactionService;
+    const service = new SecurityUserEventConsumerService(
+      config as unknown as ConfigService,
+      inbox as unknown as SecurityUserEventInboxService,
+      reactions,
+    );
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn');
+    const { channel, raw } = makeChannel();
+
+    await handle(service, channel, makeMessage({ ...validEvent, tipo: 'usuario.desbloqueado', datos: { via: 'ADMINISTRADOR' } }, 'usuario.desbloqueado'));
+
+    expect(raw.ack).toHaveBeenCalledTimes(1);
+    expect(raw.nack).not.toHaveBeenCalled();
+    expect(service.getMetrics()).toMatchObject({
+      processedTotal: 0,
+      duplicateTotal: 0,
+      staleTotal: 1,
+    });
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"event":"security_user_event_stale"'));
+  });
+
+  it('refuses to connect on startup when unreconciled legacy states exist', async () => {
+    const { config, inbox } = createHarness();
+    const reactions = {
+      handleEvent: jest.fn(),
+      assertNoUnreconciledStates: jest.fn().mockRejectedValue(
+        new Error('Cannot start security event consumer with 1 unreconciled security_user_states row(s)'),
+      ),
+    } as unknown as SecurityUserReactionService;
+    const service = new SecurityUserEventConsumerService(
+      config as unknown as ConfigService,
+      inbox as unknown as SecurityUserEventInboxService,
+      reactions,
+    );
+
+    await expect(service.onModuleInit()).rejects.toThrow('unreconciled security_user_states');
+    expect(connectMock).not.toHaveBeenCalled();
   });
 });

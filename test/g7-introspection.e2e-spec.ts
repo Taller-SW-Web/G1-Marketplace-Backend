@@ -33,6 +33,7 @@ describe('G7 service token/introspection HTTP contract fixture (not G7 REAL)', (
   const jwk = { ...publicKey.export({ format: 'jwk' }), alg: 'RS256', use: 'sig', kid: 'introspection-fixture' };
   const settings: Record<string, unknown> = { NODE_ENV: 'test', AUTH_ENABLED: 'true',
     G7_INTROSPECTION_ENABLED: 'true', G7_SERVICE_CLIENT_ID: clientId, G7_SERVICE_CLIENT_SECRET: clientSecret,
+    G7_APIM_SUBSCRIPTION_KEY: 'synthetic-test-apim-key',
     HTTP_TIMEOUT_MS: 200, CORS_ORIGINS: [] };
   const config = { get: (key: string, fallback?: unknown) => settings[key] ?? fallback,
     getOrThrow: (key: string) => { if (settings[key] === undefined) throw new Error('Fixture setting missing'); return settings[key]; } };
@@ -43,6 +44,9 @@ describe('G7 service token/introspection HTTP contract fixture (not G7 REAL)', (
   beforeAll(async () => {
     server = createServer(async (req, res) => {
       res.setHeader('Content-Type', 'application/json');
+      if (req.headers['ocp-apim-subscription-key'] !== settings.G7_APIM_SUBSCRIPTION_KEY) {
+        res.statusCode = 401; res.end(JSON.stringify({ code: 'APIM_KEY_REQUIRED' })); return;
+      }
       const send = (status: number, value: unknown) => { res.statusCode = status; res.end(JSON.stringify(value)); };
       if (req.url?.endsWith('/.well-known/jwks.json')) return send(200, { keys: [jwk] });
       let raw = ''; for await (const chunk of req) raw += chunk;

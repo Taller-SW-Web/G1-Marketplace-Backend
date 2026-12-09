@@ -24,6 +24,7 @@ describe('F-031 reorder PostgreSQL integration (synthetic order/catalog provider
   let orderProvider: { getOrderForReorder: jest.Mock };
   let commerce: { checkSku: jest.Mock };
   const skuA = 'REORDER-IT-A';
+  const productId = '12345678-1234-1234-1234-123456789abc';
   const skuB = 'REORDER-IT-B';
   const order = () => ({
     orderId,
@@ -31,7 +32,7 @@ describe('F-031 reorder PostgreSQL integration (synthetic order/catalog provider
     total: { amount: 90, currency: 'PEN' },
     createdAt: '2026-11-01T10:00:00.000Z',
     lines: [
-      { sku: skuA, description: 'synthetic A', quantity: 2, unitPrice: { amount: 20, currency: 'PEN' } },
+      { sku: skuA, productId, description: 'synthetic A', quantity: 2, unitPrice: { amount: 20, currency: 'PEN' } },
       { sku: skuB, description: 'synthetic B', quantity: 1, unitPrice: { amount: 10, currency: 'PEN' } },
     ],
   });
@@ -65,6 +66,20 @@ describe('F-031 reorder PostgreSQL integration (synthetic order/catalog provider
   });
 
   afterAll(async () => prisma.$disconnect());
+
+  it('writes only the selected quantity at the current price and persists a replayable receipt', async () => {
+    const selection = [{ sku: skuA, quantity: 3, unitPrice: { amount: 42.5, currency: 'PEN' } }];
+    const [result, retry] = await Promise.all([
+      service.reorder(customerId, orderId, idempotencyKey, 'synthetic-token', selection),
+      service.reorder(customerId, orderId, idempotencyKey, 'synthetic-token', selection),
+    ]);
+
+    expect(retry).toEqual(result);
+    const items = await prisma.cartItem.findMany({ where: { cartId: result.data.cartId } });
+    expect(items.map(item => [item.sku, item.productId, item.quantity, Number(item.unitPriceSnapshot)]))
+      .toEqual([[skuA, productId, 3, 42.5]]);
+    expect(await prisma.cartReorderOperation.count({ where: { customerId, externalOrderId: orderId } })).toBe(1);
+  });
 
   it('serializes same-key retries and preserves a durable owner-scoped receipt', async () => {
     const [first, retry] = await Promise.all([

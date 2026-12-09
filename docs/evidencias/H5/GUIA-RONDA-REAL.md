@@ -9,7 +9,8 @@ Brenis confirmó el 22/11 que G7 acepta los alias Gmail con `+`. Usar la cuenta 
 | Variable | Valor y procedencia |
 |---|---|
 | `G7_INTEGRATION_MODE` | `real`. Seleccionar solo en el terminal de la ronda futura. |
-| `G7_BASE_URL` | `https://g7-auth-service.onrender.com/api/v1`, URL autorizada por Brenis. |
+| `G7_BASE_URL` | `https://g7-seguridad-apim.azure-api.net/seguridad/v1`, base actual de APIM G7. |
+| `G7_APIM_SUBSCRIPTION_KEY` | Clave privada recibida de G7; se envía como `Ocp-Apim-Subscription-Key` y se carga solo en el entorno del terminal autorizado. |
 | `G7_REAL_AUTHORIZED` | `1` solamente después de que Jim avise a Brenis y confirme la ventana. |
 | `G7_MANUAL_MAIL` | `1` para introducir en el momento los códigos que llegan por correo. Requiere TTY sin grabación y TLS activo. |
 | `G7_TEST_ENVIRONMENT` | `authorized-test`: cuentas sintéticas en el servicio autorizado, sin afirmar que sea un sandbox separado. |

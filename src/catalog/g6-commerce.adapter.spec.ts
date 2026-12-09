@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { Logger } from '@nestjs/common';
 import { createG6CommerceAdapter, G6_COMMERCE_PIN } from './g6-commerce.adapter';
 
 const correlationId = '4b89f2b0-94d5-4b7f-862e-3a7a89d04d20';
@@ -95,6 +96,23 @@ describe('G6 commerce adapter (synthetic loopback only)', () => {
     expect(lastRequest.url).toBe('/api/v1/precios/skus/SKU-1?canal=MARKETPLACE');
     expect(lastRequest.authorization).toBe('Bearer local-synthetic-token');
     expect(lastRequest.correlationId).toBe(correlationId);
+  });
+
+  it('does not write a client X-Request-Id raw to G6 diagnostic logs', async () => {
+    const previous = process.env.QA_DIAGNOSTIC_LOGS_ENABLED;
+    process.env.QA_DIAGNOSTIC_LOGS_ENABLED = 'true';
+    const logger = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      await createAdapter().getPrice({ productId: 'PRD-1', sku: 'SKU-1', requestId: correlationId });
+      const logOutput = [...logger.mock.calls, ...info.mock.calls].flat().join(' ');
+      expect(logOutput).not.toContain(correlationId);
+    } finally {
+      logger.mockRestore();
+      info.mockRestore();
+      if (previous === undefined) delete process.env.QA_DIAGNOSTIC_LOGS_ENABLED;
+      else process.env.QA_DIAGNOSTIC_LOGS_ENABLED = previous;
+    }
   });
 
   it('maps commercial availability without exposing balances or locations', async () => {

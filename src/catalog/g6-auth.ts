@@ -1,6 +1,7 @@
 import { CatalogError } from './errors';
 import { createClientCredentialsTokenProvider } from './client-credentials-token';
 import type { CatalogEnvironment, CatalogFetch } from './types';
+import { g7ApimSubscriptionHeaders, isG7TokenPath } from '../auth/g7-apim';
 
 /** Shared authentication policy for catalog reads and F011. No automatic mode changes. */
 export function createG6Auth(env: CatalogEnvironment, fetchImpl: CatalogFetch, timeoutMs: number,
@@ -19,10 +20,12 @@ export function createG6Auth(env: CatalogEnvironment, fetchImpl: CatalogFetch, t
     const localIssuer = env.NODE_ENV !== 'production' && tokenUrl.protocol === 'http:' &&
       ['localhost', '127.0.0.1'].includes(tokenUrl.hostname);
     if ((tokenUrl.protocol !== 'https:' && !localIssuer) || tokenUrl.username || tokenUrl.password ||
-        tokenUrl.pathname !== '/api/v1/auth/token' || tokenUrl.search || tokenUrl.hash ||
+        !isG7TokenPath(tokenUrl.pathname) || tokenUrl.search || tokenUrl.hash ||
         !env.PRODUCTOS_CLIENT_SECRET) throw unavailable('PROVIDER_NOT_APPROVED');
+    try { g7ApimSubscriptionHeaders(env.G7_APIM_SUBSCRIPTION_KEY); }
+    catch { throw unavailable('PROVIDER_NOT_APPROVED'); }
     serviceTokens = createClientCredentialsTokenProvider({ tokenUrl, clientSecret: env.PRODUCTOS_CLIENT_SECRET,
-      timeoutMs, fetchImpl, requestedScopes });
+      apimSubscriptionKey: env.G7_APIM_SUBSCRIPTION_KEY!, timeoutMs, fetchImpl, requestedScopes });
   }
   const staticToken = env.PRODUCTOS_SERVICE_TOKEN;
   return {

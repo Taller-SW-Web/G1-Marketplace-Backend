@@ -73,24 +73,24 @@ model AuthSession {
 }
 
 model Cart {
-  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  customerId           String?   @map("customer_id") @db.Uuid
-  anonymousSessionHash String?   @map("anonymous_session_hash") @db.VarChar(128)
-  state                CartState @default(ACTIVE)
-  mergedIntoCartId     String?   @map("merged_into_cart_id") @db.Uuid
-  currency             String    @default("PEN") @db.Char(3)
-  version              Int       @default(0)
-  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  mergedAt             DateTime? @map("merged_at") @db.Timestamptz(6)
-  checkedOutAt         DateTime? @map("checked_out_at") @db.Timestamptz(6)
+  id                   String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId           String?                   @map("customer_id") @db.Uuid
+  anonymousSessionHash String?                   @map("anonymous_session_hash") @db.VarChar(128)
+  state                CartState                 @default(ACTIVE)
+  mergedIntoCartId     String?                   @map("merged_into_cart_id") @db.Uuid
+  currency             String                    @default("PEN") @db.Char(3)
+  version              Int                       @default(0)
+  createdAt            DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime                  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  mergedAt             DateTime?                 @map("merged_at") @db.Timestamptz(6)
+  checkedOutAt         DateTime?                 @map("checked_out_at") @db.Timestamptz(6)
 
   // Relaciones internas
-  mergedIntoCart     Cart?                  @relation("CartMerge", fields: [mergedIntoCartId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  mergedCarts        Cart[]                 @relation("CartMerge")
-  items              CartItem[]
-  checkoutOperations CheckoutOperation[]
-  reorderOperations  CartReorderOperation[]
+  mergedIntoCart       Cart?                     @relation("CartMerge", fields: [mergedIntoCartId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  mergedCarts          Cart[]                    @relation("CartMerge")
+  items                CartItem[]
+  checkoutOperations   CheckoutOperation[]
+  reorderOperations    CartReorderOperation[]
 
   @@index([mergedIntoCartId], map: "carts_merged_into_cart_idx")
   // Partial active-cart unique indexes are defined in 0_init/migration.sql;
@@ -112,7 +112,7 @@ model CartItem {
   updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relación con carrito
-  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  cart              Cart      @relation(fields: [cartId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([cartId, sku], map: "cart_items_cart_sku_uk")
   @@index([productId], map: "cart_items_product_id_idx")
@@ -129,7 +129,7 @@ model CartReorderOperation {
   result          Json     @db.JsonB
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  cart Cart @relation(fields: [cartId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "cart_reorder_operations_cart_fk")
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([customerId, externalOrderId, idempotencyKey], map: "cart_reorder_operations_request_uk")
   @@index([customerId, createdAt(sort: Desc)], map: "cart_reorder_operations_customer_created_idx")
@@ -148,29 +148,30 @@ model WishlistItem {
 }
 
 model CheckoutOperation {
-  id                    String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  customerId            String                 @map("customer_id") @db.Uuid
-  cartId                String                 @map("cart_id") @db.Uuid
-  idempotencyKey        String                 @map("idempotency_key") @db.VarChar(255)
-  requestFingerprint    String                 @map("request_fingerprint") @db.Char(64)
-  state                 CheckoutOperationState @default(PREPARING)
-  preparedQuoteId       String?                @map("prepared_quote_id") @db.VarChar(100)
-  preparedCartVersion   Int?                   @map("prepared_cart_version")
-  preparedAddressId     String?                @map("prepared_address_id") @db.VarChar(100)
-  preparedExpiresAt     DateTime?              @map("prepared_expires_at") @db.Timestamptz(6)
-  preparedTotalAmount   Decimal?               @map("prepared_total_amount") @db.Decimal(12, 2)
-  preparedTotalCurrency String?                @map("prepared_total_currency") @db.Char(3)
-  preparedLines         Json?                  @map("prepared_lines") @db.JsonB
-  preparedQuoteSnapshot Json?                  @map("prepared_quote_snapshot") @db.JsonB
-  revalidatedAt         DateTime?              @map("revalidated_at") @db.Timestamptz(6)
-  orderIdempotencyKey   String?                @map("order_idempotency_key") @db.VarChar(255)
-  externalOrderId       String?                @map("external_order_id") @db.VarChar(100)
-  failureCode           String?                @map("failure_code") @db.VarChar(100)
-  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
-  completedAt           DateTime?              @map("completed_at") @db.Timestamptz(6)
+  id                 String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId         String                 @map("customer_id") @db.Uuid
+  cartId             String                 @map("cart_id") @db.Uuid
+  idempotencyKey     String                 @map("idempotency_key") @db.VarChar(255)
+  requestFingerprint String                 @map("request_fingerprint") @db.Char(64)
+  state              CheckoutOperationState @default(PREPARING)
+  preparedQuoteId    String?                @map("prepared_quote_id") @db.VarChar(100)
+  preparedCartVersion Int?                  @map("prepared_cart_version")
+  preparedAddressId  String?                @map("prepared_address_id") @db.VarChar(100)
+  preparedExpiresAt  DateTime?               @map("prepared_expires_at") @db.Timestamptz(6)
+  preparedTotalAmount Decimal?              @map("prepared_total_amount") @db.Decimal(12, 2)
+  preparedTotalCurrency String?             @map("prepared_total_currency") @db.Char(3)
+  preparedLines      Json?                  @map("prepared_lines") @db.JsonB
+  preparedQuoteSnapshot Json?                @map("prepared_quote_snapshot") @db.JsonB
+  revalidatedAt      DateTime?               @map("revalidated_at") @db.Timestamptz(6)
+  orderIdempotencyKey String?                @map("order_idempotency_key") @db.VarChar(255)
+  externalOrderId    String?                @map("external_order_id") @db.VarChar(100)
+  confirmationEmailEncrypted Bytes?         @map("confirmation_email_encrypted")
+  failureCode        String?                @map("failure_code") @db.VarChar(100)
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt        DateTime?              @map("completed_at") @db.Timestamptz(6)
 
   // Relación con carrito
-  cart Cart @relation(fields: [cartId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  cart               Cart                   @relation(fields: [cartId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([customerId, idempotencyKey], map: "checkout_operations_customer_idempotency_uk")
   @@unique([customerId, orderIdempotencyKey], map: "checkout_operations_customer_order_idempotency_uk")
@@ -220,10 +221,10 @@ model NotificationDelivery {
 // Durable receipt for Sales shipment webhooks. A unique eventId makes retries
 // safe; the full contract payload is retained for later processing/audit.
 model ShipmentEventInbox {
-  eventId    String              @id @map("event_id") @db.VarChar(255)
-  orderId    String              @map("order_id") @db.VarChar(20)
-  payload    Json                @db.JsonB
-  receivedAt DateTime            @default(now()) @map("received_at") @db.Timestamptz(6)
+  eventId    String   @id @map("event_id") @db.VarChar(255)
+  orderId    String   @map("order_id") @db.VarChar(20)
+  payload    Json     @db.JsonB
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
   mailNotice ShipmentMailNotice?
 
   @@index([orderId, receivedAt(sort: Desc)], map: "shipment_event_inbox_order_received_idx")
@@ -244,23 +245,25 @@ model ShipmentMailNotice {
 }
 
 model SecurityUserEventInbox {
-  eventId       String   @id @map("event_id") @db.VarChar(255)
-  eventType     String   @map("event_type") @db.VarChar(100)
-  eventVersion  Int      @map("event_version")
-  payloadSha256 String   @map("payload_sha256") @db.Char(64)
-  receivedAt    DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  eventId       String    @id @map("event_id") @db.VarChar(255)
+  eventType     String    @map("event_type") @db.VarChar(100)
+  eventVersion  Int       @map("event_version")
+  occurredAt    DateTime? @map("occurred_at") @db.Timestamptz(6)
+  payloadSha256 String    @map("payload_sha256") @db.Char(64)
+  receivedAt    DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
 
   @@index([receivedAt], map: "security_user_event_inbox_received_idx")
   @@map("security_user_event_inbox")
 }
 
 model SecurityUserState {
-  userId        String    @id @map("user_id") @db.Uuid
-  status        String    @db.VarChar(32)
-  invalidatedAt DateTime? @map("invalidated_at") @db.Timestamptz(6)
-  lastEventId   String    @map("last_event_id") @db.VarChar(255)
-  lastEventType String    @map("last_event_type") @db.VarChar(100)
-  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  userId              String    @id @map("user_id") @db.Uuid
+  status              String    @db.VarChar(32)
+  invalidatedAt       DateTime? @map("invalidated_at") @db.Timestamptz(6)
+  lastEventOccurredAt DateTime? @map("last_event_occurred_at") @db.Timestamptz(6)
+  lastEventId         String    @map("last_event_id") @db.VarChar(255)
+  lastEventType       String    @map("last_event_type") @db.VarChar(100)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("security_user_states")
 }

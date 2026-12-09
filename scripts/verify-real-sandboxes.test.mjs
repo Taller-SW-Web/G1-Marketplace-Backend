@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { formatMarkdownReport, runRealSandboxSuite } from './verify-real-sandboxes.mjs';
@@ -143,7 +144,6 @@ test('protected checks use the documented paths without bearer and reject unexpe
 });
 
 test('marks module as FAIL when one check returns unexpected HTTP and another times out (local HTTP double)', async () => {
-  const { createServer } = await import('node:http');
   const server = createServer((req, res) => {
     if (req.url === '/health') {
       res.writeHead(500, { 'content-type': 'application/json' });
@@ -169,4 +169,90 @@ test('marks module as FAIL when one check returns unexpected HTTP and another ti
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('runs only G7 JWKS through APIM without a bearer token (local HTTP double)', async () => {
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push([req.method, req.url, req.headers['ocp-apim-subscription-key'], req.headers.authorization]);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ keys: [{ kty: 'RSA', kid: 'synthetic-public-key' }] }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const path = '/seguridad/v1/auth/.well-known/jwks.json';
+  const apiKey = 'synthetic-apim-key';
+  try {
+    const report = await runRealSandboxSuite({
+      env: {
+        REAL_SANDBOX_SCOPE: 'g7-jwks',
+        G7_SANDBOX_JWKS_URL: `http://127.0.0.1:${server.address().port}${path}`,
+        G7_SANDBOX_API_KEY: apiKey,
+        G7_SANDBOX_TOKEN: 'unused-bearer',
+        G5_SANDBOX_URL: 'https://unused.example.invalid',
+      },
+    });
+    assert.deepEqual(requests, [['GET', path, apiKey, undefined]]);
+    assert.deepEqual(report.modules.map((mod) => [mod.module, mod.status, mod.checks[0].id]), [
+      ['G7', 'PASS', 'G7-APIM-JWKS'],
+    ]);
+    assert.doesNotMatch(JSON.stringify(report) + formatMarkdownReport(report), /synthetic-apim-key|synthetic-public-key/);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('requires the approved JWKS URL and APIM key before making a request', async () => {
+  const validUrl = 'https://g7.example.invalid/seguridad/v1/auth/.well-known/jwks.json';
+  for (const [url, fixture, reason] of [
+    [undefined, 'test', 'G7_SANDBOX_JWKS_URL'],
+    [validUrl + '?test=1', 'test', 'INVALID_G7_JWKS_URL'],
+    [validUrl, undefined, 'G7_SANDBOX_API_KEY'],
+  ]) {
+    const report = await runRealSandboxSuite({
+      scope: 'g7-jwks',
+      env: { G7_SANDBOX_JWKS_URL: url, G7_SANDBOX_API_KEY: fixture },
+      fetchImpl: () => assert.fail('unexpected HTTP request'),
+    });
+    assert.match(report.modules[0].reason, new RegExp(reason));
+    assert.deepEqual(report.modules[0].checks, []);
+  }
+});
+
+test('rejects HTTP 200 when the scoped endpoint does not return a JWKS', async () => {
+  const report = await runRealSandboxSuite({
+    scope: 'g7-jwks',
+    env: {
+      G7_SANDBOX_JWKS_URL: 'https://g7.example.invalid/seguridad/v1/auth/.well-known/jwks.json',
+      G7_SANDBOX_API_KEY: 'fixture-key',
+    },
+    fetchImpl: () => new Response(JSON.stringify({ keys: [] }), { status: 200 }),
+  });
+  assert.equal(report.modules[0].status, 'FAIL');
+  assert.equal(report.modules[0].checks[0].reason, 'INVALID_JWKS');
+});
+
+test('sends X-Request-Id alongside X-Correlation-Id and marks correlationEchoed when X-Request-Id is returned', async () => {
+  const correlationId = 'h5-298-request-id-check';
+  let seenHeaders;
+  const report = await runRealSandboxSuite({
+    scope: 'g7-jwks',
+    correlationId,
+    env: {
+      G7_SANDBOX_JWKS_URL: 'https://g7.example.invalid/seguridad/v1/auth/.well-known/jwks.json',
+      G7_SANDBOX_API_KEY: 'fixture-key',
+    },
+    fetchImpl: (_url, init) => {
+      seenHeaders = init.headers;
+      return new Response(JSON.stringify({ keys: [{ kty: 'RSA', kid: 'k1' }] }), {
+        status: 200,
+        headers: { 'x-request-id': correlationId },
+      });
+    },
+  });
+
+  assert.equal(seenHeaders['X-Request-Id'], correlationId);
+  assert.equal(seenHeaders['X-Correlation-Id'], correlationId);
+  assert.equal(report.modules[0].status, 'PASS');
+  assert.equal(report.modules[0].checks[0].correlationEchoed, true);
 });

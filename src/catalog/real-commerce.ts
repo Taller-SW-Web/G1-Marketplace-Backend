@@ -41,7 +41,7 @@ const CONFIG_KEYS = [
   'PRODUCTOS_PRICE_INTEGRATION_APPROVED', 'PRODUCTOS_AVAILABILITY_INTEGRATION_APPROVED',
   'PRODUCTOS_BASE_URL', 'PRODUCTOS_AUTH_MODE', 'PRODUCTOS_TIMEOUT_MS',
   'PRODUCTOS_COMMERCE_CONTRACT_VERSION', 'PRODUCTOS_COMMERCE_CONTRACT_BLOB',
-  'G7_TOKEN_URL', 'PRODUCTOS_CLIENT_SECRET',
+  'G7_TOKEN_URL', 'G7_APIM_SUBSCRIPTION_KEY', 'PRODUCTOS_CLIENT_SECRET',
 ] as const;
 
 let cached: { key: string; adapter: G6CommerceAdapter } | undefined;
@@ -95,10 +95,14 @@ export async function resolveRealSku(
     throw new RealCommerceError('UNAVAILABLE');
   }
 
-  const { productId, hasVariants } = variants.data;
+  const { productId, hasVariants, baseSku } = variants.data;
   const skus = variants.data.variants.map((variant) => variant.sku);
-  // Un producto sin variantes no expone su SKU base en el BFF: no se inventa.
-  if (!hasVariants || skus.length === 0) throw new RealCommerceError('UNAVAILABLE');
+  if (!hasVariants) {
+    if (!baseSku) throw new RealCommerceError('UNAVAILABLE');
+    if (sku !== undefined && sku !== baseSku) throw new RealCommerceError('SKU_MISMATCH');
+    return { productId, sku: baseSku };
+  }
+  if (skus.length === 0) throw new RealCommerceError('UNAVAILABLE');
   if (sku !== undefined) {
     if (!skus.includes(sku)) throw new RealCommerceError('SKU_MISMATCH');
     return { productId, sku };
