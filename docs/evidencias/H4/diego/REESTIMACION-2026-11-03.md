@@ -27,14 +27,20 @@ Queda **confirmado** el flujo completo del evento **I-05 / H-05**:
 - **Emisor y contrato:** Ventas (**G5**) emite `ShipmentStatusUpdated 1.0.0` hacia `POST /api/v1/webhooks/ventas/envios`.
 - **Consumidor:** Marketplace (**G1**) valida `X-Webhook-Token`, persiste idempotencia en `shipment_event_inbox` y dispara el correo C-002 (acreditado en [BE #320](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/320) cerrada y [FE #103](https://github.com/Taller-SW-Web/G1-Marketplace-Frontend/issues/103) cerrada el `09/12/2026 UTC`).
 
-### 2. Reestimación actualizada S3–S5 (corte 09/12/2026, capacidad y fechas acordadas)
+### 2. Reestimación actualizada S3–S5 (corte 09/12/2026, capacidad y fechas)
 
-| Bloque S3–S5 / H5–H6 | Estado al 09/12/2026 | Capacidad / responsables | Fecha objetivo acordada |
+**Capacidad disponible declarada:**
+- `DiesmEsp`: disponibilidad continua (sin restricción horaria por decisión del PO) para ejecución QA, corrección/PRs y cierre documental en G1.
+- `saire22` / `JimSegovia` / `LeonidasGarcia` / `GiulianoMaPe`: capacidad de revisión/aprobación en GitHub, operación APIM QA (`LeonidasGarcia`) y cierre de issues en bloques coordinados de P3.
+
+**Fuente de las fechas:** fechas completadas tomadas de merges/cierres reales en GitHub (`08–09/12/2026`); ventana de G6 confirmada por su equipo (`09/12 10:00–13:00` Lima); ventanas aún sin confirmación de terceros marcadas explícitamente como **fecha objetivo**.
+
+| Bloque S3–S5 / H5–H6 | Estado al 09/12/2026 | Capacidad / responsables | Fecha (confirmada u objetivo) |
 |---|---|---|---|
-| Favoritos `F-036`–`F-039` funcional + integración `F-036`–`F-038` | **Cerrado** (`FE #88/#90/#92/#94` y `BE #177/#182/#187` cerradas) | `DiesmEsp`, `saire22`, `JimSegovia` | Completado `08–09/12/2026` |
-| `F-040` / CSAT `O-009` (BE, BD, Doc, FE y APIM QA rev. 10) | **Implementado y en `main`** (`BE #195/#196/#199`, `FE #95` cerradas; `FE #263` en `main` `674ab45`) | `DiesmEsp`, `LeonidasGarcia`, `GiulianoMaPe`, `saire22` | Prueba final con pedido entregado (`BE #197` / `FE #96` / `BE #214`): `09/12/2026` (sujeta a `api-key` APIM QA + pedido `ENTREGADO`) |
-| `BE #192` (`F-039` G6 versión + negativo/timeout autorizados) | **Pendiente proveedor G6** | `DiesmEsp` + responsable G6 + `saire22` | Ventana coordinada con G6 (`09–10/12/2026`) |
-| QA seguridad (`BE #178/#183/#188/#193/#198`) | **Pendiente DAST externo aplicable** (`dast-zap.yml` prohíbe apuntar al host de producción) | `saire22`, `DiesmEsp`, equipo/infra | Ventana de staging HTTPS separado o aceptación en `09–10/12/2026` |
+| Favoritos `F-036`–`F-039` funcional + integración `F-036`–`F-038` | **Cerrado** (`FE #88/#90/#92/#94` y `BE #177/#182/#187` cerradas) | `DiesmEsp`, `saire22`, `JimSegovia` | **Completado** `08–09/12/2026` (fuente: GitHub) |
+| `F-040` / CSAT `O-009` (BE, BD, Doc, FE y APIM QA rev. 10) | **Implementado y en `main`** (`BE #195/#196/#199`, `FE #95` cerradas; `FE #263` en `main` `674ab45`) | `DiesmEsp`, `LeonidasGarcia`, `GiulianoMaPe`, `saire22` | **Fecha objetivo:** `09/12/2026` (sujeta a `api-key` APIM QA + respuesta/ajuste de G5 Postventa para `BE #197` / `FE #96` / `BE #214`) |
+| `BE #192` (`F-039` G6 versión `8af13e43` + negativos) | **Ventana confirmada con G6** (solo lectura; timeout cubierto por mock/cliente HTTP según límite de G6) | `DiesmEsp` + equipo G6 + `saire22` | **Confirmada:** `09/12/2026 10:00–13:00` Lima (`15:00–18:00` UTC, fuente: respuesta equipo G6) |
+| QA seguridad (`BE #178/#183/#188/#193/#198`) | **DAST staging ejecutado en verde** (`48239023287` contra `g1-marketplace-backend-staging.onrender.com`; `#193` espera cierre `#192`) | `saire22`, `DiesmEsp` | **Fecha objetivo de cierre:** `09–10/12/2026` (pendiente revisión de `saire22`) |
 
 ### 3. Decisión sobre alcance final de pruebas de carga (`BE #306` / `BE #391`)
 - **[BE #306](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/306)** y **[BE #391](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/issues/391)** ([evidencia en `291-292-137-cobertura.md`](../../H5/291-292-137-cobertura.md) vía `BE #396` y [checklist-release.md](../../H5/checklist-release.md)) acreditan la corrida **local en Docker con terceros simulados** mediante k6 (`5` escenarios: carga de catálogo, carrito idempotente, estrés hasta quiebre, spike y soak).
