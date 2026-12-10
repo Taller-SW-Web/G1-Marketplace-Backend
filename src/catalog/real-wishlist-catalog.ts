@@ -6,6 +6,7 @@ import { ApiError } from '../http/api-error';
 import { CommerceQuote, ProductProjection, WishlistCatalog } from './wishlist-catalog';
 import { assertPublicCatalogRead } from './public-read-only';
 import { createG6Auth } from './g6-auth';
+import { httpMetricsRegistry } from '../observability/http-metrics.registry';
 import type { CatalogEnvironment } from './types';
 
 // Immutable official G6 contract accepted for Wishlist/Cart commerce on 2026-11-05.
@@ -81,11 +82,19 @@ export class RealWishlistCatalog extends WishlistCatalog {
         if (!authorization) throw unavailable();
         headers.Authorization = authorization;
       }
-      const response = await fetch(new URL(`/api/v1${path}`, base), {
-        method, redirect: 'error', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(timeout),
-        headers,
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
+      const startedAt = Date.now();
+      let response: Response;
+      try {
+        response = await fetch(new URL(`/api/v1${path}`, base), {
+          method, redirect: 'error', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(timeout),
+          headers,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+      } catch (err) {
+        httpMetricsRegistry.recordExternalCall('G6', null, Date.now() - startedAt);
+        throw err;
+      }
+      httpMetricsRegistry.recordExternalCall('G6', response.status, Date.now() - startedAt);
       if (response.status === 404 && body === undefined && path.startsWith('/productos/')) return null;
       if (!response.ok) throw unavailable();
       return await response.json();

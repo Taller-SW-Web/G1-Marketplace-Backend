@@ -37,15 +37,37 @@ describe('Wishlist PostgreSQL 16 integration (MOCK identity/catalog)', () => {
   beforeEach(clean);
   afterAll(async () => { if (prisma) await clean(); await app?.close(); });
 
-  it('uses PostgreSQL 16 and reports real readiness', async () => {
+  it('uses PostgreSQL 16 and reports real health and readiness', async () => {
     const version = await prisma.$queryRawUnsafe<Array<{ server_version: string }>>('SHOW server_version');
     expect(version[0].server_version).toMatch(/^16\./);
-    for (const path of ['/', '/health', '/ready']) {
-      await request(app.getHttpServer()).get(path).expect(200).expect(({ body }) => {
+    for (const healthPath of ['/', '/health']) {
+      await request(app.getHttpServer()).get(healthPath).expect(200).expect(({ body }) => {
         expect(body).toEqual({ status: 'UP', service: 'g1-marketplace-backend',
           environment: 'test', database: { connected: true }, timestamp: expect.any(String) });
         expect(new Date(body.timestamp).toISOString()).toBe(body.timestamp);
       });
+    }
+
+    const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async () =>
+      new Response('{"keys":[]}', { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+    try {
+      await request(app.getHttpServer()).get('/ready').expect(200).expect(({ body }) => {
+        expect(body).toMatchObject({
+          status: 'UP',
+          service: 'g1-marketplace-backend',
+          environment: 'test',
+          database: { connected: true },
+          dependencies: {
+            g5: expect.any(Object),
+            g6: expect.any(Object),
+            g7: expect.any(Object),
+          },
+        });
+        expect(new Date(body.timestamp).toISOString()).toBe(body.timestamp);
+      });
+    } finally {
+      fetchSpy.mockRestore();
     }
   });
 

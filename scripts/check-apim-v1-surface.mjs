@@ -141,8 +141,12 @@ const healthController = readFileSync(new URL('../src/health/health.controller.t
 const docsController = readFileSync(new URL('../src/docs/docs.controller.ts', import.meta.url), 'utf8');
 const metricsController = readFileSync(new URL('../src/observability/metrics.controller.ts', import.meta.url), 'utf8');
 const ordersController = readFileSync(new URL('../src/orders/orders.controller.ts', import.meta.url), 'utf8');
-assert.ok(healthController.includes("@Get(['', 'health', 'ready'])") && healthController.includes("@Get('live')"),
-  'Las rutas de health deben coincidir con HealthController');
+assert.ok(
+  healthController.includes("@Get(['', 'health'])") &&
+  healthController.includes("@Get('ready')") &&
+  healthController.includes("@Get('live')"),
+  'Las rutas de health deben coincidir con HealthController',
+);
 assert.ok(docsController.includes("@Controller('docs')") && docsController.includes("@Get('specs/:file')"),
   'Las rutas docs deben coincidir con DocsController');
 assert.ok(metricsController.includes("@Get('metrics')"), 'GET /metrics debe existir en MetricsController');

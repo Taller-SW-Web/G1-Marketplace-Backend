@@ -12,6 +12,16 @@ export interface WindowMetricsSnapshot {
   error5xxRate: number;
 }
 
+export type ExternalModuleName = 'G5' | 'G6' | 'G7';
+
+export interface ExternalModuleMetricSnapshot {
+  totalCalls: number;
+  errors: number;
+  avgDurationMs: number;
+  maxDurationMs: number;
+  lastStatusCode: number | null;
+}
+
 export interface HttpMetricsSnapshot {
   service: string;
   collectedAt: string;
@@ -37,6 +47,15 @@ export interface HttpMetricsSnapshot {
     };
     routes: Record<string, RouteMetricSnapshot>;
   };
+  externalModules: Record<ExternalModuleName, ExternalModuleMetricSnapshot>;
+}
+
+interface ExternalModuleAccumulator {
+  totalCalls: number;
+  errors: number;
+  totalDurationMs: number;
+  maxDurationMs: number;
+  lastStatusCode: number | null;
 }
 
 interface RouteAccumulator {
@@ -77,6 +96,11 @@ export class HttpMetricsRegistry {
   private errors5xx = 0;
   private statusClasses = { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0, other: 0 };
   private readonly routes = new Map<string, RouteAccumulator>();
+  private readonly externalModules: Record<ExternalModuleName, ExternalModuleAccumulator> = {
+    G5: { totalCalls: 0, errors: 0, totalDurationMs: 0, maxDurationMs: 0, lastStatusCode: null },
+    G6: { totalCalls: 0, errors: 0, totalDurationMs: 0, maxDurationMs: 0, lastStatusCode: null },
+    G7: { totalCalls: 0, errors: 0, totalDurationMs: 0, maxDurationMs: 0, lastStatusCode: null },
+  };
   private readonly latencySamples: number[] = [];
   private readonly windowEvents: WindowEvent[] = [];
   private sampleWriteIndex = 0;
@@ -135,11 +159,31 @@ export class HttpMetricsRegistry {
     }
   }
 
+  recordExternalCall(module: ExternalModuleName, statusCode: number | null, durationMs: number): void {
+    const safeDuration = Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : 0;
+    const isError = statusCode === null || statusCode >= 500;
+    const acc = this.externalModules[module];
+    acc.totalCalls += 1;
+    if (isError) acc.errors += 1;
+    acc.totalDurationMs += safeDuration;
+    if (safeDuration > acc.maxDurationMs) acc.maxDurationMs = safeDuration;
+    acc.lastStatusCode = statusCode;
+  }
+
   reset(): void {
     this.totalRequests = 0;
     this.errors5xx = 0;
     this.statusClasses = { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0, other: 0 };
     this.routes.clear();
+    for (const module of ['G5', 'G6', 'G7'] as const) {
+      this.externalModules[module] = {
+        totalCalls: 0,
+        errors: 0,
+        totalDurationMs: 0,
+        maxDurationMs: 0,
+        lastStatusCode: null,
+      };
+    }
     this.latencySamples.length = 0;
     this.windowEvents.length = 0;
     this.sampleWriteIndex = 0;
@@ -188,6 +232,35 @@ export class HttpMetricsRegistry {
         },
         routes: routesObj,
       },
+      externalModules: {
+        G5: {
+          totalCalls: this.externalModules.G5.totalCalls,
+          errors: this.externalModules.G5.errors,
+          avgDurationMs: Number(
+            (this.externalModules.G5.totalDurationMs / Math.max(1, this.externalModules.G5.totalCalls)).toFixed(2),
+          ),
+          maxDurationMs: Number(this.externalModules.G5.maxDurationMs.toFixed(2)),
+          lastStatusCode: this.externalModules.G5.lastStatusCode,
+        },
+        G6: {
+          totalCalls: this.externalModules.G6.totalCalls,
+          errors: this.externalModules.G6.errors,
+          avgDurationMs: Number(
+            (this.externalModules.G6.totalDurationMs / Math.max(1, this.externalModules.G6.totalCalls)).toFixed(2),
+          ),
+          maxDurationMs: Number(this.externalModules.G6.maxDurationMs.toFixed(2)),
+          lastStatusCode: this.externalModules.G6.lastStatusCode,
+        },
+        G7: {
+          totalCalls: this.externalModules.G7.totalCalls,
+          errors: this.externalModules.G7.errors,
+          avgDurationMs: Number(
+            (this.externalModules.G7.totalDurationMs / Math.max(1, this.externalModules.G7.totalCalls)).toFixed(2),
+          ),
+          maxDurationMs: Number(this.externalModules.G7.maxDurationMs.toFixed(2)),
+          lastStatusCode: this.externalModules.G7.lastStatusCode,
+        },
+      },
     };
   }
 
@@ -225,6 +298,24 @@ export class HttpMetricsRegistry {
       lines.push(
         `g1_http_route_requests_total{method="${escapePromLabel(method)}",route="${escapePromLabel(route)}"} ${acc.count}`,
       );
+    }
+
+    lines.push('# HELP g1_external_calls_total Total outbound calls to external modules');
+    lines.push('# TYPE g1_external_calls_total counter');
+    for (const [mod, acc] of Object.entries(snap.externalModules)) {
+      lines.push(`g1_external_calls_total{module="${mod}"} ${acc.totalCalls}`);
+    }
+
+    lines.push('# HELP g1_external_call_errors_total Total failed outbound calls (5xx or transport) to external modules');
+    lines.push('# TYPE g1_external_call_errors_total counter');
+    for (const [mod, acc] of Object.entries(snap.externalModules)) {
+      lines.push(`g1_external_call_errors_total{module="${mod}"} ${acc.errors}`);
+    }
+
+    lines.push('# HELP g1_external_call_duration_avg_ms Average outbound call latency in milliseconds per external module');
+    lines.push('# TYPE g1_external_call_duration_avg_ms gauge');
+    for (const [mod, acc] of Object.entries(snap.externalModules)) {
+      lines.push(`g1_external_call_duration_avg_ms{module="${mod}"} ${acc.avgDurationMs}`);
     }
 
     return `${lines.join('\n')}\n`;

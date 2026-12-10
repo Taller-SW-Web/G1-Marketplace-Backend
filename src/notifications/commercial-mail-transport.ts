@@ -55,8 +55,9 @@ function createBrevoTransport(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): 
     async send({ to, subject, html, text, correlationTag }) {
       if (!isEmail(to)) throw new Error('BREVO_RECIPIENT_INVALID');
       const correlationId = correlationTag && /^[a-z0-9_-]{1,128}$/iu.test(correlationTag) ? correlationTag : 'unavailable';
+      const flow = correlationId.startsWith('c002-') ? 'C-002' : 'C-001';
       const startedAt = Date.now();
-      qaDiagnostic('mail_attempt_started', { provider: 'BREVO', flow: 'C-001', correlationId });
+      qaDiagnostic('mail_attempt_started', { provider: 'BREVO', flow, correlationId });
       let receipt: { body: unknown; httpStatus: number };
       try {
         receipt = await postMail(fetchImpl, BREVO_ENDPOINT, timeoutMs, 'BREVO', {
@@ -71,7 +72,7 @@ function createBrevoTransport(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): 
         const code = error instanceof Error ? error.message : '';
         const statusMatch = /^BREVO_HTTP_(\d{3})$/u.exec(code);
         const httpStatus = statusMatch ? Number(statusMatch[1]) : undefined;
-        qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow: 'C-001', correlationId,
+        qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow, correlationId,
           outcome: httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500 ? 'rejected' : 'uncertain',
           ...(httpStatus ? { httpStatus } : {}), durationMs: Date.now() - startedAt });
         throw error;
@@ -80,11 +81,11 @@ function createBrevoTransport(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): 
       try {
         messageId = readMessageId(receipt.body, 'messageId', BREVO_MESSAGE_ID, 'BREVO');
       } catch (error) {
-        qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow: 'C-001', correlationId,
+        qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow, correlationId,
           outcome: 'uncertain', httpStatus: receipt.httpStatus, reason: 'receipt_invalid', durationMs: Date.now() - startedAt });
         throw error;
       }
-      qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow: 'C-001', correlationId,
+      qaDiagnostic('mail_attempt_finished', { provider: 'BREVO', flow, correlationId,
         outcome: 'accepted', httpStatus: receipt.httpStatus, durationMs: Date.now() - startedAt });
       return {
         messageId,

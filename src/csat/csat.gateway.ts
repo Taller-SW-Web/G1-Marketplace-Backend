@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { ApiError } from '../http/api-error';
+import { httpMetricsRegistry } from '../observability/http-metrics.registry';
 import { qaDiagnostic } from '../observability/qa-diagnostic-log';
 
 export interface SalesCsatRequest {
@@ -21,13 +22,16 @@ export class SalesCsatGateway extends CsatGateway {
     const operation = body ? 'csat_submit' : 'csat_order_read';
     const startedAt = Date.now();
     let url: URL;
-    const timeout = Number(this.config.get('HTTP_TIMEOUT_MS', 3000));
+    const timeout = body
+      ? Number(this.config.get('CSAT_SUBMIT_TIMEOUT_MS', 15000))
+      : Number(this.config.get('HTTP_TIMEOUT_MS', 3000));
+    const maxTimeout = body ? 30000 : 5000;
     try {
       const base = new URL(this.config.get<string>(key, ''));
       if (base.username || base.password || base.search || base.hash || base.pathname !== '/'
         || (base.protocol !== 'https:' && !(this.config.get('NODE_ENV') !== 'production'
           && base.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(base.hostname)))
-        || !Number.isInteger(timeout) || timeout < 100 || timeout > 5000) throw new Error('Configuration');
+        || !Number.isInteger(timeout) || timeout < 100 || timeout > maxTimeout) throw new Error('Configuration');
       url = new URL(path, base);
     } catch { throw new ApiError(503, 'SALES_UNAVAILABLE', 'Evaluación no disponible temporalmente'); }
     try {
@@ -37,13 +41,17 @@ export class SalesCsatGateway extends CsatGateway {
           Accept: 'application/json', 'X-Correlation-Id': correlationId, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
+      const durationMs = Date.now() - startedAt;
+      httpMetricsRegistry.recordExternalCall('G5', response.status, durationMs);
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation, correlationId,
         outcome: response.status >= 500 ? 'http_failure' : 'response_received', httpStatus: response.status,
-        durationMs: Date.now() - startedAt });
+        durationMs });
       return response;
     } catch {
+      const durationMs = Date.now() - startedAt;
+      httpMetricsRegistry.recordExternalCall('G5', null, durationMs);
       qaDiagnostic('provider_call_finished', { provider: 'G5', operation, correlationId,
-        outcome: 'uncertain', durationMs: Date.now() - startedAt });
+        outcome: 'uncertain', durationMs });
       if (body) throw new ApiError(502, 'RESULT_UNCERTAIN', 'Resultado de evaluación por confirmar');
       throw new ApiError(503, 'SALES_UNAVAILABLE', 'Evaluación no disponible temporalmente');
     }
