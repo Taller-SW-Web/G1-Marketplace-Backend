@@ -1,5 +1,7 @@
 # H5 — receptor del webhook de envíos de Ventas
 
+**Corte de revisión:** 2026-12-01 · **Base Backend develop:** `cf211f2eaaa2767c022b03c70d4028d8e2b68351` · **Rama:** `codex/f035-be319-event-flow-e36` · **Issue #319:** abierta y asignada a @saire22.
+
 ## Contrato y autenticación
 
 - Ruta: `POST /api/v1/webhooks/ventas/envios`.
@@ -9,12 +11,12 @@
 - Se aceptan y persisten estados `publicStatus` no conocidos, con 200. Se reserva 400 para un sobre mal formado; no se consulta el pedido ni se rechaza por no existir en el backend.
 - El token se compara en tiempo constante. No se registran tokens ni payloads en las respuestas de error.
 
-## Identificador upstream informado por Despacho — mapeo pendiente (#318)
+## Identificador upstream informado por Despacho — mapeo aún no verificado en el repositorio
 
 - El 25/nov/2026, Despacho confirmó que al iniciar un traslado envía a Ventas `DESPACHO_EN_CAMINO` con `idEvento`, y reportó que G2 ya transmite el ID original a Ventas. La referencia del flujo G2→Ventas debe quedar en G2 Specs PR #42.
 - Esta respuesta sólo confirma el tramo Despacho→Ventas. No acredita qué identificador incluye Ventas en el webhook `pedidos.envio.estado_actualizado` hacia Marketplace ni que `idEvento` sea el `eventId` del contrato H-05.
 - El receptor G1 de esta PR valida y deduplica por el `eventId` exigido por H-05. No se aliasa `idEvento` a `eventId` ni se transforma el evento G2 directamente; un sobre que no cumpla el contrato de Ventas se rechaza.
-- Pendiente entre Ventas y Marketplace (#318): confirmar por escrito si Ventas propaga el ID original como `eventId` o en un campo de correlación separado. No cambiar el parser ni el esquema de persistencia hasta cerrar ese acuerdo.
+- Backend #318 figura cerrado en GitHub; su descripción establece el acuerdo y el intercambio seguro como evidencia, pero el issue y sus comentarios accesibles no detallan si Ventas propaga `idEvento` como `eventId` o en un campo de correlación separado. En el repositorio esta correspondencia sigue sin evidencia verificable. No aliasar IDs ni cambiar el parser/esquema hasta tener una confirmación contractual no secreta.
 
 ## ACK, persistencia y deduplicación
 
@@ -50,7 +52,11 @@ Remove-Item Env:TEST_DATABASE_URL
 docker compose -f docker-compose.h5-webhook-test.yml down
 ```
 
-El script rechaza cualquier host que no sea loopback y cualquier base cuyo nombre no sea exactamente `marketplace_h5_webhook_test`; no usarlo con una base compartida. La integración comprueba migración aplicada, duplicado 200/una fila, pedido desconocido persistido con 200 y 503/no fila ante fallo de escritura. El job de CI [45553497971](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/45553497971) pasó esos tres casos sobre PostgreSQL 16 efímero. La ejecución local queda pendiente: Docker Desktop no estaba activo en este entorno.
+El script rechaza cualquier host que no sea loopback y cualquier base cuyo nombre no sea exactamente `marketplace_h5_webhook_test`; no usarlo con una base compartida. La integración comprueba migración aplicada, duplicado 200/una fila, pedido desconocido persistido con 200 y 503/no fila ante fallo de escritura. El job de CI [45553497971](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/45553497971) pasó esos tres casos sobre PostgreSQL 16 efímero.
+
+Se agregó a `test/ventas-shipment-webhook.postgres.e2e-spec.ts` un caso vertical único para #319: acepta un evento sintético `DESPACHADO`, comprueba que el mismo `eventId` quedó en el inbox, consulta `OrdersService.getMyOrderTracking` y verifica estado/hito; luego toma la fila C-002 enlazada a ese `eventId`, procesa el worker con un transporte Brevo stub y comprueba un único envío simulado y el registro `sent_at`. No reutiliza los casos de retry/correlation de #320; el proveedor G5 y el transporte de correo son sintéticos/stub, no hay llamada a G-MAIL/Brevo real ni envío de correo, y no se usa PED-2026-00092.
+
+Ejecución focal local del 01/12 sobre `develop` `cf211f2eaaa2767c022b03c70d4028d8e2b68351`: se regeneró Prisma con `npm run prisma:generate` y se levantó `docker-compose.h5-webhook-test.yml` con `--pull never`; PostgreSQL 16 se enlazó a loopback y usó `tmpfs`, sin volumen persistente. Se aplicaron las 13 migraciones y `npm run test:ventas:webhook:postgres` terminó con **2 suites y 22/22 pruebas aprobadas**. La primera ejecución tras el rebase detectó un cliente Prisma obsoleto en `node_modules`; después de regenerarlo se repitió la suite completa y pasó. `docker compose down` eliminó el contenedor y la red. La base y datos fueron sintéticos; el proveedor G5 y el transporte Brevo usaron dobles/stubs: no hubo llamadas a G-MAIL/Brevo real, envío real ni despliegue. Es un resultado local LAB; no acredita integración REAL ni cierra #319.
 
 Refs: #319
 
@@ -74,3 +80,11 @@ El consumidor QA lee `shipment_mail_notice` en intervalos de cinco segundos. Rec
 4. Volver a `C002_QA_ENABLED=false` y `BREVO_ENABLED=false` al terminar. Registrar fecha, SHA de staging, ID del evento, resultado de Brevo y recepción, sin incluir la dirección QA ni credenciales.
 
 El consumidor reserva de forma atómica el ID en `attempted_at` antes de enviar. Solo guarda `sent_at` y el recibo cuando el adaptador devuelve una aceptación. Si hay timeout, caída del proceso o error al guardar el recibo, una fila con `attempted_at` y sin `sent_at` indica un intento pendiente de reconciliar. Revisar el registro de Brevo antes de considerar otro intento. La prueba de PostgreSQL usa una respuesta de proveedor simulada para comprobar concurrencia, reentrega, corte, alcance del pedido y persistencia. La recepción real queda para el ensayo coordinado.
+
+## Activación de C-002 para compradores
+
+En Render, conserva la configuración de Brevo, `G1_WEB_ORIGIN` y la clave `C001_EMAIL_ENCRYPTION_KEY` que protege los contactos de checkout. Después de desplegar, guarda `C002_QA_ENABLED=false`, `C002_EMAIL_ENABLED=true` y `C002_EMAIL_EVENT_AFTER` con el instante UTC desde el que se autorizan envíos. Para pausar el envío, configura `C002_EMAIL_ENABLED=false`. Conserva el corte si quieres retomar los avisos pendientes de esa ventana.
+
+El corte se aplica tanto a la fecha de despacho como a la recepción del evento. Se usa el primer despacho registrado de cada pedido y el contacto cifrado de su confirmación de checkout, aunque el correo C-001 siga pendiente de aceptación. Los pedidos sin contacto verificable quedan fuera. La deduplicación usa `SHIPMENT_UPDATE` y la clave `c002:<id-del-pedido>`.
+
+Ante un intento sin confirmación, consulta Brevo con la etiqueta `c002-<eventId>`. Si Brevo pudo haber aceptado el correo, el proceso conserva la reserva y evita repetir el envío automáticamente.

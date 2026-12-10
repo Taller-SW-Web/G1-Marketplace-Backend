@@ -18,6 +18,7 @@ for (const [name, verify, fixture] of [
 
 const manual = {
   mock: false, manualMail: true, base: 'http://127.0.0.1',
+  apimSubscriptionKey: 'synthetic-apim-key',
   credentials: {
     REGISTER_EMAIL: 'registro@example.invalid', TEST_EMAIL: 'cliente@example.invalid',
     MFA_EMAIL: 'mfa@example.invalid', NEW_PASSWORD: 'fixture-new',

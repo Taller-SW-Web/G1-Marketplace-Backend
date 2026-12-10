@@ -37,7 +37,7 @@ describe('HealthController (e2e)', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
-  it.each(['/', '/health', '/ready'])('serves readiness at %s', async (path) => {
+  it.each(['/', '/health'])('serves health without external dependencies at %s', async (path) => {
     healthService.checkReadiness.mockResolvedValue({
       httpStatus: 200,
       body: { status: 'UP' },
@@ -47,6 +47,20 @@ describe('HealthController (e2e)', () => {
       .get(path)
       .expect(200)
       .expect(({ body }) => expect(body.status).toBe('UP'));
+    expect(healthService.checkReadiness).toHaveBeenCalledWith();
+  });
+
+  it('serves readiness with external dependencies at /ready', async () => {
+    healthService.checkReadiness.mockResolvedValue({
+      httpStatus: 200,
+      body: { status: 'UP', dependencies: { g5: { status: 'UP' } } },
+    });
+
+    await request(app.getHttpServer())
+      .get('/ready')
+      .expect(200)
+      .expect(({ body }) => expect(body.dependencies.g5.status).toBe('UP'));
+    expect(healthService.checkReadiness).toHaveBeenCalledWith({ includeDependencies: true });
   });
 
   it('serves liveness without checking the database', async () => {

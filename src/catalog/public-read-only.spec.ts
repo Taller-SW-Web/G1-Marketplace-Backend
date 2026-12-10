@@ -7,6 +7,7 @@ const id = 'a0000000-0000-4000-8000-000000000001';
 const config = {
   NODE_ENV: 'production', CATALOG_SOURCE: 'real', CATALOG_INTEGRATION_APPROVED: 'true',
   PRODUCTOS_BASE_URL: 'https://provider.example', PRODUCTOS_AUTH_MODE: 'public-read-only',
+  G7_APIM_SUBSCRIPTION_KEY: 'synthetic-apim-key',
   PRODUCTOS_CONTRACT_SHA: CONTRACT_SHA, PRODUCTOS_CONTRACT_VERSION: CONTRACT_VERSION,
 };
 const emptyPage = () => Response.json({ items: [], total: 0, pagina: 1, tamanio: 24 });
@@ -107,6 +108,7 @@ describe('production public catalog configuration', () => {
       if (url.origin === 'https://g7.example') {
         expect(options.method).toBe('POST');
         expect(new Headers(options.headers).has('Authorization')).toBe(false);
+        expect(new Headers(options.headers).get('Ocp-Apim-Subscription-Key')).toBe('synthetic-apim-key');
         expect(new URLSearchParams(String(options.body)).has('scope')).toBe(false);
         tokens.push(url.href);
         return Response.json({ accessToken: catalogTestJwt(), tokenType: 'Bearer',

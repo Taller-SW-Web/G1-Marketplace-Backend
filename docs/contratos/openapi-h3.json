@@ -17,13 +17,161 @@
   ],
   "paths": {
     "/api/v1/orders/{orderId}/csat": {
+      "get": {
+        "operationId": "getPostDeliveryCsatInvitation",
+        "tags": [
+          "CSAT"
+        ],
+        "summary": "Consultar si Mis pedidos puede mostrar Evaluar",
+        "description": "Consulta individual con JWT del titular. Verifica titularidad y ENTREGADO con G5 y crea ELIGIBLE si aún no existe. Devuelve true para ELIGIBLE o SHOWN y false para SUBMITTED o DISMISSED. No registra la presentación. Cache-Control: private, no-store.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "pattern": "^PED-[0-9]{4}-[0-9]{5,}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Elegibilidad del pedido",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "eligible"
+                  ],
+                  "properties": {
+                    "eligible": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "eligible": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "example": {
+                  "code": "INVALID_REQUEST",
+                  "message": "Solicitud inválida"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticación requerida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "message": "Autenticación requerida"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Pedido ajeno",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "example": {
+                  "code": "ORDER_FORBIDDEN",
+                  "message": "Pedido ajeno"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pedido no disponible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "example": {
+                  "code": "ORDER_NOT_AVAILABLE",
+                  "message": "Pedido no disponible"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Pedido no entregado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "example": {
+                  "code": "ORDER_NOT_DELIVERED",
+                  "message": "Pedido no entregado"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Proveedor no disponible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "CSAT_UNAVAILABLE": {
+                    "value": {
+                      "code": "CSAT_UNAVAILABLE",
+                      "message": "Servicio no disponible"
+                    }
+                  },
+                  "SALES_UNAVAILABLE": {
+                    "value": {
+                      "code": "SALES_UNAVAILABLE",
+                      "message": "Servicio no disponible"
+                    }
+                  },
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "code": "AUTH_UNAVAILABLE",
+                      "message": "Servicio no disponible"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "operationId": "submitPostDeliveryCsat",
         "tags": [
           "CSAT"
         ],
         "summary": "F-040: evaluación de pedido entregado del titular",
-        "description": "Desactivado por defecto. Requiere CSAT_ENABLED, CSAT_INTEGRATION_APPROVED y CSAT_PROMPT_APPROVED. Prompt propio SHOWN previamente autorizado; no crea ni muestra prompts. Conserva estado ante respuesta incierta, sin reintento automático. Cache-Control: no-store, private.",
+        "description": "Desactivado por defecto. Requiere CSAT_ENABLED, CSAT_INTEGRATION_APPROVED y CSAT_PROMPT_APPROVED. Requiere prompt propio SHOWN y vuelve a validar titularidad y entrega. Conserva shownAt y el estado ante respuesta incierta, sin reintento automático. Cache-Control: no-store, private.",
         "security": [
           {
             "bearerAuth": []
@@ -128,6 +276,20 @@
               }
             }
           },
+          "502": {
+            "description": "Resultado de evaluación por confirmar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "example": {
+                  "code": "RESULT_UNCERTAIN",
+                  "message": "Resultado de evaluación por confirmar"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Proveedor no disponible",
             "content": {
@@ -145,6 +307,104 @@
                   "SALES_UNAVAILABLE": {
                     "value": {
                       "code": "SALES_UNAVAILABLE",
+                      "message": "Servicio no disponible"
+                    }
+                  },
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "code": "AUTH_UNAVAILABLE",
+                      "message": "Servicio no disponible"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orders/{orderId}/csat/shown": {
+      "post": {
+        "operationId": "markPostDeliveryCsatInvitationShown",
+        "tags": [
+          "CSAT"
+        ],
+        "summary": "Registrar que se mostró la invitación",
+        "description": "Enviar sin cuerpo ni query una vez visible Evaluar en lista o detalle. Pasa el prompt propio de ELIGIBLE a SHOWN y registra shownAt con la hora del servidor. Una confirmación repetida devuelve 204 sin cambiar shownAt.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "pattern": "^PED-[0-9]{4}-[0-9]{5,}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Presentación registrada, sin cuerpo"
+          },
+          "400": {
+            "description": "Solicitud inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "example": {
+                  "code": "INVALID_REQUEST",
+                  "message": "Solicitud inválida"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticación requerida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "message": "Autenticación requerida"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Evaluación no habilitada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "example": {
+                  "code": "PROMPT_NOT_ELIGIBLE",
+                  "message": "Evaluación no habilitada"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Proveedor no disponible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "CSAT_UNAVAILABLE": {
+                    "value": {
+                      "code": "CSAT_UNAVAILABLE",
                       "message": "Servicio no disponible"
                     }
                   },
@@ -627,7 +887,7 @@
           "Cart"
         ],
         "summary": "F-020: fusionar el carrito anónimo al iniciar sesión",
-        "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.",
+        "description": "Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.",
         "security": [
           {
             "bearerAuth": []
@@ -681,6 +941,14 @@
                         "requestedQuantity": 105,
                         "confirmedQuantity": 99,
                         "reason": "STOCK_LIMIT"
+                      }
+                    ],
+                    "priceChanges": [
+                      {
+                        "sku": "AERO-42-BLK",
+                        "previousUnitPrice": 199.9,
+                        "confirmedUnitPrice": 229,
+                        "currency": "PEN"
                       }
                     ]
                   }
@@ -1568,7 +1836,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 100,
-            "description": "Sólo compatibilidad de fixtures en BFF_MODE=mock; producción requiere sku. Si se envían ambos campos, sku tiene precedencia. Los productos con variantes requieren el SKU elegido."
+            "description": "Identificador del producto en catálogo. En productos simples sin sku el servidor resuelve el sku_base en G6 (o fixture en BFF_MODE=mock). Los productos con variantes requieren el SKU elegido."
           },
           "quantity": {
             "type": "integer",
@@ -1626,7 +1894,8 @@
           "cartId",
           "version",
           "merged",
-          "adjustments"
+          "adjustments",
+          "priceChanges"
         ],
         "properties": {
           "cartId": {
@@ -1644,6 +1913,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CartMergeAdjustment"
+            }
+          },
+          "priceChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CartMergePriceChange"
             }
           }
         }
@@ -1668,15 +1943,44 @@
           },
           "confirmedQuantity": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 99
           },
           "reason": {
             "type": "string",
             "enum": [
-              "STOCK_LIMIT",
-              "COMMERCE_POLICY"
+              "OUT_OF_STOCK",
+              "STOCK_LIMIT"
             ]
+          }
+        }
+      },
+      "CartMergePriceChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sku",
+          "previousUnitPrice",
+          "confirmedUnitPrice",
+          "currency"
+        ],
+        "properties": {
+          "sku": {
+            "type": "string",
+            "minLength": 1
+          },
+          "previousUnitPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "confirmedUnitPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "example": "PEN"
           }
         }
       },
@@ -1789,6 +2093,12 @@
           "sku": {
             "type": "string",
             "example": "AERO-42-BLK"
+          },
+          "productId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Identificador de producto de catálogo validado en servidor cuando está asociado a la línea."
           },
           "product": {
             "type": "object",

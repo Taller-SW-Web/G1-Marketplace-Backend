@@ -5,6 +5,7 @@ import { AuthGuard } from '../security/auth.guard';
 export interface AuthenticatedRequest {
   headers: { authorization?: string };
   identity: { customerId: string };
+  requestId?: string;
 }
 
 export abstract class IdentityPort {

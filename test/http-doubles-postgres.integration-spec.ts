@@ -91,6 +91,7 @@ describe('Deterministic HTTP doubles (timeout, 5xx, duplicate) against PostgreSQ
           load: [() => ({
             NODE_ENV: 'test',
             HTTP_TIMEOUT_MS: 200,
+            CSAT_SUBMIT_TIMEOUT_MS: 200,
             CSAT_ENABLED: 'true',
             CSAT_INTEGRATION_APPROVED: 'true',
             CSAT_PROMPT_APPROVED: 'true',
@@ -130,10 +131,31 @@ describe('Deterministic HTTP doubles (timeout, 5xx, duplicate) against PostgreSQ
     await new Promise<void>((resolve) => server?.close(() => resolve()));
   });
 
+  it('records the first display once for the owner and keeps shownAt on submission', async () => {
+    await prisma.postDeliveryPrompt.delete({ where });
+    await expect(csat.invitation(customerId, orderId, 'synthetic-token')).resolves.toEqual({ eligible: true });
+    await expect(csat.invitation(customerId, orderId, 'synthetic-token')).resolves.toEqual({ eligible: true });
+    expect(await prisma.postDeliveryPrompt.findUniqueOrThrow({ where })).toMatchObject({
+      state: 'ELIGIBLE', shownAt: null,
+    });
+    await expect(csat.markShown(SANDBOX_CUSTOMERS.B, orderId))
+      .rejects.toMatchObject({ status: 409, response: { code: 'PROMPT_NOT_ELIGIBLE' } });
+    await Promise.all([csat.markShown(customerId, orderId), csat.markShown(customerId, orderId)]);
+    const shown = await prisma.postDeliveryPrompt.findUniqueOrThrow({ where });
+    expect(shown).toMatchObject({ state: 'SHOWN', shownAt: expect.any(Date) });
+    expect(submitHits).toBe(0);
+
+    await csat.submit(customerId, orderId, 'synthetic-token', { sentiment: 'GOOD' });
+    expect(await prisma.postDeliveryPrompt.findUniqueOrThrow({ where })).toMatchObject({
+      state: 'SUBMITTED', shownAt: shown.shownAt, submittedAt: expect.any(Date),
+    });
+    expect(submitHits).toBe(1);
+  });
+
   it('aborts on deterministic HTTP timeout and keeps PostgreSQL prompt SHOWN', async () => {
     mode = 'timeout-submit';
     await expect(csat.submit(customerId, orderId, 'synthetic-token', { sentiment: 'GOOD' }))
-      .rejects.toMatchObject({ status: 503, response: { code: 'SALES_UNAVAILABLE' } });
+      .rejects.toMatchObject({ status: 502, response: { code: 'RESULT_UNCERTAIN' } });
 
     expect(submitHits).toBe(1);
     expect(await prisma.postDeliveryPrompt.findUnique({ where })).toMatchObject({
@@ -150,7 +172,7 @@ describe('Deterministic HTTP doubles (timeout, 5xx, duplicate) against PostgreSQ
 
     mode = '502-submit';
     await expect(csat.submit(customerId, orderId, 'synthetic-token', { sentiment: 'BAD' }))
-      .rejects.toMatchObject({ status: 503, response: { code: 'SALES_UNAVAILABLE' } });
+      .rejects.toMatchObject({ status: 502, response: { code: 'RESULT_UNCERTAIN' } });
     expect(submitHits).toBe(1);
 
     expect(await prisma.postDeliveryPrompt.findUnique({ where })).toMatchObject({

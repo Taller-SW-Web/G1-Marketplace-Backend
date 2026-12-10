@@ -38,6 +38,11 @@ const saved = (description: string) => ({
   },
 });
 
+const csatOrderId = {
+  name: 'orderId', in: 'path', required: true,
+  schema: { type: 'string', maxLength: 100, pattern: '^PED-[0-9]{4}-[0-9]{5,}$' },
+};
+
 const document = {
   openapi: '3.0.3',
   info: {
@@ -52,11 +57,34 @@ const document = {
   ],
   paths: {
     '/api/v1/orders/{orderId}/csat': {
+      get: {
+        operationId: 'getPostDeliveryCsatInvitation', tags: ['CSAT'], summary: 'Consultar si Mis pedidos puede mostrar Evaluar',
+        description: 'Consulta individual con JWT del titular. Verifica titularidad y ENTREGADO con G5 y crea ELIGIBLE si aún no existe. Devuelve true para ELIGIBLE o SHOWN y false para SUBMITTED o DISMISSED. No registra la presentación. Cache-Control: private, no-store.',
+        security: [{ bearerAuth: [] }],
+        parameters: [csatOrderId],
+        responses: {
+          '200': {
+            description: 'Elegibilidad del pedido',
+            content: {
+              'application/json': {
+                schema: { type: 'object', required: ['eligible'], properties: { eligible: { type: 'boolean' } } },
+                example: { eligible: true },
+              },
+            },
+          },
+          '400': error('Solicitud inválida', 'INVALID_REQUEST'),
+          '401': error('Autenticación requerida', 'UNAUTHORIZED'),
+          '403': error('Pedido ajeno', 'ORDER_FORBIDDEN'),
+          '404': error('Pedido no disponible', 'ORDER_NOT_AVAILABLE'),
+          '422': error('Pedido no entregado', 'ORDER_NOT_DELIVERED'),
+          '503': unavailable('CSAT_UNAVAILABLE', 'SALES_UNAVAILABLE', 'AUTH_UNAVAILABLE'),
+        },
+      },
       post: {
         operationId: 'submitPostDeliveryCsat', tags: ['CSAT'], summary: 'F-040: evaluación de pedido entregado del titular',
-        description: 'Desactivado por defecto. Requiere CSAT_ENABLED, CSAT_INTEGRATION_APPROVED y CSAT_PROMPT_APPROVED. Prompt propio SHOWN previamente autorizado; no crea ni muestra prompts. Conserva estado ante respuesta incierta, sin reintento automático. Cache-Control: no-store, private.',
+        description: 'Desactivado por defecto. Requiere CSAT_ENABLED, CSAT_INTEGRATION_APPROVED y CSAT_PROMPT_APPROVED. Requiere prompt propio SHOWN y vuelve a validar titularidad y entrega. Conserva shownAt y el estado ante respuesta incierta, sin reintento automático. Cache-Control: no-store, private.',
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: 'orderId', in: 'path', required: true, schema: { type: 'string', maxLength: 100, pattern: '^PED-[0-9]{4}-[0-9]{5,}$' } }],
+        parameters: [csatOrderId],
         requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/SubmitCsat' } } } },
         responses: {
           '201': { description: 'Ventas confirmó la evaluación; sin cuerpo. Prompt local SUBMITTED.' },
@@ -66,7 +94,23 @@ const document = {
           '404': error('Pedido no disponible', 'ORDER_NOT_AVAILABLE'),
           '409': { description: 'PROMPT_NOT_ELIGIBLE o CSAT_ALREADY_SUBMITTED. Sólo duplicado canónico confirmado por Ventas reconcilia el prompt.' },
           '422': error('Pedido no entregado', 'ORDER_NOT_DELIVERED'),
+          '502': error('Resultado de evaluación por confirmar', 'RESULT_UNCERTAIN'),
           '503': unavailable('CSAT_UNAVAILABLE', 'SALES_UNAVAILABLE', 'AUTH_UNAVAILABLE'),
+        },
+      },
+    },
+    '/api/v1/orders/{orderId}/csat/shown': {
+      post: {
+        operationId: 'markPostDeliveryCsatInvitationShown', tags: ['CSAT'], summary: 'Registrar que se mostró la invitación',
+        description: 'Enviar sin cuerpo ni query una vez visible Evaluar en lista o detalle. Pasa el prompt propio de ELIGIBLE a SHOWN y registra shownAt con la hora del servidor. Una confirmación repetida devuelve 204 sin cambiar shownAt.',
+        security: [{ bearerAuth: [] }],
+        parameters: [csatOrderId],
+        responses: {
+          '204': { description: 'Presentación registrada, sin cuerpo' },
+          '400': error('Solicitud inválida', 'INVALID_REQUEST'),
+          '401': error('Autenticación requerida', 'UNAUTHORIZED'),
+          '409': error('Evaluación no habilitada', 'PROMPT_NOT_ELIGIBLE'),
+          '503': unavailable('CSAT_UNAVAILABLE', 'AUTH_UNAVAILABLE'),
         },
       },
     },
@@ -291,7 +335,8 @@ const document = {
           '204': {
             description: 'Eliminado o ya ausente; sin cuerpo.',
             headers: {
-              'X-Cart-Version': { description: 'Versión actual si existe un carrito activo; ausente si no existe.', schema: { type: 'string', pattern: '^[0-9]+$', example: '4' } },            },
+              'X-Cart-Version': { description: 'Versión actual si existe un carrito activo; ausente si no existe.', schema: { type: 'string', pattern: '^[0-9]+$', example: '4' } },
+            },
           },
           '400': error('SKU inválido.', 'INVALID_SKU'),
           '401': error('Token Bearer inválido o expirado.', 'UNAUTHENTICATED'),
@@ -306,7 +351,7 @@ const document = {
         tags: ['Cart'],
         summary: 'F-020: fusionar el carrito anónimo al iniciar sesión',
         description:
-          'Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; limita cada SKU a 99 e informa ajustes. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.',
+          'Requiere titular autenticado. Fusiona las cantidades del carrito identificado por la cookie cart_session en el carrito del titular; revalida disponibilidad/precio en G6. G6 informa disponibilidad cualitativa, no cantidades ni topes por SKU. adjustments[] reporta OUT_OF_STOCK cuando G6 confirma falta de disponibilidad; reporta STOCK_LIMIT cuando la cantidad combinada supera el máximo local de 99 por ítem (con confirmedQuantity=0 si la línea queda fuera de la fusión). No se promete un ajuste COMMERCE_POLICY ni un límite de stock por SKU hasta que exista una fuente contractual para esos valores. Los cambios de precio se informan por separado en priceChanges[]. La cookie anónima se invalida sólo si la fusión se confirmó. Sin cookie o sin líneas, merged=false con ambas listas vacías. No implementa Idempotency-Key; repetir tras la fusión confirmada no fusiona otra vez y responde merged=false.',
         security: [{ bearerAuth: [] }],
         parameters: [
           {
@@ -334,6 +379,7 @@ const document = {
                     version: 4,
                     merged: true,
                     adjustments: [{ sku: 'AERO-42-BLK', requestedQuantity: 105, confirmedQuantity: 99, reason: 'STOCK_LIMIT' }],
+                    priceChanges: [{ sku: 'AERO-42-BLK', previousUnitPrice: 199.9, confirmedUnitPrice: 229, currency: 'PEN' }],
                   },
                 },
               },
@@ -680,7 +726,7 @@ const document = {
             type: 'string',
             minLength: 1,
             maxLength: 100,
-            description: 'Sólo compatibilidad de fixtures en BFF_MODE=mock; producción requiere sku. Si se envían ambos campos, sku tiene precedencia. Los productos con variantes requieren el SKU elegido.',
+            description: 'Identificador del producto en catálogo. En productos simples sin sku el servidor resuelve el sku_base en G6 (o fixture en BFF_MODE=mock). Los productos con variantes requieren el SKU elegido.',
           },
           quantity: {
             type: 'integer',
@@ -716,12 +762,13 @@ const document = {
       CartMergeResult: {
         type: 'object',
         additionalProperties: false,
-        required: ['cartId', 'version', 'merged', 'adjustments'],
+        required: ['cartId', 'version', 'merged', 'adjustments', 'priceChanges'],
         properties: {
           cartId: { type: 'string', description: 'ID del carrito del titular; vacío si todavía no existe uno.' },
           version: { type: 'integer', minimum: 0 },
           merged: { type: 'boolean' },
           adjustments: { type: 'array', items: { $ref: '#/components/schemas/CartMergeAdjustment' } },
+          priceChanges: { type: 'array', items: { $ref: '#/components/schemas/CartMergePriceChange' } },
         },
       },
       CartMergeAdjustment: {
@@ -731,8 +778,19 @@ const document = {
         properties: {
           sku: { type: 'string', minLength: 1 },
           requestedQuantity: { type: 'integer', minimum: 1 },
-          confirmedQuantity: { type: 'integer', minimum: 1, maximum: 99 },
-          reason: { type: 'string', enum: ['STOCK_LIMIT', 'COMMERCE_POLICY'] },
+          confirmedQuantity: { type: 'integer', minimum: 0, maximum: 99 },
+          reason: { type: 'string', enum: ['OUT_OF_STOCK', 'STOCK_LIMIT'] },
+        },
+      },
+      CartMergePriceChange: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['sku', 'previousUnitPrice', 'confirmedUnitPrice', 'currency'],
+        properties: {
+          sku: { type: 'string', minLength: 1 },
+          previousUnitPrice: { type: 'number', minimum: 0 },
+          confirmedUnitPrice: { type: 'number', minimum: 0 },
+          currency: { type: 'string', pattern: '^[A-Z]{3}$', example: 'PEN' },
         },
       },
       CartMoveToWishlistResponse: {
@@ -796,6 +854,12 @@ const document = {
         required: ['sku', 'quantity'],
         properties: {
           sku: { type: 'string', example: 'AERO-42-BLK' },
+          productId: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 100,
+            description: 'Identificador de producto de catálogo validado en servidor cuando está asociado a la línea.',
+          },
           product: {
             type: 'object',
             additionalProperties: false,

@@ -280,6 +280,54 @@ postgresSuite('Ventas H-05 webhook — disposable PostgreSQL persistence', () =>
     return { fetchImpl, transport };
   }
 
+  it('projects and sends C-002 for the same accepted DESPACHADO event', async () => {
+    const event = createEvent(eventIds[4], { publicStatus: 'DESPACHADO' });
+    await postEvent(event).expect(200, { data: { accepted: true, duplicate: false } });
+
+    const persisted = await prisma.shipmentEventInbox.findUnique({ where: { eventId: event.eventId } });
+    expect(persisted).toMatchObject({ eventId: event.eventId, orderId: event.data.orderId, payload: event });
+
+    const summary: OrderSummary = {
+      orderId: event.data.orderId,
+      state: 'PAGADO',
+      total: { amount: 50, currency: 'PEN' },
+      createdAt: '2026-11-24T10:00:00.000Z',
+    };
+    const provider: OrdersProvider = {
+      getForCustomer: jest.fn().mockResolvedValue(summary),
+      listForCustomer: jest.fn(),
+    };
+    const orders = new OrdersService(new ConfigService({ ORDERS_SOURCE: 'real', NODE_ENV: 'development' }), provider, prisma);
+    await expect(orders.getMyOrderTracking('synthetic-owner', event.data.orderId, 'synthetic-session')).resolves.toEqual({
+      state: 'DESPACHADO',
+      trackingNumber: event.data.trackingNumber,
+      estimatedDelivery: event.data.estimatedDeliveryDate,
+      milestones: [{ state: 'DESPACHADO', at: event.timestamp }],
+    });
+    expect(provider.getForCustomer).toHaveBeenCalledWith(event.data.orderId, 'synthetic-session', 'synthetic-owner', true);
+
+    const queued = await prisma.shipmentMailNotice.findUnique({ where: { eventId: event.eventId } });
+    expect(queued).toMatchObject({ eventId: event.eventId, sentAt: null, attemptedAt: null });
+
+    const providerMessageId = '<synthetic-f035-319@provider.example.org>';
+    const { fetchImpl, transport } = stubBrevo(() => Response.json({ messageId: providerMessageId }, { status: 201 }));
+    await expect(processC002QaNotice(prisma.shipmentMailNotice, qaSettings, transport)).resolves.toMatchObject({
+      status: 'sent', eventId: event.eventId,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [, request] = fetchImpl.mock.calls[0];
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      to: [{ email: qaSettings.to }],
+      textContent: expect.stringContaining(`/mis-pedidos/${event.data.orderId}/seguimiento`),
+    });
+    await expect(prisma.shipmentMailNotice.findUnique({ where: { eventId: event.eventId } })).resolves.toMatchObject({
+      eventId: event.eventId,
+      attemptedAt: expect.any(Date),
+      sentAt: expect.any(Date),
+      providerMessageId,
+    });
+  });
+
   it('sends C-002 once after DESPACHADO across repeats and concurrent consumers', async () => {
     const event = createEvent(eventIds[0], { publicStatus: 'DESPACHADO' });
     await postEvent(event).expect(200);

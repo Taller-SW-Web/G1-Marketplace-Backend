@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiError } from '../http/api-error';
+import { httpMetricsRegistry } from '../observability/http-metrics.registry';
+import { g7ApimSubscriptionHeaders } from './g7-apim';
 
 export type G7Session = {
   accessToken: string; refreshToken: string; tokenType: 'Bearer'; expiresIn: number;
@@ -22,8 +24,10 @@ export class G7Client {
     }));
     let response: Response;
     let phase = 'configuration';
+    let fetchStartedAt = startedAt;
     try {
       const base = new URL(this.config.getOrThrow<string>('G7_API_URL'));
+      const apimHeaders = g7ApimSubscriptionHeaders(this.config.get('G7_APIM_SUBSCRIPTION_KEY'));
       const local = ['localhost', '127.0.0.1'].includes(base.hostname);
       if (base.username || base.password || base.search || base.hash
         || (base.protocol !== 'https:' && !(base.protocol === 'http:' && local
@@ -33,16 +37,22 @@ export class G7Client {
       // for G1 persistence and response before the frontend's 20 s deadline.
       const timeoutMs = ['auth/login', 'auth/otp/solicitar', 'auth/otp/verificar'].includes(path)
         ? 15000 : this.config.get<number>('HTTP_TIMEOUT_MS', 5000);
+      fetchStartedAt = Date.now();
       response = await fetch(`${base.href.replace(/\/$/, '')}/${path}`, {
         method: body === undefined ? 'GET' : 'POST', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' } : {}),
+        headers: { Accept: 'application/json', ...apimHeaders,
+          ...(body !== undefined ? { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         ...(body !== undefined ? { body: form ? new URLSearchParams(body as Record<string, string>).toString() : JSON.stringify(body) } : {}),
       });
+      httpMetricsRegistry.recordExternalCall('G7', response.status, Date.now() - fetchStartedAt);
     } catch (error) {
       const kind = error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name) ? 'timeout'
         : phase === 'configuration' ? 'configuration' : 'network';
+      if (phase === 'request') {
+        httpMetricsRegistry.recordExternalCall('G7', null, Date.now() - fetchStartedAt);
+      }
       warn(kind);
       throw new ApiError(503, 'AUTH_UNAVAILABLE', 'Acceso no disponible temporalmente.');
     }

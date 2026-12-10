@@ -1,0 +1,162 @@
+{
+    "pr":  459,
+    "requiredJob":  "backend (24)",
+    "run":  "46734926733",
+    "oldJob":  "142956083736",
+    "before":  {
+                   "utc":  "2026-12-01T20:37:30.5123033Z",
+                   "head":  "6f0425959f191bed2a18faba0c22d61b79c6bd4e",
+                   "state":  "OPEN",
+                   "draft":  false,
+                   "conflict":  "MERGEABLE",
+                   "merge":  "CLEAN",
+                   "review":  "APPROVED",
+                   "approvals":  [
+                                     "saire22",
+                                     "andreus710"
+                                 ],
+                   "url":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/459",
+                   "checks":  [
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926881/job/142957322346",
+                                      "name":  "Build, Compile y Test",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956084101",
+                                      "name":  "SAST (Semgrep + SARIF)",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956083892",
+                                      "name":  "Secret Scan (Gitleaks código + historial)",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956083833",
+                                      "name":  "Quality Gate (Cobertura Jest)",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926733/job/142956083736",
+                                      "name":  "backend (24)",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956083194",
+                                      "name":  "SCA (npm audit + OSV) y Licencias",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926733/job/142956083571",
+                                      "name":  "backend (22)",
+                                      "state":  "SUCCESS"
+                                  }
+                              ]
+               },
+    "during":  {
+                   "utc":  "2026-12-01T20:37:39.8055245Z",
+                   "head":  "6f0425959f191bed2a18faba0c22d61b79c6bd4e",
+                   "state":  "OPEN",
+                   "draft":  false,
+                   "conflict":  "MERGEABLE",
+                   "merge":  "BLOCKED",
+                   "review":  "APPROVED",
+                   "approvals":  [
+                                     "saire22",
+                                     "andreus710"
+                                 ],
+                   "url":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/459",
+                   "checks":  [
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926733/job/142973506422",
+                                      "name":  "backend (24)",
+                                      "state":  "IN_PROGRESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926881/job/142957322346",
+                                      "name":  "Build, Compile y Test",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956084101",
+                                      "name":  "SAST (Semgrep + SARIF)",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956083892",
+                                      "name":  "Secret Scan (Gitleaks código + historial)",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956083833",
+                                      "name":  "Quality Gate (Cobertura Jest)",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956083194",
+                                      "name":  "SCA (npm audit + OSV) y Licencias",
+                                      "state":  "SUCCESS"
+                                  },
+                                  {
+                                      "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926733/job/142973509259",
+                                      "name":  "backend (22)",
+                                      "state":  "SUCCESS"
+                                  }
+                              ]
+               },
+    "after":  {
+                  "utc":  "2026-12-01T20:40:40.6904246Z",
+                  "head":  "6f0425959f191bed2a18faba0c22d61b79c6bd4e",
+                  "state":  "OPEN",
+                  "draft":  false,
+                  "conflict":  "MERGEABLE",
+                  "merge":  "CLEAN",
+                  "review":  "APPROVED",
+                  "approvals":  [
+                                    "saire22",
+                                    "andreus710"
+                                ],
+                  "url":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/459",
+                  "checks":  {
+                                 "value":  [
+                                               {
+                                                   "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926733/job/142973506422",
+                                                   "name":  "backend (24)",
+                                                   "state":  "SUCCESS"
+                                               },
+                                               {
+                                                   "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926881/job/142957322346",
+                                                   "name":  "Build, Compile y Test",
+                                                   "state":  "SUCCESS"
+                                               },
+                                               {
+                                                   "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956084101",
+                                                   "name":  "SAST (Semgrep + SARIF)",
+                                                   "state":  "SUCCESS"
+                                               },
+                                               {
+                                                   "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956083892",
+                                                   "name":  "Secret Scan (Gitleaks código + historial)",
+                                                   "state":  "SUCCESS"
+                                               },
+                                               {
+                                                   "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956083833",
+                                                   "name":  "Quality Gate (Cobertura Jest)",
+                                                   "state":  "SUCCESS"
+                                               },
+                                               {
+                                                   "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926738/job/142956083194",
+                                                   "name":  "SCA (npm audit + OSV) y Licencias",
+                                                   "state":  "SUCCESS"
+                                               },
+                                               {
+                                                   "link":  "https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/46734926733/job/142973509259",
+                                                   "name":  "backend (22)",
+                                                   "state":  "SUCCESS"
+                                               }
+                                           ],
+                                 "Count":  7
+                             }
+              }
+}

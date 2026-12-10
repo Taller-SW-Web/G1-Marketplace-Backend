@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { performance } from 'node:perf_hooks';
+import { httpMetricsRegistry } from '../observability/http-metrics.registry';
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/u;
 const SAFE_METHOD = /^[A-Z]{1,16}$/u;
@@ -7,6 +8,9 @@ const SAFE_METHOD = /^[A-Z]{1,16}$/u;
 export interface AccessLogRequest {
   method?: string;
   requestId?: string;
+  qaSimulation?: boolean;
+  qaSimulationRunId?: string;
+  qaSimulationScenario?: 'home' | 'search';
   route?: { path?: unknown };
 }
 
@@ -52,10 +56,15 @@ export function createAccessLogMiddleware(
         status: Number.isInteger(response.statusCode) && response.statusCode! >= 100 && response.statusCode! <= 599
           ? response.statusCode
           : 0,
+        ...(request.qaSimulation === true ? {
+          simulation: 'SIMULADA', noG6: true,
+          runId: request.qaSimulationRunId, scenario: request.qaSimulationScenario,
+        } : {}),
         elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
       };
 
       try {
+        httpMetricsRegistry.record(event.method, event.route, event.status ?? 0, event.elapsedMs);
         writeLog(JSON.stringify(event));
       } catch {
         // Observability must not turn a completed request into an application error.

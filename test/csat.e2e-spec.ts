@@ -18,6 +18,7 @@ describe('CSAT HTTP -> Sales adapter -> local provider (MOCK identity/persistenc
   let server: Server;
   let enabled = true;
   let promptState: string;
+  let shownAt: Date | null;
   let promptExists: boolean;
   let orderState: string;
   let owner: string;
@@ -34,8 +35,27 @@ describe('CSAT HTTP -> Sales adapter -> local provider (MOCK identity/persistenc
   const secret = 'csat-synthetic-test-only-secret-'.repeat(2);
   const token = (id: string = SANDBOX_CUSTOMERS.A) => issueSandboxToken(id, secret);
   const endpoint = `/api/v1/orders/${orderId}/csat`;
-  const update = jest.fn(async () => { promptState = 'SUBMITTED'; return { count: 1 }; });
-  const lookup = jest.fn(async () => promptExists ? { state: promptState, deliveryConfirmedAt: new Date('2026-01-01'), shownAt: new Date('2026-01-02') } : null);
+  const update = jest.fn(async ({ where, data }: {
+    where: { customerId: string; state: unknown };
+    data: { state: string; shownAt?: Date };
+  }) => {
+    if (where.state === 'ELIGIBLE') {
+      if (!promptExists || promptState !== 'ELIGIBLE' || where.customerId !== SANDBOX_CUSTOMERS.A) return { count: 0 };
+      shownAt = data.shownAt ?? null;
+    }
+    promptState = data.state;
+    return { count: 1 };
+  });
+  const lookup = jest.fn(async (args?: { where: { customerId_externalOrderId: { customerId: string } } }) =>
+    promptExists && args?.where.customerId_externalOrderId.customerId === SANDBOX_CUSTOMERS.A
+      ? { state: promptState, deliveryConfirmedAt: new Date('2026-01-01'), shownAt } : null);
+  const create = jest.fn(async () => {
+    if (promptExists) return { count: 0 };
+    promptExists = true;
+    promptState = 'ELIGIBLE';
+    shownAt = null;
+    return { count: 1 };
+  });
   beforeAll(async () => {
     server = createServer(async (req, res) => {
       requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization,
@@ -62,18 +82,20 @@ describe('CSAT HTTP -> Sales adapter -> local provider (MOCK identity/persistenc
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('Port');
     const config = { NODE_ENV: 'test', H3_SANDBOX_ENABLED: true, H3_JWT_SECRET: secret,
-      CSAT_INTEGRATION_APPROVED: 'true', CSAT_PROMPT_APPROVED: 'true', HTTP_TIMEOUT_MS: 500,
+      CSAT_INTEGRATION_APPROVED: 'true', CSAT_PROMPT_APPROVED: 'true', HTTP_TIMEOUT_MS: 500, CSAT_SUBMIT_TIMEOUT_MS: 500,
       CSAT_SALES_BASE_URL: `http://127.0.0.1:${address.port}`, CSAT_POSTVENTA_BASE_URL: `http://127.0.0.1:${address.port}`,
       get CSAT_ENABLED() { return enabled ? 'true' : 'false'; } };
     const module = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true,
       ignoreEnvFile: true, ignoreEnvVars: true }), CsatModule] })
       .overrideProvider(ConfigService).useValue({ get: (key: keyof typeof config, fallback?: unknown) => config[key] ?? fallback,
         getOrThrow: (key: keyof typeof config) => config[key] })
-      .overrideProvider(PrismaService).useValue({ postDeliveryPrompt: { findUnique: lookup, updateMany: update } }).compile();
+      .overrideProvider(PrismaService).useValue({ postDeliveryPrompt: {
+        createMany: create, findUniqueOrThrow: lookup, findUnique: lookup, updateMany: update,
+      } }).compile();
     app = module.createNestApplication(); configureApp(app); await app.init();
   });
   afterAll(async () => { await app?.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
-  beforeEach(() => { enabled = true; promptState = 'SHOWN'; promptExists = true; orderState = 'ENTREGADO';
+  beforeEach(() => { enabled = true; promptState = 'SHOWN'; shownAt = new Date('2026-01-02'); promptExists = true; orderState = 'ENTREGADO';
     owner = SANDBOX_CUSTOMERS.A; providerStatus = 201; providerCode = ''; malformed = false; timeout = false;
     mutationTimeout = false; orderStatus = 200;
     providerBody = undefined; sent = []; requests = []; jest.clearAllMocks(); });
@@ -111,9 +133,39 @@ describe('CSAT HTTP -> Sales adapter -> local provider (MOCK identity/persistenc
     owner = SANDBOX_CUSTOMERS.A; orderState = 'CREADO'; await submit().expect(422);
     orderState = 'ENTREGADO'; promptExists = false; await submit().expect(409);
     promptExists = true; promptState = 'DISMISSED'; await submit().expect(409);
-    promptState = 'ELIGIBLE'; await submit().expect(409);
+    promptState = 'ELIGIBLE'; shownAt = null; await submit().expect(409);
     promptState = 'SHOWN'; enabled = false; await submit().expect(503);
     expect(update).not.toHaveBeenCalled(); expect(sent).toEqual([]);
+  });
+
+  it('keeps GET eligible until the owner acknowledges display and preserves the first shownAt through submission', async () => {
+    promptExists = false;
+    const lookupInvitation = () => request(app.getHttpServer()).get(endpoint).auth(token(), { type: 'bearer' });
+    const acknowledge = (customerId: string = SANDBOX_CUSTOMERS.A) => request(app.getHttpServer())
+      .post(endpoint + '/shown').auth(token(customerId), { type: 'bearer' });
+
+    await lookupInvitation().expect('Cache-Control', 'private, no-store').expect(200, { eligible: true });
+    await lookupInvitation().expect(200, { eligible: true });
+    expect(promptState).toBe('ELIGIBLE');
+    expect(shownAt).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+    await submit().expect(409, { code: 'PROMPT_NOT_ELIGIBLE', message: 'Evaluación no habilitada' });
+    await acknowledge(SANDBOX_CUSTOMERS.B).expect(409);
+    await request(app.getHttpServer()).post(endpoint + '/shown').expect(401);
+
+    await acknowledge().expect(204);
+    const firstShownAt = shownAt;
+    expect(firstShownAt).toBeInstanceOf(Date);
+    expect(promptState).toBe('SHOWN');
+    await acknowledge().expect(204);
+    expect(shownAt).toBe(firstShownAt);
+    expect(sent).toHaveLength(0);
+
+    await submit().expect(201);
+    expect(shownAt).toBe(firstShownAt);
+    await lookupInvitation().expect(200, { eligible: false });
+    await acknowledge().expect(409);
+    expect(sent).toHaveLength(1);
   });
 
   it.each([{ sentiment: 'GOOD', reasons: null }, { sentiment: 'GOOD', comment: null },
@@ -162,7 +214,8 @@ describe('CSAT HTTP -> Sales adapter -> local provider (MOCK identity/persistenc
     expect(promptState).toBe('SUBMITTED');
   });
   it('preserves prompt on uncertain results and does not retry or expose upstream details', async () => {
-    providerStatus = 500; const response = await submit().expect(503);
+    providerStatus = 500; const response = await submit().expect(502);
+    expect(response.body.code).toBe('RESULT_UNCERTAIN');
     expect(JSON.stringify(response.body)).not.toContain('private-provider-data');
     expect(sent).toHaveLength(1); expect(update).not.toHaveBeenCalled();
     malformed = true; await submit().expect(503);
@@ -200,7 +253,7 @@ describe('CSAT HTTP -> Sales adapter -> local provider (MOCK identity/persistenc
 
   it('does not retry a mutation whose response times out', async () => {
     mutationTimeout = true;
-    await submit().expect(503);
+    await submit().expect(502, { code: 'RESULT_UNCERTAIN', message: 'Resultado de evaluación por confirmar' });
     expect(sent).toHaveLength(1); expect(update).not.toHaveBeenCalled(); expect(promptState).toBe('SHOWN');
   });
 

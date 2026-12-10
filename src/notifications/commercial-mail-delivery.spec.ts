@@ -1,6 +1,6 @@
 import { createFixtureMailRunner } from '../../scripts/demo-commercial-mail';
 import { deliverCommercialMail } from './commercial-mail-delivery';
-import { createConfiguredCommercialMailTransport } from './commercial-mail-transport';
+import { createBrevoAcceptanceLookup, createConfiguredCommercialMailTransport } from './commercial-mail-transport';
 import type { EmailConfiguration, EmailSnapshot } from './email-template';
 
 const origin = 'https://marketplace.example.invalid';
@@ -156,13 +156,31 @@ describe('entrega de correos comerciales con Brevo', () => {
         method: 'POST', redirect: 'error',
         headers: { 'api-key': 'unit-test-only', 'Content-Type': 'application/json' },
       });
-      expect(JSON.parse(String(options?.body))).toMatchObject({
+      const payload = JSON.parse(String(options?.body));
+      expect(payload).not.toHaveProperty('tags');
+      expect(payload).toMatchObject({
         sender: { email: 'marketplace@example.org' }, to: [{ email: to }],
         subject: expect.any(String), htmlContent: expect.stringContaining(orderUrl),
         textContent: expect.stringContaining(orderUrl),
       });
     },
   );
+
+  it('does not treat missing, stale, mismatched or ambiguous Brevo activity as acceptance', async () => {
+    const tag = 'c001-unit-delivery';
+    const attemptedAt = new Date(Date.now() - 5000);
+    const receipt = { event: 'requests', tag, messageId, date: new Date().toISOString() };
+    for (const events of [[], [receipt, receipt], [{ ...receipt, tag: 'different-delivery' }],
+      [{ ...receipt, event: 'blocked' }], [{ ...receipt, messageId: 'invalid message ID' }],
+      [{ ...receipt, date: receipt.date.slice(0, -1) }],
+      [{ ...receipt, date: new Date(attemptedAt.getTime() - 5000).toISOString() }]]) {
+      const fetchImpl = mockFetch().mockResolvedValue(Response.json({ events }));
+      await expect(createBrevoAcceptanceLookup(env, fetchImpl)(tag, attemptedAt)).resolves.toBeNull();
+      const [endpoint, options] = fetchImpl.mock.calls[0];
+      expect(new URL(String(endpoint)).searchParams.get('limit')).toBe('2');
+      expect(options).toMatchObject({ method: 'GET', redirect: 'error' });
+    }
+  });
 
   it('mantiene Brevo apagado sin activación explícita aunque existan credenciales', () => {
     expect(() => createConfiguredCommercialMailTransport({ ...env, BREVO_ENABLED: undefined }))
