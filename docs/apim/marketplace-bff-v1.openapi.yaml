@@ -1005,7 +1005,7 @@ paths:
       summary: Volver a agregar al carrito los artículos disponibles de un pedido propio
       description: >-
         Requiere que la recompra esté habilitada en el entorno. Solo acepta pedidos
-        propios en estado PAGADO, EN_PREPARACION, DESPACHADO o ENTREGADO. La misma
+        propios en estado PAGADO, EN_PREPARACION, DESPACHADO, ENTREGADO o ANULADO. La misma
         Idempotency-Key UUID v4 para el mismo titular y pedido reproduce el resultado
         original para la misma selección. Una selección distinta con la misma clave devuelve 409.
         Si el precio cambió desde la vista previa, responde 409 antes de modificar el carrito.
