@@ -1,0 +1,314 @@
+name: CI candidato · Seguridad
+# Durante la transición se comprueba en la PR que modifica este workflow.
+on:
+  pull_request:
+    branches: [main, develop]
+    paths: ['.github/workflows/ci-security.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  sast-semgrep:
+    name: CI candidato · SAST (Semgrep + SARIF)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Ejecutar Semgrep SAST (bloquea ante hallazgos ERROR)
+        id: semgrep
+        run: |
+          set +e
+          docker run --rm -v "${{ github.workspace }}:/src" semgrep/semgrep \
+            semgrep scan /src/src \
+            --config p/typescript \
+            --config p/nodejs \
+            --config p/security-audit \
+            --severity ERROR \
+            --exclude "*.spec.ts" \
+            --sarif --output /src/semgrep.sarif \
+            --error
+          rc=$?
+          if [ -f semgrep.sarif ]; then
+            node -e "const s=JSON.parse(require('fs').readFileSync('semgrep.sarif','utf8')); for (const r of s.runs?.[0]?.results||[]) console.log(r.ruleId, r.locations?.[0]?.physicalLocation?.artifactLocation?.uri, r.locations?.[0]?.physicalLocation?.region?.startLine, r.message?.text);"
+          fi
+          exit $rc
+
+      - name: Archivar reporte SARIF de Semgrep
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-candidate-semgrep-sarif
+          path: semgrep.sarif
+          if-no-files-found: warn
+          retention-days: 30
+
+  secret-scan-gitleaks:
+    name: CI candidato · Secret Scan (Gitleaks código + historial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout con historial completo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ejecutar Gitleaks sobre código e historial (SARIF)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo" ghcr.io/gitleaks/gitleaks:latest \
+            detect --source=/repo \
+            --report-format=sarif \
+            --report-path=/repo/gitleaks.sarif \
+            --redact \
+            --verbose
+
+      - name: Archivar reporte SARIF de Gitleaks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-candidate-gitleaks-sarif
+          path: gitleaks.sarif
+          if-no-files-found: warn
+          retention-days: 30
+
+  sca-and-licenses:
+    name: CI candidato · SCA (npm audit + OSV) y Licencias
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Instalar dependencias de producción (para auditoría de licencias)
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Generar reporte completo npm audit (JSON)
+        run: |
+          npm audit --json > npm-audit-report.json || true
+
+      - name: Gate SCA npm audit (bloquea altas/críticas en producción)
+        run: |
+          npm audit --omit=dev --audit-level=high
+
+      - name: Gate OSV-Scanner sobre package-lock.json (SARIF + umbral HIGH/CRITICAL)
+        run: |
+          set +e
+          docker run --rm -v "${{ github.workspace }}:/repo" ghcr.io/google/osv-scanner:latest \
+            --lockfile=/repo/package-lock.json \
+            --format=sarif > osv-report.sarif
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+            echo "::error::Error de ejecución en OSV-Scanner (exit code $rc)"
+            exit "$rc"
+          fi
+          node -e '
+            const fs = require("fs");
+            const sarif = JSON.parse(fs.readFileSync("osv-report.sarif", "utf8"));
+            const rules = new Map();
+            for (const run of sarif.runs || []) {
+              for (const rule of run.tool?.driver?.rules || []) rules.set(rule.id, rule);
+            }
+            const results = (sarif.runs || []).flatMap((r) => r.results || []);
+            const highOrCritical = results.filter((res) => {
+              const rule = rules.get(res.ruleId);
+              const score = Number(rule?.properties?.["security-severity"] ?? 0);
+              return score >= 7.0;
+            });
+            console.log(`OSV-Scanner: ${results.length} hallazgos totales, ${highOrCritical.length} HIGH/CRITICAL (CVSS >= 7.0).`);
+            for (const item of highOrCritical) {
+              const rule = rules.get(item.ruleId);
+              console.error(`BLOCKING OSV: ${item.ruleId} (CVSS ${rule?.properties?.["security-severity"]}) - ${item.message?.text}`);
+            }
+            if (highOrCritical.length > 0) process.exit(1);
+          '
+
+      - name: Revisión de licencias en producción
+        run: |
+          node scripts/check-licenses.mjs
+
+      - name: Archivar reportes SCA y licencias
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-candidate-sca-licenses-reports
+          path: |
+            npm-audit-report.json
+            osv-report.sarif
+            licenses-report.json
+          retention-days: 30
+
+  container-security:
+    name: CI candidato · Imagen Docker, Trivy y SBOM CycloneDX
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Escaneo Trivy de Dockerfile (HIGH/CRITICAL bloquean)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/workspace" aquasec/trivy:latest \
+            config /workspace/Dockerfile \
+            --severity HIGH,CRITICAL \
+            --format sarif \
+            --output /workspace/trivy-dockerfile.sarif \
+            --exit-code 1
+      - uses: docker/setup-buildx-action@v3
+      - name: Construir imagen Docker local para escaneo
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          push: false
+          tags: g1-marketplace-backend:ci-scan
+      - name: Escaneo Trivy de imagen Docker (HIGH/CRITICAL corregibles bloquean)
+        run: |
+          set +e
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "${{ github.workspace }}:/workspace" \
+            aquasec/trivy:latest \
+            image g1-marketplace-backend:ci-scan \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --format sarif \
+            --output /workspace/trivy-image.sarif \
+            --exit-code 1
+          rc=$?
+          if [ -f trivy-image.sarif ]; then
+            node -e "const s=JSON.parse(require('fs').readFileSync('trivy-image.sarif','utf8')); const res=s.runs?.[0]?.results||[]; console.log('Trivy HIGH/CRITICAL fixable count:', res.length); for (const r of res.slice(0,20)) console.log('-', r.ruleId, r.message?.text?.split('\n')[0]);"
+          fi
+          exit $rc
+      - name: Generar SBOM CycloneDX de la imagen Docker
+        if: always()
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "${{ github.workspace }}:/workspace" \
+            aquasec/trivy:latest \
+            image g1-marketplace-backend:ci-scan \
+            --format cyclonedx \
+            --output /workspace/sbom-cyclonedx.json
+      - name: Archivar reportes Trivy y SBOM CycloneDX
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-candidate-trivy-sbom-reports
+          path: |
+            trivy-dockerfile.sarif
+            trivy-image.sarif
+            sbom-cyclonedx.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  owasp-zap-baseline:
+    name: CI candidato · DAST OWASP ZAP Baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: pruebas
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: g1_auth_test
+          POSTGRES_PASSWORD: temporary_h5_ci_only
+          POSTGRES_DB: g1_auth_h4_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U g1_auth_test -d g1_auth_h4_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TARGET_URL: ${{ vars.BACKEND_STAGING_URL || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Levantar entorno efímero propio de G1 (si BACKEND_STAGING_URL no está configurada)
+        if: env.TARGET_URL == ''
+        env:
+          NODE_ENV: test
+          PORT: '10000'
+          USE_MOCKS: 'true'
+          AUTH_ISSUER: https://security.example.test
+          AUTH_JWKS_URL: https://security.example.test/jwks
+          DATABASE_URL: postgresql://g1_auth_test:temporary_h5_ci_only@127.0.0.1:5432/g1_auth_h4_test?schema=public
+        run: |
+          PRISMA_CLI_QUERY_ENGINE_TYPE=binary npm run build
+          npx prisma db push --skip-generate
+          nohup node dist/main.js > /tmp/g1-dast-backend.log 2>&1 &
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:10000/health || echo "000")
+            if [ "$code" = "200" ]; then
+              echo "TARGET_URL=http://127.0.0.1:10000" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 3
+          done
+          cat /tmp/g1-dast-backend.log || true
+          exit 1
+      - name: Validar que TARGET_URL pertenezca únicamente al entorno propio de G1
+        run: |
+          if [ -z "$TARGET_URL" ]; then echo "::error::Configura BACKEND_STAGING_URL; no se usa fallback de producción."; exit 1; fi
+          host=$(node -e "const u = new URL(process.env.TARGET_URL); const isLocal = u.hostname === '127.0.0.1' || u.hostname === 'localhost'; const okProto = isLocal ? (u.protocol === 'http:' || u.protocol === 'https:') : u.protocol === 'https:'; if (!okProto || u.hostname === 'g1-marketplace-backend.onrender.com') process.exit(1); console.log(u.hostname)") || exit 1
+          case "$host" in
+            g1-marketplace-backend-*.onrender.com|127.0.0.1|localhost) echo "OK: $host" ;;
+            *) echo "::error::Host '$host' no autorizado."; exit 1 ;;
+          esac
+      - name: Precalentar /health del entorno propio
+        run: |
+          for i in $(seq 1 10); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "${TARGET_URL%/}/health" || echo "000")
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 10
+          done
+          exit 1
+      - name: Ejecutar OWASP ZAP Baseline y API Scan
+        run: |
+          mkdir -p zap-wrk/openapi
+          cp .zap/rules.tsv zap-wrk/rules.tsv
+          chmod 777 zap-wrk
+          set +e
+          docker run --rm --network host \
+            -v "${{ github.workspace }}/zap-wrk:/zap/wrk:rw" \
+            -t ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t "${TARGET_URL%/}/docs" -c rules.tsv -r zap-report.html -J zap-report.json -w zap-report.md -m 3
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then exit "$rc"; fi
+          docker_host_gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+          zap_target_override=$(TARGET_URL="$TARGET_URL" DOCKER_HOST_GATEWAY="$docker_host_gateway" node -e 'const target = new URL(process.env.TARGET_URL); if (["127.0.0.1", "localhost"].includes(target.hostname)) target.hostname = process.env.DOCKER_HOST_GATEWAY; process.stdout.write(target.origin);')
+          node -e 'const fs=require("node:fs"),path=require("node:path"),yaml=require("js-yaml"); for (const name of fs.readdirSync("docs/contratos").filter(f=>/\.(json|ya?ml)$/i.test(f))) { const file=path.join("docs/contratos",name); const spec=name.endsWith(".json")?JSON.parse(fs.readFileSync(file,"utf8")):yaml.load(fs.readFileSync(file,"utf8")); if(!spec||!spec.openapi||!spec.paths) continue; spec.servers=[{url:process.env.TARGET_URL}]; fs.writeFileSync(path.join("zap-wrk/openapi",name), name.endsWith(".json")?JSON.stringify(spec):yaml.dump(spec)); }'
+          failed=0
+          for spec in zap-wrk/openapi/*; do
+            name=$(basename "$spec")
+            set +e
+            docker run --rm -v "${{ github.workspace }}/zap-wrk:/zap/wrk:rw" -t ghcr.io/zaproxy/zaproxy:stable \
+              zap-api-scan.py -t "/zap/wrk/openapi/$name" -f openapi -S -O "$zap_target_override" -r "/zap/wrk/zap-api-$name.html" -J "/zap/wrk/zap-api-$name.json"
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then failed=1; fi
+          done
+          if [ "$failed" -ne 0 ]; then exit 1; fi
+      - name: Archivar reportes OWASP ZAP
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-candidate-owasp-zap-dast-report
+          path: |
+            zap-wrk/zap-report.html
+            zap-wrk/zap-report.json
+            zap-wrk/zap-report.md
+            zap-wrk/zap-api-*.html
+            zap-wrk/zap-api-*.json
+          if-no-files-found: warn
+          retention-days: 30
