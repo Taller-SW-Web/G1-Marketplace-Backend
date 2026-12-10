@@ -29,7 +29,6 @@ function normalizeEstimate(value: string): string | undefined {
 function mapTracking(value: unknown): OrderTracking | null {
   if (!isRecord(value) || typeof value.estado !== 'string' || !value.estado.trim() || value.estado.length > 100 ||
       typeof value.estadoEtiqueta !== 'string' || !value.estadoEtiqueta.trim() || value.estadoEtiqueta.length > 160 ||
-      !(value.fechaProgramada === null || value.fechaProgramada === undefined || validDate(value.fechaProgramada)) ||
       !Array.isArray(value.hitos) || value.hitos.length > 100) return null;
   const milestones: OrderTracking['milestones'] = [];
   for (const item of value.hitos) {
@@ -38,7 +37,6 @@ function mapTracking(value: unknown): OrderTracking | null {
     milestones.push({ state: item.estado.trim(), label: item.etiqueta.trim(), at: new Date(item.fecha).toISOString() });
   }
   const estimatedDelivery = validDate(value.fechaProgramada) ? normalizeEstimate(value.fechaProgramada) : undefined;
-  if (value.fechaProgramada != null && !estimatedDelivery) return null;
   return {
     state: value.estado.trim(),
     stateLabel: value.estadoEtiqueta.trim(),
