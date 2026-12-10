@@ -3,7 +3,7 @@ name: CI candidato · Calidad
 on:
   pull_request:
     branches: [main, develop]
-    paths: ['.github/workflows/ci-quality.yml']
+    paths: ['.github/workflows/ci-quality.yml', 'eslint.config.mjs', '.prettierrc', 'package.json']
   workflow_dispatch:
 permissions:
   contents: read
