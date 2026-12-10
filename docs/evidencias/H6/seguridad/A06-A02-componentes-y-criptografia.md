@@ -14,7 +14,7 @@
 | Control | Workflow / Configuración | Qué verifica | Resultado en `develop` (`454e976`) |
 |---|---|---|---|
 | **npm audit + OSV Scanner + Licencias** | [`.github/workflows/security-gates.yml`](../../../../.github/workflows/security-gates.yml) | Vulnerabilidades en dependencias NPM y licencias compatibles en cada PR y push a `develop`/`main`. | **PASS** — [Run 48437477894](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/48437477894) (`SCA (npm audit + OSV) y Licencias`) |
-| **Trivy + SBOM CycloneDX** | [`.github/workflows/cicd.yml`](../../../../.github/workflows/cicd.yml) | Escaneo de vulnerabilidades en la imagen Docker productiva y generación de SBOM en formato CycloneDX. | **PASS** — [Run 48437477877](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/48437477877) (`4. Imagen Docker, Trivy y SBOM CycloneDX`) |
+| **Trivy + SBOM CycloneDX** | [`.github/workflows/cicd.yml`](../../../../.github/workflows/cicd.yml) | Escaneo de vulnerabilidades con Trivy sobre la imagen construida en CI (`ci-scan`, `push: false`) para el candidato de producción y generación de SBOM en formato CycloneDX. | **PASS** — [Run 48437477877](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/48437477877) (`4. Imagen Docker, Trivy y SBOM CycloneDX`) |
 | **Dependabot** | [`.github/dependabot.yml`](../../../../.github/dependabot.yml) | Monitoreo automático y PRs periódicos de actualización de dependencias (`npm` y `github-actions`). | **Activo** en el repositorio |
 
 ---
