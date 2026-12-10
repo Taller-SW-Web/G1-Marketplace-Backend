@@ -106,7 +106,7 @@
     "@apidevtools/swagger-cli": "4.0.4",
     "@eslint/js": "^10.0.1",
     "@nestjs/cli": "^11.0.24",
-    "@nestjs/testing": "^11.2.7",
+    "@nestjs/testing": "^12.6.3",
     "@swc/core": "^1.16.18",
     "@swc/jest": "^0.2.39",
     "@types/compression": "^1.8.1",
