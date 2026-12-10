@@ -80,3 +80,11 @@ El consumidor QA lee `shipment_mail_notice` en intervalos de cinco segundos. Rec
 4. Volver a `C002_QA_ENABLED=false` y `BREVO_ENABLED=false` al terminar. Registrar fecha, SHA de staging, ID del evento, resultado de Brevo y recepción, sin incluir la dirección QA ni credenciales.
 
 El consumidor reserva de forma atómica el ID en `attempted_at` antes de enviar. Solo guarda `sent_at` y el recibo cuando el adaptador devuelve una aceptación. Si hay timeout, caída del proceso o error al guardar el recibo, una fila con `attempted_at` y sin `sent_at` indica un intento pendiente de reconciliar. Revisar el registro de Brevo antes de considerar otro intento. La prueba de PostgreSQL usa una respuesta de proveedor simulada para comprobar concurrencia, reentrega, corte, alcance del pedido y persistencia. La recepción real queda para el ensayo coordinado.
+
+## Activación de C-002 para compradores
+
+En Render, conserva la configuración de Brevo, `G1_WEB_ORIGIN` y la clave `C001_EMAIL_ENCRYPTION_KEY` que protege los contactos de checkout. Después de desplegar, guarda `C002_QA_ENABLED=false`, `C002_EMAIL_ENABLED=true` y `C002_EMAIL_EVENT_AFTER` con el instante UTC desde el que se autorizan envíos. Para pausar el envío, configura `C002_EMAIL_ENABLED=false`. Conserva el corte si quieres retomar los avisos pendientes de esa ventana.
+
+El corte se aplica tanto a la fecha de despacho como a la recepción del evento. Se usa el primer despacho registrado de cada pedido y el contacto cifrado de su confirmación de checkout, aunque el correo C-001 siga pendiente de aceptación. Los pedidos sin contacto verificable quedan fuera. La deduplicación usa `SHIPMENT_UPDATE` y la clave `c002:<id-del-pedido>`.
+
+Ante un intento sin confirmación, consulta Brevo con la etiqueta `c002-<eventId>`. Si Brevo pudo haber aceptado el correo, el proceso conserva la reserva y evita repetir el envío automáticamente.

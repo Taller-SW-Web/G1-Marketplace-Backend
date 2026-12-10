@@ -6,12 +6,16 @@ import { QuotesService } from '../src/checkout/quotes.service';
 import { C001EmailService, C001_DELIVERY_VERSION, completeC001EmailOperation, encryptC001OperationRecipient, processC001EmailDelivery, reconcileC001EmailDelivery } from '../src/notifications/c001-email.service';
 import { createBrevoAcceptanceLookup, createConfiguredCommercialMailTransport } from '../src/notifications/commercial-mail-transport';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { processC002EmailNotice } from '../src/webhooks/ventas/c002-email.worker';
+import { PrismaShipmentEventSink } from '../src/webhooks/ventas/prisma-shipment-event.sink';
+import type { ShipmentStatusUpdatedEvent } from '../src/webhooks/ventas/shipment-event';
 
 const C001 = NotificationDeliveryType.ORDER_CONFIRMATION;
 const customerId = 'c0010000-0000-4000-8000-000000000001';
 const operationId = 'c0010000-0000-4000-8000-000000000002';
 const orderId = 'PED-2026-00001';
 const contactEmail = 'buyer-selected@example.org';
+const shipmentEventIds = ['c0020000-0000-4000-8000-000000000001', 'c0020000-0000-4000-8000-000000000002'];
 const order: SalesOrder = {
   pedidoId: orderId, estado: 'PAGADO', total: { amount: 139.90, currency: 'PEN' },
   createdAt: '2026-11-26T15:00:00.000Z',
@@ -44,7 +48,9 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
   });
 
   afterEach(async () => {
-    await prisma.notificationDelivery.deleteMany({ where: { type: C001, customerId } });
+    await prisma.shipmentMailNotice.deleteMany({ where: { eventId: { in: shipmentEventIds } } });
+    await prisma.shipmentEventInbox.deleteMany({ where: { eventId: { in: shipmentEventIds } } });
+    await prisma.notificationDelivery.deleteMany({ where: { customerId } });
     await prisma.checkoutOperation.deleteMany({ where: { id: operationId } });
     if (cartId) await prisma.cart.delete({ where: { id: cartId } });
     jest.restoreAllMocks();
@@ -57,6 +63,33 @@ postgresSuite('C-001 QA — checkout and delivery in disposable PostgreSQL', () 
     const transport = createConfiguredCommercialMailTransport(brevoEnv, fetchImpl);
     return { fetchImpl, transport };
   }
+
+  it('sends C-002 once from the checkout contact across concurrent workers and later dispatch events', async () => {
+    const operation = await prisma.checkoutOperation.findUniqueOrThrow({ where: { id: operationId } });
+    await completeC001EmailOperation(prisma, settings, operation, order, new Date());
+    const occurredAt = new Date();
+    const shipmentSettings = { ...settings, eventAfter: new Date(occurredAt.valueOf() - 1000) };
+    const event: ShipmentStatusUpdatedEvent = {
+      eventId: shipmentEventIds[0], eventType: 'ShipmentStatusUpdated', version: '1.0.0',
+      timestamp: occurredAt.toISOString(), emitter: 'modulo-ventas',
+      data: { orderId, publicStatus: 'DESPACHADO', trackingNumber: 'shipment-test', estimatedDeliveryDate: null },
+    };
+    const sink = new PrismaShipmentEventSink(prisma);
+    await expect(sink.accept(event)).resolves.toBe('accepted');
+    await expect(sink.accept(event)).resolves.toBe('duplicate');
+    const send = jest.fn().mockResolvedValue({ messageId: 'c002-provider-receipt', httpStatus: 201 });
+    const poll = () => processC002EmailNotice(prisma, shipmentSettings, { send });
+
+    const results = await Promise.all([poll(), poll()]);
+    expect(results.filter(result => result.status === 'sent')).toHaveLength(1);
+    await sink.accept({ ...event, eventId: shipmentEventIds[1] });
+    await expect(poll()).resolves.toMatchObject({ status: 'suppressed', reason: 'previous_dispatch' });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: contactEmail }));
+    await expect(prisma.notificationDelivery.findUnique({
+      where: { type_eventKey: { type: 'SHIPMENT_UPDATE', eventKey: `c002:${orderId}` } },
+    })).resolves.toMatchObject({ state: 'SENT', attemptCount: 1, providerMessageId: 'c002-provider-receipt' });
+  });
 
   it('processes two simultaneous checkout confirmations as one delivery and one provider call', async () => {
     let requests = 0;
