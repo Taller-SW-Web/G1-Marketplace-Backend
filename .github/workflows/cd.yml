@@ -1,0 +1,129 @@
+name: CD · Release, Deploy y APIM
+
+on:
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+concurrency:
+  group: cd-backend-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-production:
+    name: Despliegue a producción (Render SHA)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://g1-marketplace-backend.onrender.com/health
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Desplegar el SHA de main y comprobar que está Live en Render
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: srv-db05v0navr4c73e9mnug
+        run: node scripts/deploy-render-production.mjs
+      - name: Verificar que el servicio responde (/health)
+        run: |
+          for i in $(seq 1 20); do
+            code=$(curl --max-time 10 -s -o /dev/null -w "%{http_code}" https://g1-marketplace-backend.onrender.com/health || true)
+            echo "intento $i: HTTP $code"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 15
+          done
+          echo "::error::/health no respondió 200"
+          exit 1
+
+  release:
+    name: Versionado (SemVer + GitHub Release)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      published: ${{ steps.semrel.outputs.new_release_published }}
+      version: ${{ steps.semrel.outputs.new_release_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - id: semrel
+        uses: cycjimmy/semantic-release-action@v8
+        with:
+          semantic_version: 24
+          extra_plugins: |
+            conventional-changelog-conventionalcommits@8
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  docker-image:
+    name: Publicar Imagen GHCR + SBOM en Release
+    needs: release
+    if: needs.release.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.release.outputs.version }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/taller-sw-web/g1-marketplace-backend:${{ needs.release.outputs.version }}
+            ghcr.io/taller-sw-web/g1-marketplace-backend:latest
+
+  deploy-apim-policies:
+    name: Desplegar Políticas a Azure APIM
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/develop' && contains(join(github.event.commits.*.modified, ','), 'azure-apim/'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar sintaxis XML de políticas
+        run: |
+          sudo apt-get install -y libxml2-utils
+          xmllint --noout azure-apim/policies/api-policy.xml
+      - name: Autenticación en Azure
+        uses: azure/login@v2
+        if: env.AZURE_CREDENTIALS != ''
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+        env:
+          AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+      - name: Desplegar política a Azure APIM
+        if: env.AZURE_CREDENTIALS != ''
+        run: |
+          az apim api policy create \
+            --resource-group rg-marketplace-g1 \
+            --service-name apim-g1-marketplace-20 \
+            --api-id marketplace-api \
+            --xml-file-path azure-apim/policies/api-policy.xml
+        env:
+          AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}

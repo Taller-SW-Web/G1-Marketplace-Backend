@@ -1,9 +1,9 @@
-name: CI candidato · Seguridad
-# Durante la transición se comprueba en la PR que modifica este workflow.
+name: CI · Seguridad
 on:
+  push:
+    branches: [main, develop]
   pull_request:
     branches: [main, develop]
-    paths: ['.github/workflows/ci-security.yml']
   workflow_dispatch:
 permissions:
   contents: read
