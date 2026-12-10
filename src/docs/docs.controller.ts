@@ -1,4 +1,5 @@
 import { Controller, Get, Header, NotFoundException, Param, Res } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -23,20 +24,15 @@ async function listSpecs(): Promise<string[]> {
   return names.filter((name) => SPEC_FILE.test(name)).sort();
 }
 
-const PAGE = `<!doctype html>
-<html lang="es">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Marketplace G1 — Documentación de la API</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css">
-  <style>body{margin:0}</style>
-</head>
-<body>
-  <div id="swagger-ui"></div>
-  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-standalone-preset.js"></script>
-  <script>
+const SWAGGER_CSS_SRI =
+  'sha384-wxLW6kwyHktdDGr6Pv1zgm/VGJh99lfUbzSn6HNHBENZlCN7W602k9VkGdxuFvPn';
+const SWAGGER_BUNDLE_SRI =
+  'sha384-wmyclcVGX/WhUkdkATwhaK1X1JtiNrr2EoYJ+diV3vj4v6OC5yCeSu+yW13SYJep';
+const SWAGGER_PRESET_SRI =
+  'sha384-2YH8WDRaj7V2OqU/trsmzSagmk/E2SutiCsGkdgoQwC9pNUJV1u/141DHB6jgs8t';
+
+const INLINE_STYLE = 'body{margin:0}';
+const INLINE_SCRIPT = `
     fetch('/docs/specs')
       .then(function (r) { return r.json(); })
       .then(function (specs) {
@@ -50,7 +46,38 @@ const PAGE = `<!doctype html>
           tryItOutEnabled: false
         });
       });
-  </script>
+  `;
+
+const sha256Directive = (content: string): string =>
+  `'sha256-${createHash('sha256').update(content).digest('base64')}'`;
+
+export const DOCS_CSP = [
+  "default-src 'none'",
+  `script-src 'self' https://cdn.jsdelivr.net ${sha256Directive(INLINE_SCRIPT)}`,
+  `style-src 'self' https://cdn.jsdelivr.net ${sha256Directive(INLINE_STYLE)}`,
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "font-src 'self' https://cdn.jsdelivr.net",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+const PAGE = `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marketplace G1 — Documentación de la API</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css" integrity="${SWAGGER_CSS_SRI}" crossorigin="anonymous">
+  <style>${INLINE_STYLE}</style>
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js" integrity="${SWAGGER_BUNDLE_SRI}" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-standalone-preset.js" integrity="${SWAGGER_PRESET_SRI}" crossorigin="anonymous"></script>
+  <script>${INLINE_SCRIPT}</script>
 </body>
 </html>`;
 
@@ -59,6 +86,7 @@ export class DocsController {
   @Get()
   @Header('Cache-Control', 'no-store')
   @Header('Content-Type', 'text/html; charset=utf-8')
+  @Header('Content-Security-Policy', DOCS_CSP)
   page(): string {
     return PAGE;
   }
