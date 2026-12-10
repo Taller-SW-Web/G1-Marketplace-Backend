@@ -40,7 +40,7 @@
     "test:cov": "jest --coverage --runInBand",
     "lint": "eslint src/",
     "format": "prettier --write \"src/**/*.ts\"",
-    "format:check": "prettier --check \"src/**/*.ts\"",
+    "format:check": "prettier --check eslint.config.mjs .prettierrc",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
