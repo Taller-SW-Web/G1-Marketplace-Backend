@@ -6,6 +6,13 @@ describe('ReorderService', () => {
   const customerId = '11111111-1111-4111-8111-111111111111';
   const orderId = 'PED-2026-00981';
   const key = '22222222-2222-4222-8222-222222222222';
+  const sourceOrder = {
+    orderId, state: 'PAGADO', total: { amount: 10, currency: 'PEN' }, createdAt: '2026-01-01T00:00:00Z',
+    lines: [
+      { sku: 'SKU-A', description: 'A', quantity: 2 },
+      { sku: 'SKU-B', description: 'B', quantity: 1 },
+    ],
+  };
   const receipt = {
     customerId,
     result: { cartId: 'cart-1', version: 2, added: [{ sku: 'SKU-A', quantity: 1 }], adjustments: [] },
@@ -51,13 +58,7 @@ describe('ReorderService', () => {
       checkoutOperation: { findFirst: jest.fn().mockResolvedValue(null) },
       $transaction: jest.fn((callback: (transaction: unknown) => unknown) => callback(tx)),
     };
-    orders = { getOrderForReorder: jest.fn().mockResolvedValue({
-      orderId, state: 'PAGADO', total: { amount: 10, currency: 'PEN' }, createdAt: '2026-01-01T00:00:00Z',
-      lines: [
-        { sku: 'SKU-A', description: 'A', quantity: 2 },
-        { sku: 'SKU-B', description: 'B', quantity: 1 },
-      ],
-    }) };
+    orders = { getOrderForReorder: jest.fn().mockResolvedValue(sourceOrder) };
     cart = {
       getCurrentCart: jest.fn().mockResolvedValue({ cartId: 'cart-1', version: 1, items: [{ sku: 'SKU-A', quantity: 1 }] }),
       lockOwner: jest.fn().mockResolvedValue(undefined),
@@ -70,7 +71,8 @@ describe('ReorderService', () => {
     service = new ReorderService(prisma as never, orders as never, cart as never, config as never, commerce as never);
   });
 
-  it('previews availability without writing, and leaves room to request more than the checked unit', async () => {
+  it.each(['PAGADO', 'ANULADO'])('previews live availability for a %s order without writing', async (state) => {
+    orders.getOrderForReorder.mockResolvedValueOnce({ ...sourceOrder, state });
     const { data } = await service.preview(customerId, orderId, 'fixture-token');
     expect(data).toEqual([
       expect.objectContaining({ sku: 'SKU-A', status: 'AVAILABLE', maxQuantity: 98, unitPrice: { amount: 25, currency: 'PEN' } }),
@@ -96,7 +98,8 @@ describe('ReorderService', () => {
     expect(commerce.checkSku).toHaveBeenCalledTimes(2);
   });
 
-  it('adds only the selected SKU and safely replays the same selection', async () => {
+  it.each(['PAGADO', 'ANULADO'])('adds only the selected SKU from a %s order and safely replays it', async (state) => {
+    orders.getOrderForReorder.mockResolvedValueOnce({ ...sourceOrder, state });
     const selection = [{ sku: 'SKU-A', quantity: 3, unitPrice: { amount: 25, currency: 'PEN' } }];
     const first = await service.reorder(customerId, orderId, key, 'fixture-token', selection);
     expect(first.data.added).toEqual([{ sku: 'SKU-A', quantity: 3 }]);
@@ -108,7 +111,8 @@ describe('ReorderService', () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
-  it('does not write if the selected SKU belongs to a different order or the price changed', async () => {
+  it.each(['PAGADO', 'ANULADO'])('rejects a foreign SKU or changed price for a %s order', async (state) => {
+    orders.getOrderForReorder.mockResolvedValue({ ...sourceOrder, state });
     const unitPrice = { amount: 20, currency: 'PEN' };
     await expect(service.reorder(customerId, orderId, key, 'fixture-token', [{ sku: 'OTHER', quantity: 1, unitPrice }]))
       .rejects.toMatchObject({ response: { error: { code: 'INVALID_REORDER_SELECTION' } } });
