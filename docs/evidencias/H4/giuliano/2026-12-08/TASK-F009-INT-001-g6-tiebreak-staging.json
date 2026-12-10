@@ -1,0 +1,247 @@
+{
+  "schema": 1,
+  "timestampUtc": "2026-12-09T03:47:45.066Z",
+  "targetOrigin": "https://g1-marketplace-backend-staging.onrender.com",
+  "transport": "public G1 BFF; X-Catalog-Source must be REAL",
+  "checks": {
+    "PASS": 6,
+    "FAIL": 0,
+    "BLOCKED": 0
+  },
+  "status": "PASS",
+  "results": [
+    {
+      "sort": "NAME_ASC",
+      "requested": {
+        "bffPage": 0,
+        "pageSize": 1,
+        "q": "G6 QA Marketplace Desempate"
+      },
+      "providerMappingFromSource": {
+        "g6Pagina": 1,
+        "g6Tamanio": 1,
+        "g6Orden": "NOMBRE_ASC"
+      },
+      "requestId": "eba16745-3fc8-4272-97d5-6cd2ecf06294",
+      "status": 200,
+      "source": "REAL",
+      "cacheControl": "no-store",
+      "requestIdEchoed": true,
+      "durationMs": 2530,
+      "response": {
+        "sort": "NAME_ASC",
+        "page": {
+          "number": 0,
+          "size": 1,
+          "totalElements": 2,
+          "totalPages": 2
+        },
+        "items": [
+          {
+            "productId": "8ad24563-c9da-4305-b650-1dd47a14fffb",
+            "name": "G6 QA Marketplace Desempate",
+            "slug": "g6-qa-marketplace-ord-002"
+          }
+        ]
+      },
+      "outcome": "PASS"
+    },
+    {
+      "sort": "NAME_ASC",
+      "requested": {
+        "bffPage": 1,
+        "pageSize": 1,
+        "q": "G6 QA Marketplace Desempate"
+      },
+      "providerMappingFromSource": {
+        "g6Pagina": 2,
+        "g6Tamanio": 1,
+        "g6Orden": "NOMBRE_ASC"
+      },
+      "requestId": "d3f79fc7-36d9-41ca-ab65-e502c389872a",
+      "status": 200,
+      "source": "REAL",
+      "cacheControl": "no-store",
+      "requestIdEchoed": true,
+      "durationMs": 1119,
+      "response": {
+        "sort": "NAME_ASC",
+        "page": {
+          "number": 1,
+          "size": 1,
+          "totalElements": 2,
+          "totalPages": 2
+        },
+        "items": [
+          {
+            "productId": "93f7f500-077d-432e-be98-31cb9ee0d66d",
+            "name": "G6 QA Marketplace Desempate",
+            "slug": "g6-qa-marketplace-ord-001"
+          }
+        ]
+      },
+      "outcome": "PASS"
+    },
+    {
+      "sort": "NAME_ASC",
+      "requested": {
+        "bffPage": 0,
+        "pageSize": 2,
+        "q": "G6 QA Marketplace Desempate"
+      },
+      "providerMappingFromSource": {
+        "g6Pagina": 1,
+        "g6Tamanio": 2,
+        "g6Orden": "NOMBRE_ASC"
+      },
+      "requestId": "d2cd1b7c-0619-4d11-ab42-6a33cdec4933",
+      "status": 200,
+      "source": "REAL",
+      "cacheControl": "no-store",
+      "requestIdEchoed": true,
+      "durationMs": 777,
+      "response": {
+        "sort": "NAME_ASC",
+        "page": {
+          "number": 0,
+          "size": 2,
+          "totalElements": 2,
+          "totalPages": 1
+        },
+        "items": [
+          {
+            "productId": "8ad24563-c9da-4305-b650-1dd47a14fffb",
+            "name": "G6 QA Marketplace Desempate",
+            "slug": "g6-qa-marketplace-ord-002"
+          },
+          {
+            "productId": "93f7f500-077d-432e-be98-31cb9ee0d66d",
+            "name": "G6 QA Marketplace Desempate",
+            "slug": "g6-qa-marketplace-ord-001"
+          }
+        ]
+      },
+      "outcome": "PASS"
+    },
+    {
+      "sort": "NAME_DESC",
+      "requested": {
+        "bffPage": 0,
+        "pageSize": 1,
+        "q": "G6 QA Marketplace Desempate"
+      },
+      "providerMappingFromSource": {
+        "g6Pagina": 1,
+        "g6Tamanio": 1,
+        "g6Orden": "NOMBRE_DESC"
+      },
+      "requestId": "7c2cdf5e-f77f-4061-8143-712d60014705",
+      "status": 200,
+      "source": "REAL",
+      "cacheControl": "no-store",
+      "requestIdEchoed": true,
+      "durationMs": 732,
+      "response": {
+        "sort": "NAME_DESC",
+        "page": {
+          "number": 0,
+          "size": 1,
+          "totalElements": 2,
+          "totalPages": 2
+        },
+        "items": [
+          {
+            "productId": "8ad24563-c9da-4305-b650-1dd47a14fffb",
+            "name": "G6 QA Marketplace Desempate",
+            "slug": "g6-qa-marketplace-ord-002"
+          }
+        ]
+      },
+      "outcome": "PASS"
+    },
+    {
+      "sort": "NAME_DESC",
+      "requested": {
+        "bffPage": 1,
+        "pageSize": 1,
+        "q": "G6 QA Marketplace Desempate"
+      },
+      "providerMappingFromSource": {
+        "g6Pagina": 2,
+        "g6Tamanio": 1,
+        "g6Orden": "NOMBRE_DESC"
+      },
+      "requestId": "69794539-4832-4129-a06d-f5d975ded2a7",
+      "status": 200,
+      "source": "REAL",
+      "cacheControl": "no-store",
+      "requestIdEchoed": true,
+      "durationMs": 736,
+      "response": {
+        "sort": "NAME_DESC",
+        "page": {
+          "number": 1,
+          "size": 1,
+          "totalElements": 2,
+          "totalPages": 2
+        },
+        "items": [
+          {
+            "productId": "93f7f500-077d-432e-be98-31cb9ee0d66d",
+            "name": "G6 QA Marketplace Desempate",
+            "slug": "g6-qa-marketplace-ord-001"
+          }
+        ]
+      },
+      "outcome": "PASS"
+    },
+    {
+      "sort": "NAME_DESC",
+      "requested": {
+        "bffPage": 0,
+        "pageSize": 2,
+        "q": "G6 QA Marketplace Desempate"
+      },
+      "providerMappingFromSource": {
+        "g6Pagina": 1,
+        "g6Tamanio": 2,
+        "g6Orden": "NOMBRE_DESC"
+      },
+      "requestId": "ae38371f-58c9-4680-8d5e-68d6db09554f",
+      "status": 200,
+      "source": "REAL",
+      "cacheControl": "no-store",
+      "requestIdEchoed": true,
+      "durationMs": 745,
+      "response": {
+        "sort": "NAME_DESC",
+        "page": {
+          "number": 0,
+          "size": 2,
+          "totalElements": 2,
+          "totalPages": 1
+        },
+        "items": [
+          {
+            "productId": "8ad24563-c9da-4305-b650-1dd47a14fffb",
+            "name": "G6 QA Marketplace Desempate",
+            "slug": "g6-qa-marketplace-ord-002"
+          },
+          {
+            "productId": "93f7f500-077d-432e-be98-31cb9ee0d66d",
+            "name": "G6 QA Marketplace Desempate",
+            "slug": "g6-qa-marketplace-ord-001"
+          }
+        ]
+      },
+      "outcome": "PASS"
+    }
+  ],
+  "limits": [
+    "The six reads cover pageSize=1 on pages 0 and 1 plus pageSize=2 on page 0 for both NAME_ASC and NAME_DESC.",
+    "The G1 page index is zero-based; provider.ts maps page + 1 to G6 pagina and forwards pageSize as tamanio.",
+    "The BFF card projection does not expose SKU or price; those values are listed separately from the G6 dataset confirmation.",
+    "X-Catalog-Source=REAL and matching IDs do not independently attest the configured upstream URL, contract revision, grants, deployed SHA, or human acceptance.",
+    "The script sends GET only, omits cookies and authorization, does not call G6 directly, and does not test price sorting."
+  ]
+}

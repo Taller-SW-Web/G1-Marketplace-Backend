@@ -5,8 +5,9 @@ import { G7DispatchTokenProvider } from './g7-dispatch-token.provider';
 
 export interface OrderTracking {
   state: string;
+  stateLabel: string;
   estimatedDelivery?: string;
-  milestones: Array<{ state: string; at: string }>;
+  milestones: Array<{ state: string; label: string; at: string }>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -17,20 +18,29 @@ function validDate(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 64 && Number.isFinite(Date.parse(value));
 }
 
+function normalizeEstimate(value: string): string | undefined {
+  const date = new Date(value);
+  const iso = date.toISOString();
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return iso;
+  // Preserve calendar dates to avoid displaying the previous day in Lima.
+  return iso.slice(0, 10) === value ? value : undefined;
+}
+
 function mapTracking(value: unknown): OrderTracking | null {
   if (!isRecord(value) || typeof value.estado !== 'string' || !value.estado.trim() || value.estado.length > 100 ||
       typeof value.estadoEtiqueta !== 'string' || !value.estadoEtiqueta.trim() || value.estadoEtiqueta.length > 160 ||
-      !(value.fechaProgramada === null || value.fechaProgramada === undefined || validDate(value.fechaProgramada)) ||
       !Array.isArray(value.hitos) || value.hitos.length > 100) return null;
   const milestones: OrderTracking['milestones'] = [];
   for (const item of value.hitos) {
     if (!isRecord(item) || typeof item.estado !== 'string' || !item.estado.trim() || item.estado.length > 100 ||
         typeof item.etiqueta !== 'string' || !item.etiqueta.trim() || item.etiqueta.length > 160 || !validDate(item.fecha)) return null;
-    milestones.push({ state: item.estado, at: new Date(item.fecha).toISOString() });
+    milestones.push({ state: item.estado.trim(), label: item.etiqueta.trim(), at: new Date(item.fecha).toISOString() });
   }
+  const estimatedDelivery = validDate(value.fechaProgramada) ? normalizeEstimate(value.fechaProgramada) : undefined;
   return {
-    state: value.estado,
-    ...(validDate(value.fechaProgramada) ? { estimatedDelivery: new Date(value.fechaProgramada).toISOString() } : {}),
+    state: value.estado.trim(),
+    stateLabel: value.estadoEtiqueta.trim(),
+    ...(estimatedDelivery ? { estimatedDelivery } : {}),
     milestones,
   };
 }

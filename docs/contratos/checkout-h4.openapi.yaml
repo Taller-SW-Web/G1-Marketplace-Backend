@@ -436,7 +436,7 @@ paths:
       operationId: getMyOrderTracking
       tags: [Sales]
       summary: Consultar seguimiento del pedido del titular
-      description: Primero autoriza con Ventas. En modo REAL puede proyectar eventos de envío persistidos sin exponer el inbox.
+      description: Autoriza con Ventas y consulta la fuente configurada. Con G2, muestra el historial desde que existe un despacho.
       parameters:
         - $ref: '#/components/parameters/OrderId'
       responses:
@@ -453,7 +453,7 @@ paths:
             Cache-Control: { $ref: '#/components/headers/NoStore' }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema: { $ref: '#/components/schemas/TrackingPending' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/OrdersForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -526,7 +526,7 @@ paths:
       summary: Volver a agregar al carrito los artículos disponibles de un pedido propio
       description: >-
         Requiere que la recompra esté habilitada en el entorno. Solo acepta pedidos
-        propios en estado PAGADO, EN_PREPARACION, DESPACHADO o ENTREGADO. La misma
+        propios en estado PAGADO, EN_PREPARACION, DESPACHADO, ENTREGADO o ANULADO. La misma
         Idempotency-Key UUID v4 para el mismo titular y pedido reproduce el resultado
         original para la misma selección. Una selección distinta con la misma clave devuelve 409.
         Si el precio cambió desde la vista previa, responde 409 antes de modificar el carrito.
@@ -858,6 +858,7 @@ components:
           required: [state, milestones]
           properties:
             state: { type: string }
+            stateLabel: { type: string, minLength: 1, maxLength: 160, description: Etiqueta pública del estado logístico. }
             trackingNumber: { type: string }
             estimatedDelivery:
               oneOf:
@@ -886,7 +887,18 @@ components:
                 required: [state, at]
                 properties:
                   state: { type: string }
+                  label: { type: string, minLength: 1, maxLength: 160 }
                   at: { type: string, format: date-time }
+    TrackingPending:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code]
+          properties:
+            code: { type: string, enum: [TRACKING_NOT_READY] }
+        orderState: { type: string, enum: [EN_PREPARACION] }
     ShipmentEvent:
       type: object
       required: [eventId, eventType, version, timestamp, emitter, data]

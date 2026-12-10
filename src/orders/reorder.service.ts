@@ -231,7 +231,7 @@ export class ReorderService {
       if (error instanceof ForbiddenException) throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
       throw error;
     });
-    if (order.orderId !== orderId || !['PAGADO', 'EN_PREPARACION', 'DESPACHADO', 'ENTREGADO'].includes(order.state)) {
+    if (order.orderId !== orderId || !['PAGADO', 'EN_PREPARACION', 'DESPACHADO', 'ENTREGADO', 'ANULADO'].includes(order.state)) {
       throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
     }
     if (!order.lines.length) throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });

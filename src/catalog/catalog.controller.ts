@@ -5,7 +5,13 @@ import { CatalogService } from './catalog.service';
 import { CatalogExceptionFilter } from './catalog-exception.filter';
 import { CatalogRequestInterceptor } from './catalog-request.interceptor';
 
-export type CatalogRequest = IncomingMessage & { catalogRequestId: string; requestId?: string };
+export type CatalogRequest = IncomingMessage & {
+  catalogRequestId: string;
+  requestId?: string;
+  qaSimulation?: boolean;
+  qaSimulationRunId?: string;
+  qaSimulationScenario?: 'home' | 'search';
+};
 
 @Controller('api/v1/catalog')
 @UseInterceptors(CatalogRequestInterceptor)
