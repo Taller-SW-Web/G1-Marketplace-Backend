@@ -7,10 +7,10 @@ describe('G5OrdersProvider reorder detail read', () => {
       pedidoId: 'PED-2026-00981', estado: 'PAGADO', fechaCreacion: '2026-11-01T10:00:00Z',
       pago: { total: 99, moneda: 'PEN' },
       items: [
-        { sku: 'SKU-A', descripcion: null, cantidad: 2, precioUnitario: 20 },
+        { sku: 'SKU-A', descripcion: null, cantidad: 2, precioUnitario: 20, productoId: '12345678-1234-1234-1234-123456789abc' },
         { sku: 'SKU-B', cantidad: 1, precioUnitario: 999 },
         { sku: 'SKU-C', cantidad: 1 },
-        { sku: 'SKU-D', cantidad: 1, precioUnitario: -1 },
+        { sku: 'SKU-D', cantidad: 1, precioUnitario: -1, productoId: 'not-a-product-id' },
       ],
       contacto: { email: 'never-return-this@example.test' },
     } }));
@@ -26,7 +26,7 @@ describe('G5OrdersProvider reorder detail read', () => {
     const provider = new G5OrdersProvider(http as never, config as never);
     const result = await provider.getForReorder('PED-2026-00981', 'synthetic-token');
     expect(result.lines).toEqual([
-      { sku: 'SKU-A', quantity: 2, purchaseUnitPrice: { amount: 20, currency: 'PEN' } },
+      { sku: 'SKU-A', quantity: 2, productId: '12345678-1234-1234-1234-123456789abc', purchaseUnitPrice: { amount: 20, currency: 'PEN' } },
       { sku: 'SKU-B', quantity: 1, purchaseUnitPrice: { amount: 999, currency: 'PEN' } },
       { sku: 'SKU-C', quantity: 1 },
       { sku: 'SKU-D', quantity: 1 },

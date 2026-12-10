@@ -26,8 +26,8 @@ describe('G2TrackingProvider', () => {
     }), { status: 200, headers: { 'Cache-Control': 'no-store' } }));
     const result = await provider.getTracking('PED-2026-00001');
     expect(result).toEqual({
-      state: 'DESPACHADO', estimatedDelivery: '2026-12-05T12:00:00.000Z',
-      milestones: [{ state: 'DESPACHADO', at: '2026-12-03T09:00:00.000Z' }],
+      state: 'DESPACHADO', stateLabel: 'En ruta', estimatedDelivery: '2026-12-05T12:00:00.000Z',
+      milestones: [{ state: 'DESPACHADO', label: 'Despachado', at: '2026-12-03T09:00:00.000Z' }],
     });
     const [url, init] = fetchSpy.mock.calls[0] as [URL, RequestInit];
     expect(url.toString()).toBe('https://g2.example.test/api/v1/seguimientos/pedidos/PED-2026-00001');
@@ -46,6 +46,40 @@ describe('G2TrackingProvider', () => {
     expect(JSON.stringify(loggedEvent)).not.toContain(token);
     expect(JSON.stringify(result)).not.toMatch(/distrito|coordenadas|Conductor/u);
   });
+
+  it('keeps calendar dates and separate, repeated logistics milestones', async () => {
+    fetchSpy.mockResolvedValue(Response.json({
+      estado: 'EN_CAMINO', estadoEtiqueta: 'En camino', fechaProgramada: '2026-12-09',
+      hitos: [
+        { estado: 'EN_CAMINO', etiqueta: 'En camino', fecha: '2026-12-07T16:00:00Z' },
+        { estado: 'FALLIDO', etiqueta: 'No entregado, regresando al centro', fecha: '2026-12-07T18:00:00Z' },
+        { estado: 'EN_CAMINO', etiqueta: 'En camino', fecha: '2026-12-09T16:00:00Z' },
+      ],
+    }));
+    await expect(provider.getTracking('PED-2026-00001')).resolves.toEqual({
+      state: 'EN_CAMINO', stateLabel: 'En camino', estimatedDelivery: '2026-12-09',
+      milestones: [
+        { state: 'EN_CAMINO', label: 'En camino', at: '2026-12-07T16:00:00.000Z' },
+        { state: 'FALLIDO', label: 'No entregado, regresando al centro', at: '2026-12-07T18:00:00.000Z' },
+        { state: 'EN_CAMINO', label: 'En camino', at: '2026-12-09T16:00:00.000Z' },
+      ],
+    });
+  });
+
+  it.each([undefined, null, '', 'sin fecha', '2026-02-30'])(
+    'keeps the current state and milestones when the optional estimate is %p',
+    async (fechaProgramada) => {
+      fetchSpy.mockResolvedValue(Response.json({
+        estado: 'EN_CAMINO', estadoEtiqueta: 'En camino', fechaProgramada,
+        hitos: [{ estado: 'EN_CAMINO', etiqueta: 'En camino', fecha: '2026-12-09T16:00:00Z' }],
+      }));
+
+      await expect(provider.getTracking('PED-2026-00001')).resolves.toEqual({
+        state: 'EN_CAMINO', stateLabel: 'En camino',
+        milestones: [{ state: 'EN_CAMINO', label: 'En camino', at: '2026-12-09T16:00:00.000Z' }],
+      });
+    },
+  );
 
   it('maps G2 404 without a dispatch to no tracking, for the controller 202 mapping', async () => {
     fetchSpy.mockResolvedValue(new Response('', { status: 404 }));

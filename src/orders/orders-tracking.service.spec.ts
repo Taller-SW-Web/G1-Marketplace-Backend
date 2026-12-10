@@ -91,12 +91,19 @@ describe('orders shipment tracking on the Ventas summary', () => {
     expect(getG2Tracking.mock.calls[0]).not.toContain(token);
     expect(findMany).not.toHaveBeenCalled();
 
-    getG2Tracking.mockResolvedValueOnce({ state: 'ASIGNADO', milestones: [{ state: 'ASIGNADO', at: '2026-11-26T12:00:00Z' }] });
-    await expect(selected.getMyOrderTracking(buyer, orderId, token)).resolves.toBeNull();
+    getForCustomer.mockResolvedValue({ ...summary, state: 'EN_PREPARACION' });
+    getG2Tracking.mockResolvedValueOnce(null);
+    await expect(selected.getMyOrderTracking(buyer, orderId, token)).resolves.toEqual({ orderState: 'EN_PREPARACION' });
+
+    for (const state of ['PENDIENTE_ASIGNACION', 'ASIGNADO', 'FALLIDO', 'DEVUELTO_A_ORIGEN']) {
+      const tracking = { state, milestones: [{ state, at: '2026-11-26T12:00:00Z' }] };
+      getG2Tracking.mockResolvedValueOnce(tracking);
+      await expect(selected.getMyOrderTracking(buyer, orderId, token)).resolves.toEqual(tracking);
+    }
 
     getForCustomer.mockRejectedValueOnce(new ForbiddenException());
     await expect(selected.getMyOrderTracking('customer-other', orderId, token)).rejects.toBeInstanceOf(ForbiddenException);
-    expect(getG2Tracking).toHaveBeenCalledTimes(2);
+    expect(getG2Tracking).toHaveBeenCalledTimes(6);
 
     getForCustomer.mockResolvedValue(summary);
     getG2Tracking.mockRejectedValueOnce(new ServiceUnavailableException());

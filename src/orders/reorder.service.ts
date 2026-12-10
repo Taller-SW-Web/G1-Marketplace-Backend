@@ -16,7 +16,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { OrdersService } from './orders.service';
 import { planReorder, ReorderEligibility } from './reorder-planner';
 import { REORDER_COMMERCE_PROVIDER, ReorderCommerceProvider, ReorderResult, ReorderSelection, ReorderSkuCheck } from './reorder.types';
-import type { OrderLineProductsService } from './order-line-products.service';
+import { OrderLineProductsService, readCheckoutProductIds } from './order-line-products.service';
 import { CHECKOUT_G6_PIN } from '../checkout/external/g6-checkout.provider';
 
 const customerIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -104,6 +104,15 @@ export class ReorderService {
         (checked.quote.amount !== unitPrice.amount || checked.quote.currency !== unitPrice.currency);
     })) throw new ConflictException({ error: { code: 'REORDER_PRICE_CHANGED' } });
     const planned = planReorder(requestedLines, cartBefore.items, eligibility);
+    const salesProductIds = new Map<string, string | null>();
+    for (const { sku, productId } of order.lines) {
+      if (!productId) continue;
+      const previous = salesProductIds.get(sku);
+      salesProductIds.set(sku, previous === undefined || previous === productId ? productId : null);
+    }
+    const needsCheckoutIds = this.config.get('REORDER_SOURCE') === 'g6' &&
+      planned.toAdd.some(({ sku }) => !salesProductIds.has(sku));
+    const checkoutIds = needsCheckoutIds ? await readCheckoutProductIds(this.prisma, customerId, orderId) : undefined;
 
     try {
       const data = await this.prisma.$transaction(async (tx) => {
@@ -124,9 +133,10 @@ export class ReorderService {
             throw new ServiceUnavailableException({ error: { code: 'COMMERCE_DATA_UNAVAILABLE' } });
           }
           const expectedTotalQuantity = (cartQuantities.get(item.sku) ?? 0) + item.quantity;
+          const productId = salesProductIds.has(item.sku) ? salesProductIds.get(item.sku) : checkoutIds?.get(item.sku);
           await this.cart.addItemInTransaction(
             tx,
-            { customerId, sku: item.sku, quantity: item.quantity },
+            { customerId, sku: item.sku, quantity: item.quantity, ...(productId ? { productId } : {}) },
             async () => check.quote,
             expectedTotalQuantity,
           );
@@ -221,7 +231,7 @@ export class ReorderService {
       if (error instanceof ForbiddenException) throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
       throw error;
     });
-    if (order.orderId !== orderId || !['PAGADO', 'EN_PREPARACION', 'DESPACHADO', 'ENTREGADO'].includes(order.state)) {
+    if (order.orderId !== orderId || !['PAGADO', 'EN_PREPARACION', 'DESPACHADO', 'ENTREGADO', 'ANULADO'].includes(order.state)) {
       throw new NotFoundException({ error: { code: 'ORDER_NOT_AVAILABLE' } });
     }
     if (!order.lines.length) throw new ServiceUnavailableException({ error: { code: 'ORDERS_INTEGRATION_UNAVAILABLE' } });

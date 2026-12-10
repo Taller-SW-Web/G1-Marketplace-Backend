@@ -9,11 +9,20 @@ interface StatusResponse {
 export class HealthController {
   constructor(private readonly health: HealthService) {}
 
-  @Get(['', 'health', 'ready'])
-  async checkReadiness(
+  @Get(['', 'health'])
+  async checkHealth(
     @Res({ passthrough: true }) response: StatusResponse,
   ): Promise<ReadinessResult['body']> {
     const result = await this.health.checkReadiness();
+    response.status(result.httpStatus);
+    return result.body;
+  }
+
+  @Get('ready')
+  async checkReadiness(
+    @Res({ passthrough: true }) response: StatusResponse,
+  ): Promise<ReadinessResult['body']> {
+    const result = await this.health.checkReadiness({ includeDependencies: true });
     response.status(result.httpStatus);
     return result.body;
   }

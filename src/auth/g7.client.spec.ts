@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { httpMetricsRegistry } from '../observability/http-metrics.registry';
 import { G7Client } from './g7.client';
 
 describe('G7Client APIM transport', () => {
@@ -39,5 +40,37 @@ describe('G7Client APIM transport', () => {
     await expect(client.call('auth/login', { correo: 'fixture@example.invalid', contrasena: 'synthetic' }))
       .rejects.toMatchObject({ status: 503, response: { code: 'AUTH_UNAVAILABLE' } });
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('records real elapsed duration in externalMetrics when G7 fetch fails or times out', async () => {
+    httpMetricsRegistry.reset();
+    let now = 1000;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    fetchSpy.mockImplementationOnce(async () => {
+      now = 1125;
+      const err = new Error('timed out');
+      err.name = 'TimeoutError';
+      throw err;
+    });
+
+    try {
+      const client = new G7Client(new ConfigService({
+        G7_API_URL: apiUrl, G7_APIM_SUBSCRIPTION_KEY: apimKey, HTTP_TIMEOUT_MS: 1000,
+      }));
+      await expect(client.call('auth/login', { correo: 'fixture@example.invalid', contrasena: 'synthetic' }))
+        .rejects.toMatchObject({ status: 503, response: { code: 'AUTH_UNAVAILABLE' } });
+
+      const g7Metrics = httpMetricsRegistry.snapshot().externalModules.G7;
+      expect(g7Metrics).toEqual({
+        totalCalls: 1,
+        errors: 1,
+        avgDurationMs: 125,
+        maxDurationMs: 125,
+        lastStatusCode: null,
+      });
+    } finally {
+      nowSpy.mockRestore();
+      httpMetricsRegistry.reset();
+    }
   });
 });

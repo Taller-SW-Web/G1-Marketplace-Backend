@@ -8,6 +8,9 @@ const SAFE_METHOD = /^[A-Z]{1,16}$/u;
 export interface AccessLogRequest {
   method?: string;
   requestId?: string;
+  qaSimulation?: boolean;
+  qaSimulationRunId?: string;
+  qaSimulationScenario?: 'home' | 'search';
   route?: { path?: unknown };
 }
 
@@ -53,6 +56,10 @@ export function createAccessLogMiddleware(
         status: Number.isInteger(response.statusCode) && response.statusCode! >= 100 && response.statusCode! <= 599
           ? response.statusCode
           : 0,
+        ...(request.qaSimulation === true ? {
+          simulation: 'SIMULADA', noG6: true,
+          runId: request.qaSimulationRunId, scenario: request.qaSimulationScenario,
+        } : {}),
         elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
       };
 

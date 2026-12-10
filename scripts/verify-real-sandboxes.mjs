@@ -99,6 +99,7 @@ async function runCheck(baseUrl, check, { token, apiKey, apiKeyHeader = 'api-key
   const headers = {
     Accept: 'application/json',
     'X-Correlation-Id': correlationId,
+    'X-Request-Id': correlationId,
   };
   if (token?.trim() && !check.omitToken) {
     headers.Authorization = `Bearer ${token.trim()}`;

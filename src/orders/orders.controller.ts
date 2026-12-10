@@ -95,9 +95,10 @@ export class OrdersController {
     try {
       const order = await this.orders.getOrderForReorder(customerId, orderId, token);
       if (order.orderId !== orderId) throw new NotFoundException();
+      const lines = order.lines.map(({ productId: _productId, ...line }) => line);
       const data = this.lineProducts
-        ? await this.lineProducts.enrich(customerId, orderId, order.lines)
-        : order.lines;
+        ? await this.lineProducts.enrich(customerId, orderId, lines)
+        : lines;
       return { data };
     } catch (error) {
       this.setRetryAfter(response, error);
@@ -118,10 +119,13 @@ export class OrdersController {
     const { customerId, token } = this.buyerSession(request);
     try {
       const tracking = await this.orders.getMyOrderTracking(customerId, orderId, token);
-      if (tracking) return { data: tracking };
+      if (tracking && 'state' in tracking) return { data: tracking };
 
       response.status(202);
-      return { error: { code: 'TRACKING_NOT_READY' } };
+      return {
+        error: { code: 'TRACKING_NOT_READY' },
+        ...(tracking?.orderState ? { orderState: tracking.orderState } : {}),
+      };
     } catch (error) {
       this.setRetryAfter(response, error);
       throw error;

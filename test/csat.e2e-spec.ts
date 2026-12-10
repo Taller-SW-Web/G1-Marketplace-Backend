@@ -82,7 +82,7 @@ describe('CSAT HTTP -> Sales adapter -> local provider (MOCK identity/persistenc
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('Port');
     const config = { NODE_ENV: 'test', H3_SANDBOX_ENABLED: true, H3_JWT_SECRET: secret,
-      CSAT_INTEGRATION_APPROVED: 'true', CSAT_PROMPT_APPROVED: 'true', HTTP_TIMEOUT_MS: 500,
+      CSAT_INTEGRATION_APPROVED: 'true', CSAT_PROMPT_APPROVED: 'true', HTTP_TIMEOUT_MS: 500, CSAT_SUBMIT_TIMEOUT_MS: 500,
       CSAT_SALES_BASE_URL: `http://127.0.0.1:${address.port}`, CSAT_POSTVENTA_BASE_URL: `http://127.0.0.1:${address.port}`,
       get CSAT_ENABLED() { return enabled ? 'true' : 'false'; } };
     const module = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true,

@@ -30,6 +30,15 @@ describe('plantilla comercial F-033', () => {
     expect(message.text).toContain(config.orderUrl);
   });
 
+  it('escapa markup ejecutable dentro del nombre de un producto', () => {
+    const injected = renderTransactionalEmail({
+      ...confirmation,
+      items: [{ name: '<script>alert(1)</script>', quantity: 1, lineTotalCents: 37980 }],
+    }, config);
+    expect(injected.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(injected.html).not.toContain('<script>');
+  });
+
   it('rechaza una orden que aún no está pagada', () => {
     const created = { ...confirmation, state: 'CREADO' } as unknown as EmailSnapshot;
     expect(() => renderTransactionalEmail(created, config)).toThrow('EMAIL_ORDER_NOT_PAID');
@@ -51,9 +60,51 @@ describe('plantilla comercial F-033', () => {
     expect(reprogrammed.text).toContain(config.trackingUrl);
   });
 
+  it.each([
+    ['ASIGNADO', 'Asignado'],
+    ['EN_CAMINO', 'En camino'],
+    ['INCIDENCIA', 'Incidencia en la entrega'],
+  ] as const)('renderiza %s con semántica equivalente en HTML y texto plano', (state, stateLabel) => {
+    const snapshot = { ...shipment, state } as const satisfies EmailSnapshot;
+    const message = renderTransactionalEmail(snapshot, config);
+
+    expect(message).toEqual(renderTransactionalEmail(snapshot, config));
+    expect(message.payloadVersion).toBe('v1');
+    expect(message.subject).toContain(stateLabel);
+    expect(message.html).toMatch(new RegExp('<th[^>]*>Estado</th>\\s*<td[^>]*>' + stateLabel + '</td>'));
+    expect(message.text).toContain('Estado: ' + stateLabel);
+    expect(message.html).toContain('Ver seguimiento');
+    expect(message.text).toContain('Ver seguimiento: ' + config.trackingUrl);
+  });
+
   it('rechaza URLs con otro origen o parámetros de credenciales', () => {
-    for (const orderUrl of ['https://external.example.invalid/mis-pedidos', `${config.orderUrl}?token=fixture`]) {
+    for (const orderUrl of [
+      'https://external.example.invalid/mis-pedidos',
+      config.orderUrl + '?token=fixture',
+      config.orderUrl + '#token=fixture',
+      'javascript:alert(1)',
+    ]) {
       expect(() => renderTransactionalEmail(confirmation, { ...config, orderUrl })).toThrow('EMAIL_URL_NOT_ALLOWED');
+    }
+  });
+
+  it('rechaza CRLF en los identificadores que se interpolan al asunto', () => {
+    const injectedOrderId = 'PED-DEMO-001\r\nX-Injected: yes';
+    expect(() => renderTransactionalEmail({ ...confirmation, orderId: injectedOrderId }, config)).toThrow('EMAIL_ORDER_INVALID');
+    expect(() => renderTransactionalEmail({ ...shipment, orderId: injectedOrderId }, config)).toThrow('EMAIL_ORDER_INVALID');
+  });
+
+  it('no refleja marcadores sintéticos de destinatario o credencial ajenos al snapshot', () => {
+    const message = renderTransactionalEmail({
+      ...confirmation,
+      recipientEmail: 'qa-marker@example.invalid',
+      accessToken: 'fixture-only-marker',
+    } as unknown as EmailSnapshot, config);
+
+    for (const marker of ['qa-marker@example.invalid', 'fixture-only-marker']) {
+      expect(message.subject).not.toContain(marker);
+      expect(message.html).not.toContain(marker);
+      expect(message.text).not.toContain(marker);
     }
   });
 
