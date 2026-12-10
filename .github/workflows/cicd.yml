@@ -207,7 +207,8 @@ jobs:
   release:
     name: 5. Versionado (SemVer + GitHub Release)
     needs: container-security
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Desactivado durante la transición hacia cd.yml para evitar doble release en main.
+    if: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -235,7 +236,8 @@ jobs:
   docker-image:
     name: 6. Publicar Imagen GHCR + SBOM en Release
     needs: [release, container-security]
-    if: needs.release.outputs.published == 'true'
+    # Desactivado durante la transición hacia cd.yml para evitar doble publicación en main.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
