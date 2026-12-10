@@ -175,6 +175,54 @@ describe('CatalogModule -> real adapter -> local G6 contract HTTP server', () =>
     expect(seen).toHaveLength(1);
   });
 
+  it('SIMULADA: maps provider 503 and timeout, then recovers on the same search', async () => {
+    const requestIds = [
+      '56000000-0000-4000-8000-000000000001',
+      '56000000-0000-4000-8000-000000000002',
+      '56000000-0000-4000-8000-000000000003',
+    ];
+    let attempt = 0;
+    reply = (_req, res) => {
+      attempt += 1;
+      if (attempt === 1) {
+        return json(res, { code: 'PRIVATE_PROVIDER_ERROR', detail: token }, 503);
+      }
+      if (attempt === 2) {
+        timers.push(setTimeout(() => json(res, page()), 2000));
+        return;
+      }
+      json(res, page());
+    };
+
+    const path = '/api/v1/catalog/products?q=SIMULADA-RECUPERACION';
+    const unavailable = await request(app.getHttpServer()).get(path)
+      .set('X-Request-Id', requestIds[0]).expect(503);
+    expect(unavailable.headers['content-type']).toContain('application/problem+json');
+    expect(unavailable.headers['x-catalog-source']).toBe('REAL');
+    expect(unavailable.body).toMatchObject({ code: 'CATALOG_UNAVAILABLE', status: 503, requestId: requestIds[0] });
+    expect(unavailable.body.data).toBeUndefined();
+    expect(JSON.stringify(unavailable.body)).not.toMatch(/PRIVATE_PROVIDER|synthetic-g6/);
+
+    const timedOut = await request(app.getHttpServer()).get(path)
+      .set('X-Request-Id', requestIds[1]).expect(503);
+    expect(timedOut.headers['content-type']).toContain('application/problem+json');
+    expect(timedOut.headers['x-catalog-source']).toBe('REAL');
+    expect(timedOut.body).toMatchObject({ code: 'CATALOG_TIMEOUT', status: 503, requestId: requestIds[1] });
+    expect(timedOut.body.data).toBeUndefined();
+
+    const recovered = await request(app.getHttpServer()).get(path)
+      .set('X-Request-Id', requestIds[2]).expect(200);
+    expect(recovered.headers['x-catalog-source']).toBe('REAL');
+    expect(recovered.headers['x-request-id']).toBe(requestIds[2]);
+    expect(recovered.body.data).toHaveLength(1);
+    expect(recovered.body.page).toMatchObject({ totalElements: 1, totalPages: 1 });
+
+    expect(attempt).toBe(3);
+    expect(seen).toHaveLength(3);
+    expect(seen.map((req) => req.headers['x-correlation-id'])).toEqual(requestIds);
+    expect(seen.every((req) => req.url?.includes('q=SIMULADA-RECUPERACION'))).toBe(true);
+  });
+
   it('does not follow redirects or send the token to another route', async () => {
     reply = (_req, res) => { res.writeHead(302, { Location: '/must-not-receive-token' }); res.end(); };
     await request(app.getHttpServer()).get('/api/v1/catalog/products').expect(503);
