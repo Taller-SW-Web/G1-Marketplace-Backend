@@ -33,6 +33,10 @@ function deliveryTag(id: string): string {
 
 export function readC001EmailSettings(env: NodeJS.ProcessEnv): C001EmailSettings | null {
   if (env.C001_EMAIL_ENABLED !== 'true') return null;
+  return readCheckoutEmailSettings(env);
+}
+
+export function readCheckoutEmailSettings(env: NodeJS.ProcessEnv): C001EmailSettings {
   const encodedKey = env.C001_EMAIL_ENCRYPTION_KEY ?? '';
   const key = Buffer.from(encodedKey, 'base64');
   const origin = URL.parse(env.G1_WEB_ORIGIN ?? '');
@@ -96,7 +100,7 @@ function sealDeliveryRecipient(settings: C001EmailSettings, email: string, order
   return seal(settings, email, deliveryRecipientContext(orderId, customerId));
 }
 
-function openDeliveryRecipient(
+export function openC001DeliveryRecipient(
   settings: C001EmailSettings,
   row: { recipientEmailEncrypted: Uint8Array; externalOrderId: string; customerId: string },
 ): string | null {
@@ -169,7 +173,7 @@ export async function processC001EmailDelivery(queue: Queue, settings: C001Email
   const correlationId = deliveryTag(row.id);
 
   const snapshot = row.confirmationSnapshot;
-  const to = openDeliveryRecipient(settings, row);
+  const to = openC001DeliveryRecipient(settings, row);
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot) ||
       typeof snapshot.checkoutOperationId !== 'string' || !UUID.test(snapshot.checkoutOperationId) ||
       typeof snapshot.completedAt !== 'string' || Number.isNaN(Date.parse(snapshot.completedAt)) ||
