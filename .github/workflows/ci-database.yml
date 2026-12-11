@@ -1,9 +1,9 @@
-name: CI candidato · Base de datos
-# Durante la transición se comprueba en la PR que modifica este workflow.
+name: CI · Base de datos
 on:
+  push:
+    branches: [main, develop]
   pull_request:
     branches: [main, develop]
-    paths: ['.github/workflows/ci-database.yml']
   workflow_dispatch:
 permissions:
   contents: read

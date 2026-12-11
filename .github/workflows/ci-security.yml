@@ -1,10 +1,15 @@
-name: CI candidato · Seguridad
-# Durante la transición se comprueba en la PR que modifica este workflow.
+name: CI · Seguridad
 on:
+  push:
+    branches: [main, develop]
   pull_request:
     branches: [main, develop]
-    paths: ['.github/workflows/ci-security.yml']
   workflow_dispatch:
+    inputs:
+      target_url:
+        description: 'URL HTTPS explícita del entorno de staging G1'
+        required: false
+        default: ''
 permissions:
   contents: read
   security-events: write
@@ -225,7 +230,7 @@ jobs:
           --health-cmd "pg_isready -U g1_auth_test -d g1_auth_h4_test"
           --health-interval 5s --health-timeout 3s --health-retries 10
     env:
-      TARGET_URL: ${{ vars.BACKEND_STAGING_URL || '' }}
+      TARGET_URL: ${{ github.event.inputs.target_url || vars.BACKEND_STAGING_URL || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v7
@@ -287,7 +292,7 @@ jobs:
           if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then exit "$rc"; fi
           docker_host_gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
           zap_target_override=$(TARGET_URL="$TARGET_URL" DOCKER_HOST_GATEWAY="$docker_host_gateway" node -e 'const target = new URL(process.env.TARGET_URL); if (["127.0.0.1", "localhost"].includes(target.hostname)) target.hostname = process.env.DOCKER_HOST_GATEWAY; process.stdout.write(target.origin);')
-          node -e 'const fs=require("node:fs"),path=require("node:path"),yaml=require("js-yaml"); for (const name of fs.readdirSync("docs/contratos").filter(f=>/\.(json|ya?ml)$/i.test(f))) { const file=path.join("docs/contratos",name); const spec=name.endsWith(".json")?JSON.parse(fs.readFileSync(file,"utf8")):yaml.load(fs.readFileSync(file,"utf8")); if(!spec||!spec.openapi||!spec.paths) continue; spec.servers=[{url:process.env.TARGET_URL}]; fs.writeFileSync(path.join("zap-wrk/openapi",name), name.endsWith(".json")?JSON.stringify(spec):yaml.dump(spec)); }'
+          node -e 'const fs=require("node:fs"),path=require("node:path"),yaml=require("js-yaml"); for (const name of fs.readdirSync("docs/contratos").filter(f=>/\.(json|ya?ml)$/i.test(f))) { const file=path.join("docs/contratos",name); const spec=name.endsWith(".json")?JSON.parse(fs.readFileSync(file,"utf8")):yaml.load(fs.readFileSync(file,"utf8")); if(!spec||!spec.openapi||!spec.paths) continue; spec.servers = [{ url: process.env.TARGET_URL }]; fs.writeFileSync(path.join("zap-wrk/openapi",name), name.endsWith(".json")?JSON.stringify(spec):yaml.dump(spec)); }'
           failed=0
           for spec in zap-wrk/openapi/*; do
             name=$(basename "$spec")

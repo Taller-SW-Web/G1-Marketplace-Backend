@@ -1,9 +1,9 @@
-name: CI candidato · Tests
-# Durante la transición se comprueba en la PR que modifica este workflow.
+name: CI · Tests
 on:
+  push:
+    branches: [main, develop]
   pull_request:
     branches: [main, develop]
-    paths: ['.github/workflows/ci-tests.yml']
   workflow_dispatch:
 permissions:
   contents: read
