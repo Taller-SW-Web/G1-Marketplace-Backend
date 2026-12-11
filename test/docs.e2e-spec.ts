@@ -20,13 +20,17 @@ describe('DocsController (e2e)', () => {
     await app.close();
   });
 
-  it('serves the Swagger UI page', async () => {
+  it('serves the Swagger UI page with strict CSP and SRI attributes (OWASP A05)', async () => {
     const response = await request(app.getHttpServer()).get('/docs').expect(200);
     expect(response.headers['content-type']).toContain('text/html');
+    expect(response.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(response.headers['content-security-policy']).not.toContain('unsafe-inline');
+    expect(response.headers['content-security-policy']).not.toContain('unsafe-eval');
     expect(response.text).toContain('SwaggerUIBundle');
     // 'urls' solo se interpreta con el preset standalone y su barra superior; sin ellos Swagger muestra «No API definition provided».
     expect(response.text).toContain('SwaggerUIStandalonePreset');
     expect(response.text).toContain("layout: 'StandaloneLayout'");
+    expect((response.text.match(/integrity="sha384-[A-Za-z0-9+/]+=*" crossorigin="anonymous"/g) ?? []).length).toBe(3);
   });
 
   it('lists the published contracts', async () => {
