@@ -14,6 +14,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CheckoutContactDto } from './dto/contact.dto';
 import { CreateDeliveryAddressDto } from './dto/delivery-address.dto';
 import { ApplyBenefitDto, CreateQuoteDto, PrepareCheckoutDto } from './dto/quote.dto';
+import { isValidCouponCode } from './coupon-code';
 import {
   CheckoutOperationView,
   CheckoutOperationStatusView,
@@ -180,7 +181,7 @@ export class CheckoutService {
     const currentQuote = this.quotes.get(customerId, input.quoteId);
     if (!currentQuote) this.fail(409, 'QUOTE_EXPIRED');
     const couponCode = input.couponCode?.trim() || undefined;
-    if (couponCode && !/^[A-Za-z0-9_-]{3,30}$/.test(couponCode)) {
+    if (couponCode && !isValidCouponCode(couponCode)) {
       this.fail(400, 'INVALID_COUPON_FORMAT');
     }
 
