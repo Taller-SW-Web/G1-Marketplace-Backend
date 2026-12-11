@@ -10,6 +10,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     'CHECKOUT_G6_INTEGRATION_APPROVED', 'CHECKOUT_G6_PRICE_APPROVED', 'CHECKOUT_G6_QUANTITY_APPROVED',
     'CHECKOUT_G6_READONLY_APPROVED', 'CHECKOUT_G6_MULTILINE_ENABLED',
     'CSAT_ENABLED', 'CSAT_INTEGRATION_APPROVED', 'CSAT_PROMPT_APPROVED',
+    'RETURNS_ENABLED', 'RETURNS_INTEGRATION_APPROVED',
   ]) {
     if (!['true', 'false'].includes(String(config[flag] ?? 'false'))) throw new Error(`${flag} must be true or false`);
   }

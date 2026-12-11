@@ -3,7 +3,7 @@ info:
   title: "Marketplace BFF - complete APIM route contract"
   version: "2.0.0"
   description: >-
-    Complete inventory of 72 backend method/path combinations: 46 business operations,
+    Complete inventory of 76 backend method/path combinations: 50 business operations,
     18 deprecated cart aliases, and 8 operational routes. Paths are relative to the
     configured APIM API URL suffix v1; x-backend-path documents exceptional routing.
     Import into the existing API only with the companion routing policy candidate.
@@ -14,7 +14,7 @@ x-apim-api-id: "marketplace-api"
 x-apim-api-url-suffix: "v1"
 x-artifact-scope: "complete-backend-route-inventory"
 x-operation-inventory:
-  business: 46
+  business: 50
   deprecated-cart-aliases: 18
   operational: 8
 x-source-contracts:
@@ -1082,6 +1082,268 @@ paths:
         '403': { $ref: '#/components/responses/OrdersForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/CheckoutConflict' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '503': { $ref: '#/components/responses/CheckoutUnavailable' }
+  "/orders/{orderId}/returns":
+    get:
+      operationId: getOrderReturns
+      tags: [Sales]
+      summary: Consultar si el pedido admite devolución y las devoluciones ya solicitadas
+      description: >-
+        Requiere que las devoluciones estén habilitadas en el entorno. El plazo es de 7 días naturales desde
+        la entrega y lo valida Postventa (G5). La lista solo trae las devoluciones del comprador autenticado
+        para ese pedido, con el estado que informa Postventa.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - CheckoutbearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Elegibilidad y devoluciones del pedido
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [eligibility, returns]
+                    properties:
+                      eligibility:
+                        type: object
+                        required: [eligible]
+                        properties:
+                          eligible: { type: boolean }
+                          reason: { type: string, enum: [ORDER_NOT_DELIVERED, RETURN_WINDOW_EXPIRED] }
+                          deadline: { type: string, format: date-time }
+                      returns:
+                        type: array
+                        items:
+                          type: object
+                          required: [returnId, orderId, type, state, reason, createdAt]
+                          properties:
+                            returnId: { type: string, pattern: '^DEV-[0-9]{4}-[0-9]{4,}$' }
+                            orderId: { type: string }
+                            type: { type: string, enum: [DEVOLUCION_DINERO, CAMBIO] }
+                            state: { type: string, enum: [SOLICITADA, EN_EVALUACION, APROBADA, RECHAZADA, COMPLETADA] }
+                            reason: { type: string, enum: [PRODUCTO_DEFECTUOSO, PRODUCTO_DANADO, PRODUCTO_INCORRECTO, OTRO] }
+                            refundState: { type: string }
+                            createdAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/CheckoutInvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '503': { $ref: '#/components/responses/CheckoutUnavailable' }
+    post:
+      operationId: requestOrderReturn
+      tags: [Sales]
+      summary: Solicitar la devolución o el cambio de productos de un pedido entregado
+      description: >-
+        Requiere un pedido propio ENTREGADO dentro de los 7 días naturales desde la entrega. El cliente elige
+        el SKU y la cantidad; el BFF toma el identificador de producto de la línea que informa Ventas. Los
+        motivos PRODUCTO_DEFECTUOSO, PRODUCTO_DANADO y PRODUCTO_INCORRECTO exigen al menos una evidencia
+        subida antes con la operación de evidencias. Un resultado incierto (502) nunca se reintenta solo:
+        Postventa rechaza una segunda solicitud para las mismas unidades con 409 RETURN_IN_PROGRESS.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - CheckoutbearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, reason, items]
+              properties:
+                type: { type: string, enum: [DEVOLUCION_DINERO, CAMBIO] }
+                reason: { type: string, enum: [PRODUCTO_DEFECTUOSO, PRODUCTO_DANADO, PRODUCTO_INCORRECTO, OTRO] }
+                description: { type: string, maxLength: 2000 }
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [sku, quantity]
+                    properties:
+                      sku: { type: string, pattern: '^[A-Za-z0-9._-]{1,100}$' }
+                      quantity: { type: integer, minimum: 1, maximum: 99 }
+                evidence:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [type, url]
+                    properties:
+                      type: { type: string, enum: [IMAGEN, DOCUMENTO] }
+                      url: { type: string, maxLength: 500 }
+      responses:
+        '201':
+          description: Devolución registrada en estado SOLICITADA
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [returnId, orderId, type, state, reason, createdAt]
+                    properties:
+                      returnId: { type: string, pattern: '^DEV-[0-9]{4}-[0-9]{4,}$' }
+                      orderId: { type: string }
+                      type: { type: string, enum: [DEVOLUCION_DINERO, CAMBIO] }
+                      state: { type: string, enum: [SOLICITADA] }
+                      reason: { type: string, enum: [PRODUCTO_DEFECTUOSO, PRODUCTO_DANADO, PRODUCTO_INCORRECTO, OTRO] }
+                      createdAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/CheckoutInvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/CheckoutConflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '502':
+          description: Resultado por confirmar; consultar las devoluciones del pedido antes de reintentar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '503': { $ref: '#/components/responses/CheckoutUnavailable' }
+  "/orders/{orderId}/returns/evidence":
+    post:
+      operationId: uploadOrderReturnEvidence
+      tags: [Sales]
+      summary: Subir una foto o un PDF como evidencia de una devolución
+      description: >-
+        Acepta image/jpeg, image/png, image/webp o application/pdf de hasta 5 MB. El BFF valida el contenido
+        del archivo y lo envía a Postventa, que devuelve la URL que luego se usa en la solicitud de devolución.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - CheckoutbearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: Evidencia guardada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [type, url]
+                    properties:
+                      type: { type: string, enum: [IMAGEN, DOCUMENTO] }
+                      url: { type: string, maxLength: 500 }
+                      fileName: { type: string }
+                      sizeBytes: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/CheckoutInvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/OrdersRateLimited' }
+        '503': { $ref: '#/components/responses/CheckoutUnavailable' }
+  "/orders/{orderId}/returns/{returnId}":
+    get:
+      operationId: getOrderReturn
+      tags: [Sales]
+      summary: Consultar el estado y el historial de una devolución propia
+      description: >-
+        Devuelve el estado que informa Postventa (SOLICITADA, EN_EVALUACION, APROBADA, RECHAZADA o COMPLETADA),
+        la resolución con su fundamento si fue rechazada y el estado del reembolso. No expone identificadores
+        internos de quien resolvió.
+      security:
+        - ordersSessionCookie: []
+        - ordersSessionCookieProd: []
+        - CheckoutbearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - name: returnId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^DEV-[0-9]{4}-[0-9]{4,}$' }
+      responses:
+        '200':
+          description: Detalle de la devolución
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [returnId, orderId, type, state, reason, createdAt, items, evidenceCount, history]
+                    properties:
+                      returnId: { type: string }
+                      orderId: { type: string }
+                      type: { type: string, enum: [DEVOLUCION_DINERO, CAMBIO] }
+                      state: { type: string, enum: [SOLICITADA, EN_EVALUACION, APROBADA, RECHAZADA, COMPLETADA] }
+                      reason: { type: string, enum: [PRODUCTO_DEFECTUOSO, PRODUCTO_DANADO, PRODUCTO_INCORRECTO, OTRO] }
+                      refundState: { type: string }
+                      description: { type: string }
+                      createdAt: { type: string, format: date-time }
+                      evidenceCount: { type: integer, minimum: 0 }
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [productId, quantity]
+                          properties:
+                            productId: { type: string }
+                            quantity: { type: integer, minimum: 1 }
+                      resolution:
+                        type: object
+                        required: [decision, resolutionType]
+                        properties:
+                          decision: { type: string, enum: [APROBADA, RECHAZADA] }
+                          resolutionType: { type: string, enum: [CAMBIO, REEMBOLSO, RECHAZO] }
+                          rationale: { type: string }
+                          resolvedAt: { type: string, format: date-time }
+                          requiresPhysicalReturn: { type: boolean }
+                          refund:
+                            type: object
+                            required: [state]
+                            properties:
+                              state: { type: string }
+                              amount: { type: number }
+                              currency: { type: string }
+                      history:
+                        type: array
+                        items:
+                          type: object
+                          required: [state, actor, at]
+                          properties:
+                            state: { type: string, enum: [SOLICITADA, EN_EVALUACION, APROBADA, RECHAZADA, COMPLETADA] }
+                            actor: { type: string }
+                            at: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/CheckoutInvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/OrdersRateLimited' }
         '503': { $ref: '#/components/responses/CheckoutUnavailable' }
   "/webhooks/ventas/envios":
