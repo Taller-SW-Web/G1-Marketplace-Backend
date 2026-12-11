@@ -13,7 +13,7 @@
 
 ### Backend (BFF NestJS)
 - [`src/observability/sentry-reporter.ts`](../../../../src/observability/sentry-reporter.ts): cliente oficial HTTPS de Envelopes de Sentry (`POST /api/<projectId>/envelope/` + `X-Sentry-Auth`) sin dependencias adicionales en producción, con validación estricta de DSN HTTPS, redacción automática de PII/secretos (`Bearer`, JWT, correos, cookies/tokens), parseo seguro de stack frames y degradación silenciosa si Sentry no responde o no está configurado.
-- [`src/http/api-error.filter.ts`](../../../../src/http/api-error.filter.ts) y [`src/main.ts`](../../../../src/main.ts): reportan automáticamente excepciones `HTTP >= 500` (omitiendo errores 4xx esperados), `unhandledRejection` y `uncaughtExceptionMonitor` con etiquetas `service`, `route` (sin query), `method`, `http_status`, `request_id` y `error_code`.
+- [`src/http/api-error.filter.ts`](../../../../src/http/api-error.filter.ts) y [`src/main.ts`](../../../../src/main.ts): reportan automáticamente excepciones `HTTP >= 500` (omitiendo errores 4xx esperados), `unhandledRejection` y `uncaughtException` (esperando el envío con límite acotado de tiempo antes de salir con código `1`) con etiquetas `service`, `route` (sin query), `method`, `http_status`, `request_id` y `error_code`.
 - [`scripts/verify-sentry-o5.mjs`](../../../../scripts/verify-sentry-o5.mjs): herramienta opt-in de verificación controlada (`--count 1..10`) para validar el envío real a Sentry sin almacenar el DSN en el repositorio ni imprimir secretos en logs.
 
 ### Frontend (Next.js 16)

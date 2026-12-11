@@ -168,31 +168,94 @@ describe('O5 — Sentry error reporter (Backend)', () => {
     }
   });
 
-  it('registerSentryProcessErrorHandlers terminates process with exit(1) on unhandledRejection and observes uncaughtExceptionMonitor', async () => {
-    const emitter = new EventEmitter();
-    const exitSpy = jest.fn();
-    const captureSpy = jest.fn(async () => ({ sent: true, eventId: 'evt-1', httpStatus: 200 }));
+  it('registerSentryProcessErrorHandlers waits for Sentry delivery before exit(1) on uncaughtException and unhandledRejection', async () => {
+    // 1) uncaughtException espera a que concluya el envío antes de salir con código 1.
+    const emitter1 = new EventEmitter();
+    const exitSpy1 = jest.fn();
+    let resolveUncaught!: () => void;
+    const captureSpy1 = jest.fn(
+      () =>
+        new Promise<{ sent: boolean; eventId: string; httpStatus: number }>((resolve) => {
+          resolveUncaught = () => resolve({ sent: true, eventId: 'evt-uncaught', httpStatus: 200 });
+        }),
+    );
 
     registerSentryProcessErrorHandlers(
-      emitter,
-      exitSpy,
-      captureSpy as unknown as typeof captureExceptionToSentry,
+      emitter1,
+      exitSpy1,
+      captureSpy1 as unknown as typeof captureExceptionToSentry,
+      500,
     );
 
     const fatalErr = new Error('Uncaught crash');
-    emitter.emit('uncaughtExceptionMonitor', fatalErr);
-    expect(captureSpy).toHaveBeenCalledWith(fatalErr, { route: 'process.uncaughtException' });
-    expect(exitSpy).not.toHaveBeenCalled();
+    emitter1.emit('uncaughtException', fatalErr);
+    emitter1.emit('uncaughtException', new Error('Duplicate fatal ignored'));
+    await new Promise((r) => setImmediate(r));
+    expect(captureSpy1).toHaveBeenCalledTimes(1);
+    expect(captureSpy1).toHaveBeenCalledWith(fatalErr, { route: 'process.uncaughtException' });
+    expect(exitSpy1).not.toHaveBeenCalled();
+
+    resolveUncaught();
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    expect(exitSpy1).toHaveBeenCalledTimes(1);
+    expect(exitSpy1).toHaveBeenCalledWith(1);
+
+    // 2) unhandledRejection también espera al envío y termina con código 1.
+    const emitter2 = new EventEmitter();
+    const exitSpy2 = jest.fn();
+    let resolveRejection!: () => void;
+    const captureSpy2 = jest.fn(
+      () =>
+        new Promise<{ sent: boolean; eventId: string; httpStatus: number }>((resolve) => {
+          resolveRejection = () => resolve({ sent: true, eventId: 'evt-rej', httpStatus: 200 });
+        }),
+    );
+
+    registerSentryProcessErrorHandlers(
+      emitter2,
+      exitSpy2,
+      captureSpy2 as unknown as typeof captureExceptionToSentry,
+      500,
+    );
 
     const rejectionErr = new Error('Unhandled promise failure');
-    emitter.emit('unhandledRejection', rejectionErr);
-    emitter.emit('unhandledRejection', new Error('Duplicate rejection ignored'));
+    emitter2.emit('unhandledRejection', rejectionErr);
+    await new Promise((r) => setImmediate(r));
+    expect(captureSpy2).toHaveBeenCalledWith(rejectionErr, { route: 'process.unhandledRejection' });
+    expect(exitSpy2).not.toHaveBeenCalled();
 
+    resolveRejection();
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));
+    expect(exitSpy2).toHaveBeenCalledTimes(1);
+    expect(exitSpy2).toHaveBeenCalledWith(1);
 
-    expect(captureSpy).toHaveBeenCalledWith(rejectionErr, { route: 'process.unhandledRejection' });
-    expect(exitSpy).toHaveBeenCalledTimes(1);
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    // 3) Si el envío se cuelga, el límite de tiempo fuerza exit(1) una sola vez sin colgar el proceso.
+    const emitter3 = new EventEmitter();
+    const exitSpy3 = jest.fn();
+    let resolveSlow!: () => void;
+    const slowCapture = jest.fn(
+      () =>
+        new Promise<{ sent: boolean }>((resolve) => {
+          resolveSlow = () => resolve({ sent: false });
+        }),
+    );
+
+    registerSentryProcessErrorHandlers(
+      emitter3,
+      exitSpy3,
+      slowCapture as unknown as typeof captureExceptionToSentry,
+      25,
+    );
+
+    emitter3.emit('uncaughtException', new Error('Slow Sentry transport'));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(exitSpy3).toHaveBeenCalledTimes(1);
+    expect(exitSpy3).toHaveBeenCalledWith(1);
+
+    resolveSlow();
+    await new Promise((r) => setImmediate(r));
+    expect(exitSpy3).toHaveBeenCalledTimes(1);
   });
 });

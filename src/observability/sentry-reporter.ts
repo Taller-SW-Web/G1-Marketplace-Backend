@@ -260,42 +260,52 @@ export async function captureExceptionToSentry(
 
 export interface ProcessErrorEmitter {
   on(event: 'unhandledRejection', listener: (reason: unknown) => void): unknown;
-  on(event: 'uncaughtExceptionMonitor', listener: (error: Error) => void): unknown;
+  on(event: 'uncaughtException', listener: (error: Error) => void): unknown;
 }
 
 /**
- * Registra captura en Sentry para rechazos no manejados y excepciones fatales sin impedir
- * que Node termine el proceso en estado inválido:
- * - `uncaughtExceptionMonitor` observa sin alterar el cierre por defecto de Node.
- * - `unhandledRejection` envía el evento (acotado al timeout de Sentry) y siempre termina
- *   el proceso con código 1 para preservar el comportamiento fail-fast de Node 15+.
+ * Registra captura en Sentry para rechazos no manejados (`unhandledRejection`) y excepciones
+ * fatales (`uncaughtException`), esperando el envío con límite de tiempo acotado (`maxWaitMs`)
+ * y terminando siempre el proceso con código 1 para no dejar Node en estado inconsistente.
  */
 export function registerSentryProcessErrorHandlers(
   proc: ProcessErrorEmitter = process,
   onFatalExit: (code: number) => void = (code) => process.exit(code),
   captureFn: typeof captureExceptionToSentry = captureExceptionToSentry,
+  maxWaitMs: number = SENTRY_TIMEOUT_MS + 500,
 ): void {
   let fatalExitScheduled = false;
+  let exitCalled = false;
 
-  proc.on('unhandledRejection', (reason) => {
+  const finishWithExit = (): void => {
+    if (exitCalled) return;
+    exitCalled = true;
+    onFatalExit(1);
+  };
+
+  const handleFatalError = (route: string, error: unknown): void => {
     if (fatalExitScheduled) return;
     fatalExitScheduled = true;
 
     const fallbackTimer = setTimeout(() => {
-      onFatalExit(1);
-    }, SENTRY_TIMEOUT_MS + 500);
+      finishWithExit();
+    }, maxWaitMs);
     fallbackTimer.unref?.();
 
     void Promise.resolve()
-      .then(() => captureFn(reason, { route: 'process.unhandledRejection' }))
+      .then(() => captureFn(error, { route }))
       .catch(() => undefined)
       .finally(() => {
         clearTimeout(fallbackTimer);
-        onFatalExit(1);
+        finishWithExit();
       });
+  };
+
+  proc.on('unhandledRejection', (reason) => {
+    handleFatalError('process.unhandledRejection', reason);
   });
 
-  proc.on('uncaughtExceptionMonitor', (error) => {
-    void captureFn(error, { route: 'process.uncaughtException' });
+  proc.on('uncaughtException', (error) => {
+    handleFatalError('process.uncaughtException', error);
   });
 }
