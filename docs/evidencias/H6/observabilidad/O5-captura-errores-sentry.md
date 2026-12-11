@@ -1,6 +1,6 @@
 # Evidencia O5 · Captura de errores del Frontend y del BFF con Sentry y alerta ante picos
 
-- **Responsable:** Andrés Morales (`@andreus710`)
+- **Responsable:** Responsable de Observabilidad (G1 Marketplace)
 - **Categoría:** Observabilidad · **O5** (`Errores del Frontend y del BFF` con Sentry + regla de alerta ante picos)
 - **PRs de implementación:**
   - Backend: [G1-Marketplace-Backend#600](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/pull/600) (`feat/h6-o5-sentry-error-capture`, CI 16/16 en verde)
@@ -33,7 +33,7 @@
 - **Monitor:** `O5 - Pico de errores BFF (>5 en 5m)` sobre `g1-marketplace-backend` (`All Environments`).
 - **Métrica y ventana:** `Number of Errors` (`Errors`, `count`), intervalo `5 minutes`.
 - **Umbrales:** prioridad **High** `> 5` errores en 5 min (prioridad **Medium** `> 3`), con resolución automática al normalizarse (`Default`).
-- **Responsable y notificación:** asignado a `@andreus710` con notificación por correo electrónico conectada y enlazada al runbook [`runbook-alertas.md`](./runbook-alertas.md).
+- **Responsable y notificación:** asignado al responsable técnico de guardia Backend con notificación por correo electrónico conectada y enlazada al runbook [`runbook-alertas.md`](./runbook-alertas.md).
 
 ---
 

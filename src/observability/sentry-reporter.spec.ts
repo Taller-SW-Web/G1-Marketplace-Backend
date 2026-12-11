@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { ArgumentsHost, HttpException, ServiceUnavailableException } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import { ApiErrorFilter } from '../http/api-error.filter';
@@ -6,6 +7,7 @@ import {
   captureExceptionToSentry,
   parseSentryDsn,
   parseStackFrames,
+  registerSentryProcessErrorHandlers,
   scrubSensitiveText,
 } from './sentry-reporter';
 
@@ -164,5 +166,33 @@ describe('O5 — Sentry error reporter (Backend)', () => {
       if (prevEnabled === undefined) delete process.env.SENTRY_ENABLED;
       else process.env.SENTRY_ENABLED = prevEnabled;
     }
+  });
+
+  it('registerSentryProcessErrorHandlers terminates process with exit(1) on unhandledRejection and observes uncaughtExceptionMonitor', async () => {
+    const emitter = new EventEmitter();
+    const exitSpy = jest.fn();
+    const captureSpy = jest.fn(async () => ({ sent: true, eventId: 'evt-1', httpStatus: 200 }));
+
+    registerSentryProcessErrorHandlers(
+      emitter,
+      exitSpy,
+      captureSpy as unknown as typeof captureExceptionToSentry,
+    );
+
+    const fatalErr = new Error('Uncaught crash');
+    emitter.emit('uncaughtExceptionMonitor', fatalErr);
+    expect(captureSpy).toHaveBeenCalledWith(fatalErr, { route: 'process.uncaughtException' });
+    expect(exitSpy).not.toHaveBeenCalled();
+
+    const rejectionErr = new Error('Unhandled promise failure');
+    emitter.emit('unhandledRejection', rejectionErr);
+    emitter.emit('unhandledRejection', new Error('Duplicate rejection ignored'));
+
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+
+    expect(captureSpy).toHaveBeenCalledWith(rejectionErr, { route: 'process.unhandledRejection' });
+    expect(exitSpy).toHaveBeenCalledTimes(1);
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 });

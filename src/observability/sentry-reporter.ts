@@ -257,3 +257,45 @@ export async function captureExceptionToSentry(
     return { sent: false, eventId };
   }
 }
+
+export interface ProcessErrorEmitter {
+  on(event: 'unhandledRejection', listener: (reason: unknown) => void): unknown;
+  on(event: 'uncaughtExceptionMonitor', listener: (error: Error) => void): unknown;
+}
+
+/**
+ * Registra captura en Sentry para rechazos no manejados y excepciones fatales sin impedir
+ * que Node termine el proceso en estado inválido:
+ * - `uncaughtExceptionMonitor` observa sin alterar el cierre por defecto de Node.
+ * - `unhandledRejection` envía el evento (acotado al timeout de Sentry) y siempre termina
+ *   el proceso con código 1 para preservar el comportamiento fail-fast de Node 15+.
+ */
+export function registerSentryProcessErrorHandlers(
+  proc: ProcessErrorEmitter = process,
+  onFatalExit: (code: number) => void = (code) => process.exit(code),
+  captureFn: typeof captureExceptionToSentry = captureExceptionToSentry,
+): void {
+  let fatalExitScheduled = false;
+
+  proc.on('unhandledRejection', (reason) => {
+    if (fatalExitScheduled) return;
+    fatalExitScheduled = true;
+
+    const fallbackTimer = setTimeout(() => {
+      onFatalExit(1);
+    }, SENTRY_TIMEOUT_MS + 500);
+    fallbackTimer.unref?.();
+
+    void Promise.resolve()
+      .then(() => captureFn(reason, { route: 'process.unhandledRejection' }))
+      .catch(() => undefined)
+      .finally(() => {
+        clearTimeout(fallbackTimer);
+        onFatalExit(1);
+      });
+  });
+
+  proc.on('uncaughtExceptionMonitor', (error) => {
+    void captureFn(error, { route: 'process.uncaughtException' });
+  });
+}
