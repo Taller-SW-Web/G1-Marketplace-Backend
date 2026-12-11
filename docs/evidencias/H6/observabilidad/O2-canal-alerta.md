@@ -1,6 +1,6 @@
 # Evidencia O2 · Canal de alerta con responsable definido
 
-- **Responsable / Owner técnico de alerta:** Andrés Morales (`@andreus710`)
+- **Responsable / Owner técnico de alerta:** Responsable de Observabilidad / guardia Backend (G1 Marketplace)
 - **Categoría:** Observabilidad · **O2** (`Canal de alerta con responsable`)
 - **Procedimiento de atención:** [`runbook-alertas.md`](./runbook-alertas.md) y [`TASK-TRANS-S05-OPS-001-observabilidad-as-built.md`](../TASK-TRANS-S05-OPS-001-observabilidad-as-built.md)
 - **Fecha y hora:** `2026-12-11` (`08:59` – `09:42` hora Lima / `13:59` – `14:42` UTC)
@@ -11,14 +11,15 @@
 
 | Canal | Origen de la alerta | Destinatarios / Responsable | Qué notifica |
 |---|---|---|---|
-| **Discord del equipo (`#alertas-g1`)** | Integración nativa **UptimeRobot → Discord** (webhook almacenado solo en UptimeRobot, nunca en el repo) | Equipo G1 · Owner técnico: **Andrés Morales (`@andreus710`)** | Caída (`DOWN`) y recuperación (`UP`) de `G1 Marketplace BFF (/health)` y `G1 Marketplace Frontend (Vercel)` cada 5 min |
-| **Correo electrónico del responsable** | Contacto **E-mail** activo en UptimeRobot + alertas de **Sentry** (O5) | **Andrés Morales (`@andreus710`)** | Incidentes de disponibilidad, recuperación y picos de errores `> 5` en 5 min |
-| **GitHub Issues (`[ALERTA-OPS]`)** | Workflow [`.github/workflows/observability-alert.yml`](../../../../.github/workflows/observability-alert.yml) (cada 15 min en `main`) | Asignación automática a **`@andreus710`** | Fallo de `/health`, BD desconectada, latencia `> 3000 ms`, caída de `/metrics` o tasa `5xx > 5 %` (ventana 15 min) |
+| **Discord del equipo (`#alertas-g1`)** | Integración nativa **UptimeRobot → Discord** (webhook almacenado solo en UptimeRobot, nunca en el repo) | Equipo G1 · Owner técnico: guardia Backend / Observabilidad | Caída (`DOWN`) y recuperación (`UP`) de `G1 Marketplace BFF (/health)` y `G1 Marketplace Frontend (Vercel)` cada 5 min |
+| **Correo electrónico del responsable** | Contacto **E-mail** activo en UptimeRobot + alertas de **Sentry** (O5) | Responsable técnico de Observabilidad | Incidentes de disponibilidad, recuperación y picos de errores `> 5` en 5 min |
+| **GitHub Issues (`[ALERTA-OPS]`)** | Workflow [`.github/workflows/observability-alert.yml`](../../../../.github/workflows/observability-alert.yml) (activo en `main` desde `2026-12-04`) | Owner técnico configurado en el workflow | Fallo de `/health`, BD desconectada, latencia `> 3000 ms`, caída de `/metrics` o tasa `5xx > 5 %` (ventana 15 min) |
 
-### Regla operativa de atención
-1. Cuando llega una alerta a **`#alertas-g1`** o correo, **`@andreus710`** (o guardia Backend designada) registra hora Lima/UTC y `X-Request-Id`.
+### Regla operativa de atención (consistente con `runbook-alertas.md`)
+1. Cuando llega una alerta a **`#alertas-g1`**, correo o Issue `[ALERTA-OPS]`, el responsable de guardia registra hora Lima/UTC, servicio/entorno y `X-Request-Id`.
 2. Valida `GET /health` y `GET /ready`, consulta logs JSON (`http_access`) en Render filtrando por `requestId` y revisa errores en Sentry.
-3. Si el fallo corresponde a un despliegue reciente, ejecuta el rollback en Render/Vercel y verifica la notificación de recuperación (`Monitor is UP`).
+3. Si el fallo corresponde a un despliegue reciente, aplica el procedimiento de [`runbook-alertas.md`](./runbook-alertas.md) y verifica la notificación de recuperación (`Monitor is UP`).
+4. **Límite de alcance:** esta evidencia acredita la activación de canales y la recepción real en `#alertas-g1` (**O2**); la prueba provocada formal + recuperación (**O6**) y el ensayo de rollback bajo el runbook se documentan en su acta propia.
 
 ---
 

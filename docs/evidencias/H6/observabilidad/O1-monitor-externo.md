@@ -1,6 +1,6 @@
 # Evidencia O1 · Monitor externo de disponibilidad (BFF `/health` y Frontend)
 
-- **Responsable:** Andrés Morales (`@andreus710`)
+- **Responsable:** Responsable técnico de Observabilidad (G1 Marketplace)
 - **Categoría:** Observabilidad · **O1** (`Monitoreo externo de disponibilidad del BFF y del sitio`)
 - **Herramienta:** UptimeRobot (plan gratuito, sondeo externo cada 5 minutos) + respaldo automatizado en GitHub Actions (`.github/workflows/observability-alert.yml`)
 - **Fecha y hora:** `2026-12-11` (`08:59` – `09:48` hora Lima / `13:59` – `14:48` UTC)
