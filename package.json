@@ -38,7 +38,9 @@
     "test:cart-checkout:e2e": "jest --config ./test/jest-e2e.json --runInBand test/cart-checkout-integration.e2e-spec.ts",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage --runInBand",
-    "lint": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src/",
+    "format": "prettier --write \"src/**/*.ts\"",
+    "format:check": "prettier --check eslint.config.mjs .prettierrc",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
@@ -47,6 +49,8 @@
     "prisma:studio": "prisma studio",
     "prisma:validate": "prisma validate",
     "test:g6:contract": "jest --config ./test/jest-e2e.json --runInBand test/catalog-g6-contract.e2e-spec.ts test/catalog-g6-demo.e2e-spec.ts",
+    "start:catalog-f007-simulation": "node dist/catalog/f007-simulation.main.js",
+    "test:catalog-f007-simulation": "jest --runInBand --runTestsByPath src/catalog/f007-simulation.spec.ts",
     "test:g6:commerce-adapter:offline": "jest --runInBand --runTestsByPath src/catalog/g6-commerce.adapter.spec.ts src/catalog/g6-availability.mapper.spec.ts",
     "test:g6:pinned-offline": "jest --runInBand --runTestsByPath test/g6-pinned-openapi.spec.ts",
     "test:g6:probe": "node --test scripts/check-g6.test.mjs",
@@ -54,6 +58,7 @@
     "check:wishlist:g6": "ts-node scripts/check-wishlist-g6.ts",
     "check:g6:azure": "node scripts/check-g6-azure.mjs",
     "check:catalog:h4": "node scripts/catalog-h4/check.mjs",
+    "check:catalog:f006-featured-real": "node scripts/catalog-h4/check-f006-featured-real.mjs",
     "test:catalog:h4:checks": "node --test scripts/catalog-h4/check.test.mjs",
     "measure:g6:h4": "node scripts/catalog-h4/measure-g6.mjs",
     "test:catalog:h4:timings": "node --test scripts/catalog-h4/timings.test.mjs",
@@ -99,6 +104,7 @@
   },
   "devDependencies": {
     "@apidevtools/swagger-cli": "4.0.4",
+    "@eslint/js": "^10.0.1",
     "@nestjs/cli": "^11.0.24",
     "@nestjs/testing": "^11.2.7",
     "@swc/core": "^1.16.18",
@@ -111,11 +117,15 @@
     "@types/supertest": "^6.0.3",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.2.0",
     "jest": "^30.5.2",
     "js-yaml": "^4.3.2",
+    "prettier": "^3.10.2",
     "supertest": "^7.1.4",
     "ts-node": "^10.9.2",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.75.0"
   },
   "overrides": {
     "@nestjs/platform-express": {

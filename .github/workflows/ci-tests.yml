@@ -1,0 +1,149 @@
+name: CI · Tests
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    name: CI candidato · Tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        node: ['22', '24']
+    env:
+      NODE_ENV: test
+      USE_MOCKS: 'true'
+      AUTH_ISSUER: https://security.example.test
+      AUTH_JWKS_URL: https://security.example.test/jwks
+      DATABASE_URL: postgresql://unused:unused@127.0.0.1:1/not_connected
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run prisma:generate
+      # Jest coverage already runs the pinned spec and Sales adapter .spec.ts suites.
+      - run: npm run test:cov
+      - name: Contratos y pruebas E2E
+        run: |
+          npm run check:apim:v1
+          npm run check:apim:v1:rewrite
+          npm run test:e2e
+          npm run test:mock-auth
+          npm run test:g6:probe
+          npm run test:g7:kit
+          npm run test:bff:kit
+          npm run test:compra:kit
+      - name: Validar OpenAPI y el contrato generado
+        run: |
+          npm run docs:validate
+          npm run docs:openapi
+          git diff --exit-code -- docs/contratos/openapi-h3.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-candidate-coverage-node-${{ matrix.node }}
+          path: |
+            coverage/coverage-summary.json
+            coverage/lcov.info
+          if-no-files-found: warn
+          retention-days: 30
+
+  g7-prism-contract:
+    name: CI candidato · Contrato G7 (Prism)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Test against the pinned G7 1.0.0 contract (MOCK)
+        run: |
+          spec="$RUNNER_TEMP/g7-openapi.yaml"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/Taller-SW-Web/Modulo-de-Seguridad/1b8f2e35448075a6c396b70fdd4ec1d5b1aa9201/specs/openapi.yaml -o "$spec"
+          echo "61bf8deb1803b1eb332b55a28b5d73d917654c1229215b2b4ebb51b82796d435  $spec" | sha256sum -c -
+          npm exec --yes --package=@stoplight/prism-cli@5.16.0 -- prism mock "$spec" -h 127.0.0.1 -p 4010 > "$RUNNER_TEMP/g7-prism.log" 2>&1 &
+          prism_pid=$!
+          trap 'kill "$prism_pid" 2>/dev/null || true' EXIT
+          if ! curl -fsS --retry 45 --retry-delay 1 --retry-connrefused --max-time 3 http://127.0.0.1:4010/auth/.well-known/jwks.json -o /dev/null; then
+            cat "$RUNNER_TEMP/g7-prism.log"
+            exit 1
+          fi
+          node --test test/g7-prism-contract.test.mjs
+
+  perf-smoke:
+    name: CI candidato · Smoke de Performance (p95 <= umbral)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pruebas
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: g1_auth_test
+          POSTGRES_PASSWORD: temporary_h5_ci_only
+          POSTGRES_DB: g1_auth_h4_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U g1_auth_test -d g1_auth_h4_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      PERF_TARGET_URL: ${{ vars.BACKEND_STAGING_URL || '' }}
+      PERF_REQUESTS: '30'
+      PERF_CONCURRENCY: '5'
+      PERF_MAX_P95_MS: '1500'
+      PERF_MAX_ERROR_RATE: '0.01'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Levantar entorno efímero propio de G1 (si BACKEND_STAGING_URL no está configurada)
+        if: env.PERF_TARGET_URL == ''
+        env:
+          NODE_ENV: test
+          PORT: '10000'
+          USE_MOCKS: 'true'
+          AUTH_ISSUER: https://security.example.test
+          AUTH_JWKS_URL: https://security.example.test/jwks
+          DATABASE_URL: postgresql://g1_auth_test:temporary_h5_ci_only@127.0.0.1:5432/g1_auth_h4_test?schema=public
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx prisma db push --skip-generate
+          nohup node dist/main.js > /tmp/g1-perf-backend.log 2>&1 &
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:10000/health || echo "000")
+            if [ "$code" = "200" ]; then
+              echo "PERF_TARGET_URL=http://127.0.0.1:10000" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 3
+          done
+          cat /tmp/g1-perf-backend.log || true
+          exit 1
+      - name: Ejecutar smoke de performance con umbrales bloqueantes
+        run: node scripts/perf-smoke.mjs
+      - name: Archivar reporte JSON de performance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-candidate-perf-smoke-report
+          path: perf-smoke-report.json
+          if-no-files-found: warn
+          retention-days: 30

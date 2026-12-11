@@ -18,13 +18,19 @@ import { ReorderService } from './reorder.service';
 import { MockReorderCommerceProvider } from './providers/mock-reorder-commerce.provider';
 import { REORDER_COMMERCE_PROVIDER } from './reorder.types';
 import { OrderLineProductsService } from './order-line-products.service';
+import { ReturnsController } from './returns/returns.controller';
+import { PostventaReturnsGateway } from './returns/returns.gateway';
+import { ReturnsService } from './returns/returns.service';
+import { ReturnsGateway } from './returns/returns.types';
 
 @Module({
   imports: [G7IntegrationModule, HttpModule, PrismaModule, CartModule],
-  controllers: [OrdersController],
+  controllers: [OrdersController, ReturnsController],
   providers: [
     OrdersService,
     OrderLineProductsService,
+    ReturnsService,
+    { provide: ReturnsGateway, useClass: PostventaReturnsGateway },
     ReorderService,
     MockReorderCommerceProvider,
     MockOrdersProvider,
