@@ -1,9 +1,9 @@
-name: CI candidato · Calidad
-# Durante la transición se comprueba en la PR que modifica este workflow.
+name: CI · Calidad
 on:
+  push:
+    branches: [main, develop]
   pull_request:
     branches: [main, develop]
-    paths: ['.github/workflows/ci-quality.yml', 'eslint.config.mjs', '.prettierrc', 'package.json']
   workflow_dispatch:
 permissions:
   contents: read
