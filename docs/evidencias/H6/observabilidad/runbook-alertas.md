@@ -17,14 +17,15 @@ Registra quién tomó el incidente y a qué hora.
 
 ## Diagnóstico inicial
 
-1. Anota horas Lima/UTC, servicio/entorno, SHA **Live** y enlace del aviso recibido (`#alertas-g1`, correo o Issue `[ALERTA-OPS]`). Copia el `X-Request-Id` de la respuesta afectada.
-2. En el visor de logs (Render), busca el ID completo como literal, sin comodines: `"requestId":"<UUID>"`. El evento JSON `http_access` registra `requestId`, `method`, `route` (plantilla, sin query), `status` y `elapsedMs`. Si no hubo ID, indícalo; no inventes uno.
-3. Consulta `GET /health` (`200`, `UP`, `database.connected: true` indican salud básica; `503`/`DOWN` o `false` indican fallo de BD/servicio) y `GET /ready` (cuando esté desplegado en el entorno afectado) para aislar fallos en dependencias G5, G6 o G7.
+1. Anota la hora en Lima y UTC, el servicio y entorno afectados, el SHA **Live** y el enlace al aviso recibido (`#alertas-g1`, correo o issue `[ALERTA-OPS]`).
+2. Si la alerta es del backend, consulta `GET /health`. Un `200` con `status: UP` y `database.connected: true` confirma la salud básica. Consulta `GET /ready` para revisar dependencias G5, G6 y G7 cuando la ruta esté desplegada en ese entorno. Si UptimeRobot reporta `Keyword Does Not Exist` y el endpoint está sano, compara la palabra configurada en el monitor con el cuerpo actual de la respuesta.
+3. Toma el `X-Request-Id` de la respuesta y búscalo completo en los logs de Render con `"requestId":"<UUID>"`. En `http_access` puedes revisar el método, la ruta normalizada, el estado y la duración. Si la solicitud no devolvió un identificador, registra esa ausencia y usa la hora y la ruta para acotar la búsqueda.
+4. Si la alerta corresponde al frontend, verifica la página que vigila el monitor y consulta los logs de Vercel. Para un pico de errores, revisa el proyecto del servicio afectado en [Sentry (O5)](./O5-captura-errores-sentry.md).
 
 **Umbrales activos en `observability-alert.yml`:** ventana móvil 15 min; fallo de `/health` (`HTTP != 200`), BD desconectada, latencia `> 3000 ms`, indisponibilidad de `/metrics` o respuestas `5xx > 5 %` (`>= 20` solicitudes). **Umbrales activos en UptimeRobot:** fallo de Keyword `UP` en `/health` o fallo HTTP en la web cada 5 min.
 
 ## Recuperación y registro
 
-Si persiste el fallo, sigue [rollback-runbook H5](../../H5/rollback-runbook.md); registra SHA objetivo y Live, horas y verificaciones. Esto no afirma que se haya ejecutado el rollback de O7 en esta actualización.
-
-Tras la mitigación o despliegue, confirma SHA esperado en **Live**, repite `GET /health` (código, estado, DB, hora y `X-Request-Id`), verifica `GET /metrics` (con `X-Metrics-Token`) y confirma la notificación de recuperación (`Monitor is UP` en `#alertas-g1` / correo y run en verde de `observability-alert.yml`). No copies tokens, secretos, headers completos, cuerpos ni PII.
+1. Si el diagnóstico apunta a un despliegue propio, identifica el último SHA estable y sigue el [procedimiento de rollback H5](../../H5/rollback-runbook.md). Registra el SHA de destino, el SHA que quedó **Live** y la hora del cambio. Si la causa no está clara o el servicio sigue degradado, aplica el escalamiento anterior.
+2. Repite la comprobación que falló. Para el backend, registra hora, HTTP, estado, conexión a BD y `X-Request-Id` de `/health`; verifica `/ready` o `/metrics` si motivaron la alerta. Para el frontend, vuelve a abrir la página vigilada.
+3. Cierra el incidente cuando la comprobación vuelva a pasar y la señal que abrió el aviso se haya normalizado. Guarda el enlace al mensaje `Monitor is UP` para UptimeRobot o al run en verde para GitHub Actions, según el origen de la alerta. Registra el diagnóstico y la acción tomada sin publicar credenciales ni datos personales.
