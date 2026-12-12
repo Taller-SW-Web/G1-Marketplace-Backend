@@ -4,7 +4,7 @@
 
 > **Estado real verificado (`2026-12-11`):**
 > - **Activos:** workflow `.github/workflows/observability-alert.yml` en `main` (último run en verde [`48775728934`](https://github.com/Taller-SW-Web/G1-Marketplace-Backend/actions/runs/48775728934), `2026-12-11T11:43:30Z`), monitores externos **UptimeRobot** cada 5 min sobre `/health` y el sitio web ([O1](./O1-monitor-externo.md)), canales de alerta **Discord `#alertas-g1`**, correo de guardia y GitHub Issues `[ALERTA-OPS]` ([O2](./O2-canal-alerta.md)), y endpoints `/ready` y `/metrics` con proveedores G5/G6/G7 (`BE #587`).
-> - **Pendiente (límite explícito):** este documento describe el procedimiento operativo; la evidencia formal de prueba provocada + recuperación (**O6**) y el ensayo de rollback bajo este runbook se registran en su acta correspondiente.
+> - **Simulacro O6:** la [prueba del 11 de diciembre](./O6-prueba-alerta.md) registra la detección y los avisos de caída y recuperación en Discord. El backend permaneció disponible durante el simulacro. El ensayo de rollback de referencia está en [H5](../../H5/rollback-runbook.md).
 
 ## Responsables y escalamiento
 
