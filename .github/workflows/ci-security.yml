@@ -164,7 +164,7 @@ jobs:
             --format sarif \
             --output /workspace/trivy-dockerfile.sarif \
             --exit-code 1
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Construir imagen Docker local para escaneo
         uses: docker/build-push-action@v7
         with:
