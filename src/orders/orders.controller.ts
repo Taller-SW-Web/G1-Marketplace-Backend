@@ -95,10 +95,9 @@ export class OrdersController {
     try {
       const order = await this.orders.getOrderForReorder(customerId, orderId, token);
       if (order.orderId !== orderId) throw new NotFoundException();
-      const lines = order.lines.map(({ productId: _productId, ...line }) => line);
       const data = this.lineProducts
-        ? await this.lineProducts.enrich(customerId, orderId, lines)
-        : lines;
+        ? await this.lineProducts.enrich(customerId, orderId, order.lines)
+        : order.lines.map(({ productId: _productId, ...line }) => line);
       return { data };
     } catch (error) {
       this.setRetryAfter(response, error);

@@ -12,10 +12,13 @@ describe('OrdersController historical lines', () => {
   beforeEach(() => { orders.getOrderForReorder.mockReset(); response.setHeader.mockClear(); catalog.enrich.mockClear(); });
 
   it('returns only lines after the buyer-authorized detail read', async () => {
-    orders.getOrderForReorder.mockResolvedValue({ orderId: 'PED-2026-00981', lines: [{ sku: 'SKU-A', quantity: 2 }], email: 'private@example.test' });
-    expect(await controller.getOrderLines(request as never, 'PED-2026-00981', response)).toEqual({ data: [{ sku: 'SKU-A', quantity: 2 }] });
+    const line = { sku: 'SKU-A', quantity: 2 };
+    const salesLine = { ...line, productId: '32a4172c-81b2-b643-1d0f-ae66f627f2ef' };
+    orders.getOrderForReorder.mockResolvedValue({ orderId: 'PED-2026-00981', lines: [salesLine], email: 'private@example.test' });
+    catalog.enrich.mockResolvedValueOnce([line]);
+    expect(await controller.getOrderLines(request as never, 'PED-2026-00981', response)).toEqual({ data: [line] });
     expect(orders.getOrderForReorder).toHaveBeenCalledWith(customerId, 'PED-2026-00981', 'buyer-token');
-    expect(catalog.enrich).toHaveBeenCalledWith(customerId, 'PED-2026-00981', [{ sku: 'SKU-A', quantity: 2 }]);
+    expect(catalog.enrich).toHaveBeenCalledWith(customerId, 'PED-2026-00981', [salesLine]);
     expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
   });
 
