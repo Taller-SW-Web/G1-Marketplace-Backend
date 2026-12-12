@@ -5,13 +5,18 @@ on:
     branches: [main, develop]
   workflow_dispatch:
     inputs:
+      deploy_production:
+        description: 'Desplegar a producción manualmente desde main (solo si se marca explícitamente)'
+        required: false
+        type: boolean
+        default: false
       deploy_apim:
         description: 'Desplegar políticas APIM manualmente (solo en develop o main)'
         required: false
         type: boolean
         default: false
       apim_qa_smoke:
-        description: 'Escribir RUN_APIM_QA_SMOKE para ejecutar smoke manual read-only contra APIM QA'
+        description: 'Escribir RUN_APIM_QA_SMOKE para ejecutar smoke manual read-only contra APIM QA (solo develop)'
         required: false
         type: string
         default: ''
@@ -26,7 +31,7 @@ permissions:
 jobs:
   deploy-production:
     name: Despliegue a producción (Render SHA)
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_production == true))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
@@ -173,7 +178,7 @@ jobs:
 
   apim-qa-smoke:
     name: APIM QA smoke (manual, read-only)
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.apim_qa_smoke == 'RUN_APIM_QA_SMOKE'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && github.event.inputs.apim_qa_smoke == 'RUN_APIM_QA_SMOKE'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
