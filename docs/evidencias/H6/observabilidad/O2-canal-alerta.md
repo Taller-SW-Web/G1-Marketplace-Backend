@@ -19,7 +19,7 @@
 1. Cuando llega una alerta a **`#alertas-g1`**, correo o Issue `[ALERTA-OPS]`, el responsable de guardia registra hora Lima/UTC, servicio/entorno y `X-Request-Id`.
 2. Valida `GET /health` y `GET /ready`, consulta logs JSON (`http_access`) en Render filtrando por `requestId` y revisa errores en Sentry.
 3. Si el fallo corresponde a un despliegue reciente, aplica el procedimiento de [`runbook-alertas.md`](./runbook-alertas.md) y verifica la notificación de recuperación (`Monitor is UP`).
-4. **Límite de alcance:** esta evidencia acredita la activación de canales y la recepción real en `#alertas-g1` (**O2**); la prueba provocada formal + recuperación (**O6**) y el ensayo de rollback bajo el runbook se documentan en su acta propia.
+4. Esta evidencia acredita la activación de los canales (**O2**). El [simulacro O6 de la noche del 11 de diciembre](./O6-prueba-alerta.md) documenta los dos avisos, `DOWN` y `UP`, recibidos en Discord durante el mismo incidente de prueba.
 
 ---
 
