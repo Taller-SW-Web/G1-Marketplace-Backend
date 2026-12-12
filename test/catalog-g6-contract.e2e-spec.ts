@@ -212,6 +212,27 @@ describe('CatalogModule -> real adapter -> local G6 contract HTTP server', () =>
     expect(seen).toHaveLength(1);
   });
 
+  it('recovers the same requested page after a simulated upstream timeout', async () => {
+    let attempt = 0;
+    reply = (_req, res) => {
+      attempt += 1;
+      if (attempt === 1) {
+        timers.push(setTimeout(() => json(res, { ...page(), pagina: 2, tamanio: 1, total: 2 }), 1200));
+        return;
+      }
+      json(res, { ...page(), pagina: 2, tamanio: 1, total: 2 });
+    };
+
+    const path = '/api/v1/catalog/products?q=zapatillas&page=1&pageSize=1';
+    const failed = await request(app.getHttpServer()).get(path).expect(503);
+    expect(failed.body.code).toBe('CATALOG_TIMEOUT');
+    const recovered = await request(app.getHttpServer()).get(path).expect(200);
+    expect(recovered.body.page).toEqual({ number: 1, size: 1, totalElements: 2, totalPages: 2 });
+    expect(recovered.body.data).toHaveLength(1);
+    expect(seen).toHaveLength(2);
+    expect(seen.map(({ url }) => new URL(url!, 'http://fixture').searchParams.get('pagina'))).toEqual(['2', '2']);
+  });
+
   it('SIMULADA: maps provider 503 and timeout, then recovers on the same search', async () => {
     const requestIds = [
       '56000000-0000-4000-8000-000000000001',
