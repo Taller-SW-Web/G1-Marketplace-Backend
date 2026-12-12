@@ -34,7 +34,8 @@ describe('OrderLineProductsService', () => {
       { variant_id: 'blue-m', sku, images: ['https://images.example/entrada-blue.jpg'] },
     ] });
 
-    expect(await service.enrich(customerId, orderId, [line])).toEqual([{
+    const salesProductId = 'c445b7dc-0088-487b-98fd-c3ed8c7fac30';
+    expect(await service.enrich(customerId, orderId, [{ ...line, productId: salesProductId }])).toEqual([{
       ...line,
       product: {
         productId, slug: 'ent22-inka-athletics', name: 'adidas Entrada 22',
@@ -46,6 +47,31 @@ describe('OrderLineProductsService', () => {
       select: { preparedLines: true },
     }));
     expect(get).toHaveBeenCalledWith(`/api/v1/productos/${productId}?canal=MARKETPLACE`, undefined, expect.anything());
+  });
+
+  it.each([
+    ['has no checkout record', () => findFirst.mockResolvedValueOnce(null)],
+    ['cannot read the checkout record', () => findFirst.mockRejectedValueOnce(new Error('Checkout unavailable'))],
+  ] as const)('uses the G5 product ID when the BFF %s', async (_case, mockCheckout) => {
+    mockCheckout();
+    get.mockResolvedValue({ ...catalogProduct, tiene_variantes: true, variants: [
+      { variant_id: 'blue-m', sku, images: ['https://images.example/entrada-blue.jpg'] },
+    ] });
+
+    const otherLine = { sku: 'ADI-ENT22-AZU-L', quantity: 2 };
+    const result = await service.enrich(customerId, orderId, [
+      { ...line, productId },
+      { ...otherLine, productId },
+    ]);
+
+    expect(result).toEqual([{
+      ...line,
+      product: {
+        productId, slug: 'ent22-inka-athletics', name: 'adidas Entrada 22',
+        image: { url: 'https://images.example/entrada-blue.jpg', alt: 'adidas Entrada 22' },
+      },
+    }, otherLine]);
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it('uses a verified G5 product ID once per page and ignores mismatched or invalid identifiers', async () => {
