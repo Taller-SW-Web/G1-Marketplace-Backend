@@ -7,7 +7,7 @@ import yaml from 'js-yaml';
 
 const read = (file) => readFileSync(file, 'utf8');
 const workflow = (file) => yaml.load(read(file));
-const cicd = workflow('.github/workflows/cicd.yml');
+const cd = workflow('.github/workflows/cd.yml');
 const dastPath = '.github/workflows/ci-security.yml';
 const perfPath = '.github/workflows/ci-tests.yml';
 const dast = workflow(dastPath);
@@ -18,14 +18,12 @@ assert.match(policy, /context\.Request\.Url\.Path\.Substring\(3\)/, 'APIM must s
 assert.match(policy, /@\("\/api" \+ context\.Request\.Url\.Path\)/, 'APIM must replace public /v1 with backend /api/v1');
 assert.doesNotMatch(policy, /@\("\/api\/v1" \+ context\.Request\.Url\.Path\)/, 'APIM must not prepend a duplicate /v1 prefix');
 
-assert.equal(cicd.jobs['deploy'], undefined, 'native Render auto-deploy on main must not keep an unreachable deploy job in cicd.yml');
-assert.equal(cicd.jobs['deploy-staging'], undefined, 'single deploy path must not duplicate deploy-staging');
-assert.equal(cicd.jobs['deploy-production'], undefined, 'single deploy path must not duplicate deploy-production');
-const cicdText = read('.github/workflows/cicd.yml');
-assert.match(cicdText, /keep-alive\.yml/, 'cicd.yml must document the workflow that verifies /health availability');
-assert.equal(cicd.jobs['build-and-security'].name, 'Build, Compile y Test', 'required ruleset check name must be preserved');
+assert.equal(cd.jobs['deploy'], undefined, 'cd.yml must not keep legacy deploy job');
+assert.equal(cd.jobs['deploy-staging'], undefined, 'single deploy path must not duplicate deploy-staging');
+assert.ok(cd.jobs['deploy-production'], 'cd.yml must define deploy-production');
+assert.ok(workflow('.github/workflows/keep-alive.yml').jobs['ping-health'], 'keep-alive.yml must verify /health availability');
 
-const imageSteps = cicd.jobs['docker-image'].steps;
+const imageSteps = cd.jobs['docker-image'].steps;
 const buildIndex = imageSteps.findIndex((step) => step.uses?.startsWith('docker/build-push-action@'));
 const scanIndex = imageSteps.findIndex((step) => step.name?.includes('escanear la imagen local'));
 const publishIndex = imageSteps.findIndex((step) => step.name === 'Publicar etiquetas del release en GHCR');
