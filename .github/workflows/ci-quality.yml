@@ -22,7 +22,7 @@ jobs:
       AUTH_JWKS_URL: https://security.example.test/jwks
       DATABASE_URL: postgresql://unused:unused@127.0.0.1:1/not_connected
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v7
