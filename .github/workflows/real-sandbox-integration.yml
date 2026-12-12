@@ -45,7 +45,7 @@ jobs:
       REAL_SANDBOX_REPORT_MD: artifacts/real-sandbox-report.md
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Ejecutar pruebas unitarias del runner
@@ -74,7 +74,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Ejecutar pruebas unitarias del runner G2/G6
