@@ -3,7 +3,7 @@ import { CheckoutOperationState } from '@prisma/client';
 import { createG6Client, G6_CLIENT_CONFIG_KEYS } from '../catalog/g6-client';
 import { projectProductDetail } from '../catalog/product-detail.real';
 import { PrismaService } from '../prisma/prisma.service';
-import type { HistoricalOrderLine, OrderLineView } from './orders.types';
+import type { HistoricalOrderLine, OrderLineView, ReorderOrder } from './orders.types';
 
 export const PRODUCT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -80,15 +80,14 @@ export class OrderLineProductsService {
   }
 
   /** Call only after Ventas has authorized the order for this customer. */
-  async enrich(customerId: string, orderId: string, lines: HistoricalOrderLine[], includeVariantLabel = false): Promise<OrderLineView[]> {
-    if (!lines.length) return lines;
-    try {
-      const ids = await readCheckoutProductIds(this.prisma, customerId, orderId);
-      return await this.enrichByProductId(lines.map(line => ({ line, productId: ids.get(line.sku) })), includeVariantLabel);
-    } catch {
-      // A display lookup must never hide historical SKU and quantity.
-      return lines;
-    }
+  async enrich(customerId: string, orderId: string, lines: ReorderOrder['lines'], includeVariantLabel = false): Promise<OrderLineView[]> {
+    if (!lines.length) return [];
+    const ids = await readCheckoutProductIds(this.prisma, customerId, orderId).catch(() => undefined);
+    const entries = lines.map(({ productId, ...line }) => ({
+      line,
+      productId: ids?.get(line.sku) ?? productId,
+    }));
+    return this.enrichByProductId(entries, includeVariantLabel);
   }
 
   /** Uses only identifiers from an authorized order. Product reads are shared within the page. */
