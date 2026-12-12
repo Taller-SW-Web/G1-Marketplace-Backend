@@ -43,7 +43,7 @@ jobs:
 
       - name: Archivar reporte SARIF de Semgrep
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-candidate-semgrep-sarif
           path: semgrep.sarif
@@ -71,7 +71,7 @@ jobs:
 
       - name: Archivar reporte SARIF de Gitleaks
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-candidate-gitleaks-sarif
           path: gitleaks.sarif
@@ -141,7 +141,7 @@ jobs:
 
       - name: Archivar reportes SCA y licencias
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-candidate-sca-licenses-reports
           path: |
@@ -203,7 +203,7 @@ jobs:
             --output /workspace/sbom-cyclonedx.json
       - name: Archivar reportes Trivy y SBOM CycloneDX
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-candidate-trivy-sbom-reports
           path: |
@@ -306,7 +306,7 @@ jobs:
           if [ "$failed" -ne 0 ]; then exit 1; fi
       - name: Archivar reportes OWASP ZAP
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-candidate-owasp-zap-dast-report
           path: |
