@@ -10,6 +10,11 @@ on:
         required: false
         type: boolean
         default: false
+      apim_qa_smoke:
+        description: 'Escribir RUN_APIM_QA_SMOKE para ejecutar smoke manual read-only contra APIM QA'
+        required: false
+        type: string
+        default: ''
 
 concurrency:
   group: cd-backend-${{ github.ref }}
@@ -165,3 +170,29 @@ jobs:
             --xml-file-path azure-apim/policies/api-policy.xml
         env:
           AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+
+  apim-qa-smoke:
+    name: APIM QA smoke (manual, read-only)
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.apim_qa_smoke == 'RUN_APIM_QA_SMOKE'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      APIM_QA_SUBSCRIPTION_KEY: ${{ secrets.APIM_QA_SUBSCRIPTION_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify QA secret is configured (do not print its value)
+        run: |
+          if [ -z "$APIM_QA_SUBSCRIPTION_KEY" ]; then
+            echo "::error::APIM_QA_SUBSCRIPTION_KEY is not configured"
+            exit 1
+          fi
+          echo "APIM QA subscription secret is configured; value not displayed."
+      - name: Run bounded APIM QA smoke
+        run: node scripts/apim-qa-smoke.mjs
